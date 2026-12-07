@@ -1,0 +1,9 @@
+{
+  "files": [
+    { "path": "/granted/ok.txt", "read": true, "write": false }
+  ],
+  "network": "none",
+  "shell": false,
+  "secrets": [],
+  "backends": ["wasmtime", "podman", "docker"]
+}

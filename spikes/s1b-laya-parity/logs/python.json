@@ -1,0 +1,291 @@
+{
+  "stamp": {
+    "git_sha": "942c382cd0ad5ede92d4de8c123cb47900f90452",
+    "binary_path": "/agent/repos/meldilorn/spikes/s1b-laya-parity/../../target/release/spike-s1-laya",
+    "binary_sha256": "a45bd2b4c97aa7e46e624e4de1e05ce3cafb16a95ae6f839929b1702cdf5f203",
+    "image_name": "localhost/s1b-parity:local",
+    "image_id": "9fc89f73b015a5a44bc2fc4bcd4e4e43171567356892525f8174accd044ab1a7",
+    "base_image": "docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016",
+    "started_utc": "2026-12-05T23:54:40Z",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+    "podman": "podman version 4.9.3",
+    "network_check": "closed OSError: [Errno 101] Network is unreachable",
+    "compare_exit": "0",
+    "container_python": "3.12.16"
+  },
+  "role": "python-laya",
+  "package": "laya",
+  "version": "0.5.7",
+  "vegaml": false,
+  "device": "cpu",
+  "revision": "ad9acb9735027bc4eabc1dfb2a15d58bfec0c772",
+  "weight_sha256": "891102d372688fc2a094dac56a384bc537b87c63f21f9f3dac0be2b7cbc8d86c",
+  "answers": [
+    {
+      "item_id": "s1-demo",
+      "question_id": "billing",
+      "kind": "noul",
+      "keys": [
+        "false",
+        "true"
+      ],
+      "option_texts": [
+        "false: no, the statement does not hold",
+        "true: yes, the statement holds"
+      ],
+      "probabilities": null,
+      "choice": null,
+      "score": null,
+      "noul": 0.8988,
+      "confidence": 0.8988,
+      "act_probability": 1.0,
+      "answer_confidence": 0.8988
+    },
+    {
+      "item_id": "readme-quickstart",
+      "question_id": "department",
+      "kind": "choice",
+      "keys": [
+        "billing",
+        "technical",
+        "other"
+      ],
+      "option_texts": [
+        "billing: invoices, payments, refunds",
+        "technical: bugs, outages, system errors",
+        "other: everything else"
+      ],
+      "probabilities": [
+        0.9865,
+        0.008,
+        0.0055
+      ],
+      "choice": "billing",
+      "score": null,
+      "noul": null,
+      "confidence": 0.9267,
+      "act_probability": 1.0,
+      "answer_confidence": 0.9865
+    },
+    {
+      "item_id": "readme-quickstart",
+      "question_id": "urgency",
+      "kind": "score",
+      "keys": [
+        "0",
+        "1",
+        "2"
+      ],
+      "option_texts": [
+        "level 0: not urgent",
+        "level 1: soon",
+        "level 2: blocking"
+      ],
+      "probabilities": [
+        0.0389,
+        0.15,
+        0.8111
+      ],
+      "choice": null,
+      "score": 1.7722,
+      "noul": null,
+      "confidence": 0.4714,
+      "act_probability": 1.0,
+      "answer_confidence": 0.8111
+    },
+    {
+      "item_id": "readme-quickstart",
+      "question_id": "churn_risk",
+      "kind": "noul",
+      "keys": [
+        "false",
+        "true"
+      ],
+      "option_texts": [
+        "false: no, the statement does not hold",
+        "true: yes, the statement holds"
+      ],
+      "probabilities": null,
+      "choice": null,
+      "score": null,
+      "noul": 0.879,
+      "confidence": 0.879,
+      "act_probability": 1.0,
+      "answer_confidence": 0.879
+    },
+    {
+      "item_id": "login-error",
+      "question_id": "department",
+      "kind": "choice",
+      "keys": [
+        "billing",
+        "technical"
+      ],
+      "option_texts": [
+        "billing: invoices, payments, refunds",
+        "technical: bugs, outages, system errors"
+      ],
+      "probabilities": [
+        0.0653,
+        0.9347
+      ],
+      "choice": "technical",
+      "score": null,
+      "noul": null,
+      "confidence": 0.6517,
+      "act_probability": 1.0,
+      "answer_confidence": 0.9347
+    },
+    {
+      "item_id": "login-error",
+      "question_id": "outage",
+      "kind": "noul",
+      "keys": [
+        "false",
+        "true"
+      ],
+      "option_texts": [
+        "false: no, the statement does not hold",
+        "true: yes, the statement holds"
+      ],
+      "probabilities": null,
+      "choice": null,
+      "score": null,
+      "noul": 0.8721,
+      "confidence": 0.8721,
+      "act_probability": 1.0,
+      "answer_confidence": 0.8721
+    },
+    {
+      "item_id": "login-error",
+      "question_id": "severity",
+      "kind": "score",
+      "keys": [
+        "0",
+        "1"
+      ],
+      "option_texts": [
+        "level 0: minor",
+        "level 1: major"
+      ],
+      "probabilities": [
+        0.1778,
+        0.8222
+      ],
+      "choice": null,
+      "score": 0.8222,
+      "noul": null,
+      "confidence": 0.3248,
+      "act_probability": 1.0,
+      "answer_confidence": 0.8222
+    }
+  ],
+  "raw": [
+    {
+      "item_id": "s1-demo",
+      "answers": {
+        "billing": {
+          "type": "noul",
+          "noul": 0.8988,
+          "confidence": 0.8988,
+          "answer_confidence": 0.8988,
+          "action": {
+            "act_probability": 1.0
+          }
+        }
+      }
+    },
+    {
+      "item_id": "readme-quickstart",
+      "answers": {
+        "department": {
+          "type": "choice",
+          "choice": "billing",
+          "probabilities": {
+            "billing": 0.9865,
+            "technical": 0.008,
+            "other": 0.0055
+          },
+          "confidence": 0.9267,
+          "answer_confidence": 0.9865,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "urgency": {
+          "type": "score",
+          "score": 1.7722,
+          "legend": {
+            "0": "not urgent",
+            "1": "soon",
+            "2": "blocking"
+          },
+          "probabilities": {
+            "0": 0.0389,
+            "1": 0.15,
+            "2": 0.8111
+          },
+          "confidence": 0.4714,
+          "answer_confidence": 0.8111,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "churn_risk": {
+          "type": "noul",
+          "noul": 0.879,
+          "confidence": 0.879,
+          "answer_confidence": 0.879,
+          "action": {
+            "act_probability": 1.0
+          }
+        }
+      }
+    },
+    {
+      "item_id": "login-error",
+      "answers": {
+        "department": {
+          "type": "choice",
+          "choice": "technical",
+          "probabilities": {
+            "billing": 0.0653,
+            "technical": 0.9347
+          },
+          "confidence": 0.6517,
+          "answer_confidence": 0.9347,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "outage": {
+          "type": "noul",
+          "noul": 0.8721,
+          "confidence": 0.8721,
+          "answer_confidence": 0.8721,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "severity": {
+          "type": "score",
+          "score": 0.8222,
+          "legend": {
+            "0": "minor",
+            "1": "major"
+          },
+          "probabilities": {
+            "0": 0.1778,
+            "1": 0.8222
+          },
+          "confidence": 0.3248,
+          "answer_confidence": 0.8222,
+          "action": {
+            "act_probability": 1.0
+          }
+        }
+      }
+    }
+  ]
+}

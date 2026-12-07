@@ -1,0 +1,44 @@
+clean_tree=1
+head_sha=52102553a856361dbc196f0e8c8579c790aeccac
+date_utc=2026-12-04T16:34:43Z
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: x86_64-unknown-linux-gnu
+release: 1.100.1
+LLVM version: 23.1.5
+CARGO_BUILD_JOBS=2
+bindgen_tmp=/tmp/tmp.9W9sTfXBfX
+wasm-bindgen 0.2.130
+===== npm-ci =====
+COMMAND: npm ci --ignore-scripts --prefix spikes/s2b/tools
+EXIT:0
+===== leptos-release =====
+COMMAND: cargo build --manifest-path spikes/s2b/Cargo.toml -p spike-s2b-leptos --release --target wasm32-unknown-unknown
+EXIT:0
+===== dioxus-release =====
+COMMAND: cargo build --manifest-path spikes/s2b/Cargo.toml -p spike-s2b-dioxus --features web --release --target wasm32-unknown-unknown
+EXIT:0
+===== leptos-bindgen =====
+COMMAND: /tmp/tmp.9W9sTfXBfX/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen --target web --out-dir spikes/s2b/leptos-app/dist spikes/s2b/.targets/leptos/wasm32-unknown-unknown/release/spike-s2b-leptos.wasm
+EXIT:0
+===== leptos-wasm-opt =====
+COMMAND: wasm-opt -Oz spikes/s2b/leptos-app/dist/spike-s2b-leptos_bg.raw.wasm -o spikes/s2b/leptos-app/dist/spike-s2b-leptos_bg.opt.wasm
+EXIT:127
+===== dioxus-web-bindgen =====
+COMMAND: /tmp/tmp.9W9sTfXBfX/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen --target web --out-dir spikes/s2b/dioxus-app/dist spikes/s2b/.targets/dioxus/wasm32-unknown-unknown/release/spike-s2b-dioxus.wasm
+EXIT:0
+===== dioxus-web-wasm-opt =====
+COMMAND: wasm-opt -Oz spikes/s2b/dioxus-app/dist/spike-s2b-dioxus_bg.raw.wasm -o spikes/s2b/dioxus-app/dist/spike-s2b-dioxus_bg.opt.wasm
+EXIT:127
+===== browser-leptos =====
+COMMAND: node spikes/s2b/tools/measure.mjs spikes/s2b/leptos-app/dist spikes/s2b/logs/browser-leptos.json
+EXIT:0
+===== browser-dioxus-web =====
+COMMAND: node spikes/s2b/tools/measure.mjs spikes/s2b/dioxus-app/dist spikes/s2b/logs/browser-dioxus-web.json
+EXIT:0
+===== tauri-release =====
+COMMAND: cargo build --manifest-path spikes/s2b/Cargo.toml -p spike-s2b-tauri --features shell --release
+EXIT:101
+bindgen_tmp_gone=1 path=/tmp/tmp.9W9sTfXBfX

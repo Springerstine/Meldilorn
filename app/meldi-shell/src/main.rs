@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+#[cfg_attr(feature = "shell", tauri::command)]
+fn app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+fn main() {
+    #[cfg(feature = "shell")]
+    run_shell();
+    #[cfg(not(feature = "shell"))]
+    {
+        println!("{}", app_version());
+    }
+}
+
+#[cfg(feature = "shell")]
+fn run_shell() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![app_version])
+        .run(tauri::generate_context!())
+        .expect("meldi-shell failed");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::app_version;
+
+    #[test]
+    fn version_matches_the_package() {
+        assert_eq!(app_version(), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn capabilities_allow_only_the_version_command() {
+        let caps = include_str!("../capabilities/default.json");
+        let build = include_str!("../build.rs");
+        assert!(caps.contains("allow-app-version"));
+        assert!(build.contains("commands(&[\"app_version\"])"));
+        assert!(!build.contains("not_allowed"));
+        assert!(!caps.contains("core:default"));
+        assert!(!caps.contains("shell:"));
+        assert!(!caps.contains("fs:"));
+        assert!(!caps.contains("http:"));
+        assert!(!caps.contains("not_allowed"));
+    }
+
+    #[test]
+    fn product_handler_lists_app_version_only() {
+        let source = include_str!("main.rs");
+        let start = source.find("fn run_shell()").expect("run_shell");
+        let end = source[start..].find("\n}").expect("run_shell end") + start;
+        let body = &source[start..=end];
+        assert!(body.contains("generate_handler![app_version]"));
+        assert!(!body.contains("not_allowed"));
+        let cargo = include_str!("../Cargo.toml");
+        let shell = cargo
+            .lines()
+            .find(|line| line.contains("shell = ["))
+            .expect("shell feature");
+        assert!(!shell.contains("tauri/test"));
+        assert!(!shell.contains("serde_json"));
+    }
+
+    #[test]
+    fn csp_allows_only_local_assets() {
+        let conf = include_str!("../tauri.conf.json");
+        let csp = csp_value(conf);
+        assert!(csp.contains("default-src 'self'"));
+        assert!(csp.contains("connect-src ipc: http://ipc.localhost"));
+        assert!(csp.contains("script-src 'self' 'wasm-unsafe-eval'"));
+        assert!(!csp.contains("https:"));
+        assert!(!csp.contains('*'));
+        let mut http_urls = Vec::new();
+        let mut rest = csp.as_str();
+        while let Some(index) = rest.find("http://") {
+            let start = index;
+            let after = &rest[start..];
+            let end = after.find([' ', ';']).unwrap_or(after.len());
+            http_urls.push(&after[..end]);
+            rest = &after[end..];
+        }
+        assert_eq!(http_urls, vec!["http://ipc.localhost"]);
+    }
+
+    fn csp_value(conf: &str) -> String {
+        let key = "\"csp\": \"";
+        let start = conf.find(key).expect("csp").saturating_add(key.len());
+        let end = conf[start..].find('"').expect("csp end") + start;
+        conf[start..end].to_string()
+    }
+
+    #[test]
+    fn config_stays_on_localhost_and_has_no_plugins() {
+        let conf = include_str!("../tauri.conf.json");
+        assert!(conf.contains("127.0.0.1"));
+        assert!(!conf.contains("0.0.0.0"));
+        assert!(conf.contains("\"withGlobalTauri\": true"));
+        assert!(!conf.contains("plugin-shell"));
+        assert!(!conf.contains("plugin-fs"));
+        assert!(!conf.contains("plugin-http"));
+        assert!(!conf.contains("updater"));
+        let cargo = include_str!("../Cargo.toml");
+        assert!(!cargo.contains("reqwest"));
+        assert!(!cargo.contains("tauri-plugin-shell"));
+        assert!(!cargo.contains("tauri-plugin-fs"));
+        assert!(!cargo.contains("tauri-plugin-http"));
+    }
+}
+
+#[cfg(all(test, feature = "shell-test"))]
+mod runtime {
+    use super::app_version;
+    use std::time::{Duration, Instant};
+    use tauri::Manager;
+
+    /// Registered only in tests. The product handler does not list it.
+    #[tauri::command]
+    fn not_allowed() -> String {
+        String::from("refused")
+    }
+
+    #[test]
+    fn unlisted_command_is_refused() {
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![app_version, not_allowed])
+            .build(tauri::generate_context!())
+            .expect("mock app");
+        let webview = match app.get_webview_window("main") {
+            Some(window) => window,
+            None => tauri::WebviewWindowBuilder::new(
+                &app,
+                "main",
+                tauri::WebviewUrl::App("index.html".into()),
+            )
+            .build()
+            .expect("main window"),
+        };
+        let url = webview.url().expect("window url");
+
+        let allowed =
+            tauri::test::get_ipc_response(&webview, invoke_request("app_version", url.clone()));
+        let version = allowed
+            .expect("app_version is allowed")
+            .deserialize::<String>()
+            .expect("version string");
+        assert_eq!(version, env!("CARGO_PKG_VERSION"));
+
+        let refused = tauri::test::get_ipc_response(&webview, invoke_request("not_allowed", url));
+        let err = refused.expect_err("not_allowed is not on the allow list");
+        let text = err.to_string();
+        assert!(
+            text.to_ascii_lowercase().contains("not allowed")
+                || text.to_ascii_lowercase().contains("denied")
+                || text.to_ascii_lowercase().contains("permission"),
+            "unexpected refusal text: {text}"
+        );
+    }
+
+    fn require_frontend_dist() {
+        let index = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist/index.html");
+        assert!(
+            index.is_file(),
+            "app/dist is missing. Run app/ci/build-frontend.sh before window_shows_the_command_version."
+        );
+    }
+
+    fn invoke_request(cmd: &str, url: tauri::Url) -> tauri::webview::InvokeRequest {
+        tauri::webview::InvokeRequest {
+            cmd: cmd.to_string(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url,
+            body: tauri::ipc::InvokeBody::default(),
+            headers: tauri::http::HeaderMap::new(),
+            invoke_key: tauri::test::INVOKE_KEY.to_string(),
+        }
+    }
+
+    #[test]
+    fn window_shows_the_command_version() {
+        require_frontend_dist();
+        std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+        #[cfg(any(windows, target_os = "linux"))]
+        let builder = tauri::Builder::default().any_thread();
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let builder = tauri::Builder::default();
+
+        let app = builder
+            .invoke_handler(tauri::generate_handler![app_version, not_allowed])
+            .build(tauri::generate_context!())
+            .expect("app");
+        let handle = app.handle().clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = read_window(&handle);
+            let _ = tx.send(result);
+            handle.exit(0);
+        });
+        let _code = app.run_return(|_, _| {});
+        let page = rx.recv().expect("window result");
+        assert_eq!(
+            page.text,
+            env!("CARGO_PKG_VERSION"),
+            "the window did not show the command result; last={}; resources: {:?}",
+            page.last,
+            page.resources
+        );
+        for name in &page.resources {
+            assert!(
+                is_local_asset(name),
+                "page load requested a non-local URL: {name}"
+            );
+        }
+    }
+
+    struct PageLoad {
+        text: String,
+        resources: Vec<String>,
+        last: String,
+    }
+
+    fn read_window(handle: &tauri::AppHandle) -> PageLoad {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let script = "(() => { const el = document.getElementById('version'); const text = el ? el.textContent : ''; const names = performance.getEntriesByType('resource').map((entry) => entry.name); const html = document.documentElement ? document.documentElement.outerHTML : ''; const boot = document.documentElement ? (document.documentElement.dataset.bootError || '') : ''; return { text: text, names: names, href: String(location.href), body: html, boot: boot }; })()";
+        let mut last = String::from("no sample");
+        let mut empty_pages = 0;
+        while Instant::now() < deadline {
+            let Some(window) = handle.get_webview_window("main") else {
+                last = String::from("no window");
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            };
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            let script = script.to_string();
+            let eval_window = window.clone();
+            if window
+                .run_on_main_thread(move || {
+                    let _ = eval_window.eval_with_callback(script, move |value| {
+                        let _ = tx.send(value);
+                    });
+                })
+                .is_err()
+            {
+                last = String::from("main thread refused");
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            let Ok(raw) = rx.recv_timeout(Duration::from_secs(2)) else {
+                last = String::from("eval timed out");
+                continue;
+            };
+            last = raw.clone();
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            };
+            let text = value
+                .get("text")
+                .and_then(|item| item.as_str())
+                .unwrap_or("")
+                .to_string();
+            let resources = value
+                .get("names")
+                .and_then(|item| item.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if text.is_empty() {
+                empty_pages += 1;
+                if empty_pages >= 8 {
+                    return PageLoad {
+                        text,
+                        resources,
+                        last,
+                    };
+                }
+                std::thread::sleep(Duration::from_millis(200));
+                continue;
+            }
+            return PageLoad {
+                text,
+                resources,
+                last,
+            };
+        }
+        PageLoad {
+            text: String::new(),
+            resources: Vec::new(),
+            last,
+        }
+    }
+
+    fn is_local_asset(name: &str) -> bool {
+        let Some((scheme, rest)) = name.split_once("://") else {
+            return true;
+        };
+        if scheme == "data" || scheme == "tauri" || scheme == "asset" || scheme == "ipc" {
+            return true;
+        }
+        if scheme != "http" {
+            return false;
+        }
+        let host = rest.split(['/', ':', '?']).next().unwrap_or("");
+        matches!(
+            host,
+            "tauri.localhost" | "ipc.localhost" | "asset.localhost" | "localhost" | "127.0.0.1"
+        )
+    }
+}

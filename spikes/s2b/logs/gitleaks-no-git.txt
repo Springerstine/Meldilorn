@@ -1,0 +1,9 @@
+
+    ○
+    │╲
+    │ ○
+    ○ ░
+    ░    gitleaks
+
+11:30PM INF scanned ~1629158776 bytes (1.63 GB) in 13.7s
+11:30PM WRN leaks found: 2

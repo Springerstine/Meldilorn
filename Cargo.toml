@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+[workspace]
+resolver = "2"
+members = [
+    "spikes/s1-laya",
+    "spikes/s2-ui/screen-spec",
+    "spikes/s2-ui/leptos-min",
+    "spikes/s2-ui/dioxus-min",
+    "spikes/s3-sandbox",
+]
+exclude = [
+    # Spike S2b has its own workspace. See spikes/s2b/Cargo.toml.
+    "spikes/s2b",
+    # The desktop shell links webkit2gtk-sys 3. The root lock has webkit2gtk-sys 2.
+    # Cargo allows one links value in a resolve, so the shell has its own workspace.
+    "app",
+]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+publish = false
+rust-version = "1.100.1"

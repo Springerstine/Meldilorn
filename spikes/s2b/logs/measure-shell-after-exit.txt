@@ -1,0 +1,3 @@
+script_exit=101
+bindgen_tmp=/tmp/tmp.9W9sTfXBfX
+after_exit_bindgen_tmp_gone=1

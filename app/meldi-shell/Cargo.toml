@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+[package]
+name = "meldi-shell"
+version = "0.0.0"
+edition.workspace = true
+license = "Apache-2.0 OR MIT"
+publish.workspace = true
+rust-version.workspace = true
+description = "Meldilorn desktop shell. One empty window and one command."
+build = "build.rs"
+
+[features]
+default = []
+# The shell feature links WebKit. Default tests do not link it.
+# shell-test is for tests only. A product build does not enable it.
+shell = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol"]
+shell-test = ["shell", "tauri/test", "dep:serde_json"]
+
+[dependencies]
+tauri = { version = "=2.13.0", optional = true }
+serde_json = { version = "=1.0.154", optional = true }
+
+[build-dependencies]
+tauri-build = { version = "=2.8.0", optional = true }
+
+[lints]
+workspace = true

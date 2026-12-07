@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+[workspace]
+
+[package]
+name = "spike-s3-guest"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+publish = false
+rust-version = "1.100.1"
+description = "Spike S3 Wasmtime guest. It probes the fence from inside the module."
+
+[dependencies]
+serde_json = "1"

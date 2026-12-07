@@ -1,0 +1,14 @@
+wasm_file=spike-s2b-dioxus_bg.wasm
+js_file=spike-s2b-dioxus.js
+cargo_wasm_bytes=1964466
+served_bindgen_bytes=863588
+js_bytes=59199
+snippet_file=snippets/dioxus-interpreter-js-20451f6aefec841d/inline0.js bytes=20855
+snippet_file=snippets/dioxus-interpreter-js-20451f6aefec841d/src/js/hydrate.js bytes=488
+snippet_file=snippets/dioxus-interpreter-js-20451f6aefec841d/src/js/patch_console.js bytes=937
+snippet_file=snippets/dioxus-interpreter-js-20451f6aefec841d/src/js/set_attribute.js bytes=1887
+snippet_file=snippets/dioxus-web-eae67878b22d6805/inline0.js bytes=267
+snippet_js_files=5
+snippet_js_bytes=24434
+page_weight_wasm_plus_js=947221
+wasm_opt_bytes=missing

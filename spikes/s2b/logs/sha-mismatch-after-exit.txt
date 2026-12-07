@@ -1,0 +1,5 @@
+script_exit=1
+bindgen_tmp=/tmp/tmp.O5pHtjhUiW
+after_exit_bindgen_tmp_gone=1
+bad_sums=/tmp/tmp.aPo6Htk6gj
+after_exit_bad_sums_gone=1

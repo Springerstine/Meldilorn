@@ -1,0 +1,6 @@
+    Checking spike-s2-screen v0.1.0 (/agent/repos/meldilorn/spikes/s2-ui/screen-spec)
+    Checking spike-s1-laya v0.1.0 (/agent/repos/meldilorn/spikes/s1-laya)
+    Checking spike-s2-dioxus v0.1.0 (/agent/repos/meldilorn/spikes/s2-ui/dioxus-min)
+    Checking spike-s2-leptos v0.1.0 (/agent/repos/meldilorn/spikes/s2-ui/leptos-min)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.45s
+EXIT:0

@@ -1,0 +1,5 @@
+error: failed reading 'spikes/s2b/.targets/dioxus/wasm32-unknown-unknown/release/spike_s2b_dioxus.wasm'
+
+Caused by:
+    No such file or directory (os error 2)
+EXIT:1

@@ -1,0 +1,14 @@
+head_sha=7c6551d945bf71798bfdf91385ddd268ad94732e
+date_utc=2026-12-04T16:37:57Z
+COMMAND: /tmp/gitleaks detect --source . --redact --log-opts=320341dcb2de72648b22e0c017bf525c38a1888f..HEAD
+
+    ○
+    │╲
+    │ ○
+    ○ ░
+    ░    gitleaks
+
+4:37PM INF 16 commits scanned.
+4:37PM INF scanned ~297220 bytes (297.22 KB) in 152ms
+4:37PM INF no leaks found
+EXIT:0

@@ -1,0 +1,27 @@
+head_sha=c0e6eb7c5b09c752649cf4d9601a5aca68c19ee3
+date_utc=2026-12-01T01:08:59Z
+note=stats the dist folders on disk. Does not rebuild.
+===== leptos =====
+wasm_file=spike-s2b-leptos_bg.wasm
+wasm_bytes=714519
+expected_wasm_bytes=714519
+glue_js_file=spike-s2b-leptos.js
+glue_js_bytes=35918
+snippet_js_files=0
+snippet_js_bytes=0
+page_weight_wasm_plus_js=750437
+===== dioxus-web =====
+wasm_file=spike-s2b-dioxus_bg.wasm
+wasm_bytes=861436
+expected_wasm_bytes=861436
+glue_js_file=spike-s2b-dioxus.js
+glue_js_bytes=59201
+snippet_file=snippets/dioxus-interpreter-js-20451f6aefec841d/inline0.js bytes=20855
+snippet_file=snippets/dioxus-interpreter-js-20451f6aefec841d/src/js/hydrate.js bytes=488
+snippet_file=snippets/dioxus-interpreter-js-20451f6aefec841d/src/js/patch_console.js bytes=937
+snippet_file=snippets/dioxus-interpreter-js-20451f6aefec841d/src/js/set_attribute.js bytes=1887
+snippet_file=snippets/dioxus-web-eae67878b22d6805/inline0.js bytes=267
+snippet_js_files=5
+snippet_js_bytes=24434
+page_weight_wasm_plus_js=945071
+EXIT:0

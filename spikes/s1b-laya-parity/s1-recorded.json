@@ -1,0 +1,11 @@
+{
+  "item_id": "s1-demo",
+  "question_id": "billing",
+  "probabilities": [0.10124552994966507, 0.8987545371055603],
+  "noul": 0.8987545371055603,
+  "confidence": 0.5270686149597168,
+  "act_probability": 1.0,
+  "input_tokens": 41,
+  "abs_tol": 1e-6,
+  "source": "docs/changes/spike-s1-laya-rust/result.md"
+}

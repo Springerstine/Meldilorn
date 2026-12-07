@@ -1,0 +1,128 @@
+{
+  "origin": "http://127.0.0.1:34219",
+  "chrome": "/usr/bin/google-chrome",
+  "dist": "spikes/s2b/leptos-app/dist",
+  "headSha": "2f48ab83ff0c2c7ddde1b20aa24d43de8c709387",
+  "sandbox": "Chrome --no-sandbox is for these local headless pages only.",
+  "gpuFrameTime": "not measured. Chrome launched with --disable-gpu. No GPU frame timer ran.",
+  "screenReader": "not measured. This script does not drive a screen reader.",
+  "measure": {
+    "first_render_ms": 21.4,
+    "pan_frame_ms": [
+      16.6,
+      16.7,
+      16.7,
+      16.6,
+      16.7,
+      16.7,
+      16.6,
+      16.7,
+      16.7,
+      16.7,
+      16.7,
+      16.6,
+      16.7,
+      16.6,
+      16.7,
+      16.7,
+      16.6,
+      16.7,
+      16.7,
+      16.6,
+      16.7,
+      16.6,
+      16.7,
+      16.6,
+      16.7,
+      16.7,
+      16.7,
+      16.6,
+      16.7,
+      16.6
+    ],
+    "diff_render_ms": 116.7
+  },
+  "panFrameMs": {
+    "count": 30,
+    "min": 16.6,
+    "median": 16.7,
+    "max": 16.7
+  },
+  "axeDiff": {
+    "violations": [],
+    "incomplete": [],
+    "passCount": 32
+  },
+  "axeGraph": {
+    "violations": [],
+    "incomplete": [],
+    "passCount": 30
+  },
+  "keyboard": {
+    "graphBefore": "Selected agent agent-000",
+    "graphAfter": "Selected memory memory-001",
+    "graphChanged": true,
+    "graphOutline": {
+      "outlineStyle": "solid",
+      "outlineWidth": "3px"
+    },
+    "diffBefore": "Row 1 of 2000. changed.",
+    "diffAfter": "Row 2 of 2000. same.",
+    "diffChanged": true,
+    "diffOutline": {
+      "outlineStyle": "solid",
+      "outlineWidth": "3px"
+    }
+  },
+  "jsHeap": {
+    "usedJsHeapSize": 3386901,
+    "totalJsHeapSize": 7703777
+  },
+  "console": [
+    "log: {\"first_render_ms\":21.400,\"pan_frame_ms\":[16.600,16.700,16.700,16.600,16.700,16.700,16.600,16.700,16.700,16.700,16.700,16.600,16.700,16.600,16.700,16.700,16.600,16.700,16.700,16.600,16.700,16.600,16.700,16.600,16.700,16.700,16.700,16.600,16.700,16.600],\"diff_render_ms\":116.700}"
+  ],
+  "memory": {
+    "note": "VmHWM is the peak resident set of one Chrome process, in KiB, from /proc/PID/status. It is not a GPU counter and it is not the wasm heap alone.",
+    "largestProcess": {
+      "pid": 55425,
+      "ppid": 55351,
+      "hwmKb": 481716,
+      "rssKb": 481716
+    },
+    "sampleCount": 17
+  },
+  "distBytes": [
+    {
+      "name": "app.css",
+      "bytes": 1418
+    },
+    {
+      "name": "index.html",
+      "bytes": 387
+    },
+    {
+      "name": "spike-s2b-leptos.d.ts",
+      "bytes": 4859
+    },
+    {
+      "name": "spike-s2b-leptos.js",
+      "bytes": 35918
+    },
+    {
+      "name": "spike-s2b-leptos_bg.opt.wasm",
+      "bytes": 237725
+    },
+    {
+      "name": "spike-s2b-leptos_bg.raw.wasm",
+      "bytes": 714519
+    },
+    {
+      "name": "spike-s2b-leptos_bg.wasm",
+      "bytes": 714519
+    },
+    {
+      "name": "spike-s2b-leptos_bg.wasm.d.ts",
+      "bytes": 2933
+    }
+  ]
+}

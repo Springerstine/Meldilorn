@@ -1,0 +1,18 @@
+{
+  "status": "PROPOSED",
+  "abs_tol": 0.001,
+  "compare": "<=",
+  "tie_break": "lowest index",
+  "source": "laya 0.5.7 tests/test_onnx.py compares PyTorch and ONNX probabilities with atol 1e-3 and rtol 1e-3. export_onnx.verify_batch_dynamic ships atol 1e-3 as the default. Those checks compare ONNX with PyTorch. They are not a Rust check. This spike uses absolute tolerance 0.001. It does not use the relative tolerance. Phase 3 Q27 does not set a number.",
+  "rounding": "The Python package rounds published probabilities, noul, score, confidence, and act_probability to 4 decimal places. The probability gate subtracts the rust raw probability from that published number. Confidence is not a gate.",
+  "gates": [
+    "choice: the key set matches, each probability absolute difference is within abs_tol, and the choice key is the first maximum rust probability",
+    "score: the key set matches, each probability absolute difference is within abs_tol, and the expected score absolute difference is within abs_tol",
+    "noul: the absolute difference of rust P(true) and the published noul is within abs_tol",
+    "act_probability: the absolute difference is within abs_tol"
+  ],
+  "score_definition": "sum of index times probability, index 0 first",
+  "noul_definition": "probability of the true option, index 1",
+  "overall": "fail if any question fails any gate",
+  "not_gated": ["confidence_entropy_v1", "key_order", "answer_confidence", "elapsed_ms", "vm_hwm_kib", "input_tokens"]
+}

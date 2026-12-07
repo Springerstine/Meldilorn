@@ -1,0 +1,211 @@
+ Downloading crates ...
+  Downloaded adler2 v2.0.1
+  Downloaded libappindicator-sys v0.9.0
+  Downloaded libxdo-sys v0.11.0
+  Downloaded openssl-sys v0.9.118
+  Downloaded fdeflate v0.3.7
+  Downloaded pollster v0.4.0
+  Downloaded cairo-rs v0.18.5
+  Downloaded native-tls v0.2.18
+  Downloaded serde_repr v0.1.21
+  Downloaded byteorder-lite v0.1.0
+  Downloaded bytemuck v1.25.2
+  Downloaded signal-hook v0.3.18
+  Downloaded dlopen2 v0.8.2
+  Downloaded toml_edit v0.20.2
+  Downloaded rfd v0.17.2
+  Downloaded cfg-expr v0.15.8
+  Downloaded crossbeam-channel v0.5.17
+  Downloaded loop9 v0.1.5
+  Downloaded moxcms v0.8.1
+  Downloaded v_frame v0.3.9
+  Downloaded as-slice v0.2.1
+  Downloaded avif-serialize v0.8.9
+  Downloaded bitflags v1.3.2
+  Downloaded color_quant v1.1.0
+  Downloaded num-bigint v0.4.8
+  Downloaded x11 v2.21.0
+  Downloaded built v0.8.1
+  Downloaded memoffset v0.9.1
+  Downloaded bitstream-io v4.10.0
+  Downloaded fax v0.2.7
+  Downloaded glib-macros v0.18.5
+  Downloaded pango v0.18.3
+  Downloaded aligned-vec v0.6.4
+  Downloaded gethostname v1.1.0
+  Downloaded foreign-types-shared v0.1.1
+  Downloaded lebe v0.5.3
+  Downloaded bit_field v0.10.4
+  Downloaded miniz_oxide v0.9.1
+  Downloaded crc32fast v1.5.6
+  Downloaded dlopen2_derive v0.4.3
+  Downloaded dunce v1.0.5
+  Downloaded glib-sys v0.18.1
+  Downloaded cairo-sys-rs v0.18.2
+  Downloaded aligned v0.4.3
+  Downloaded multiversion v0.8.1
+  Downloaded libappindicator v0.9.0
+  Downloaded gdk-pixbuf-sys v0.18.0
+  Downloaded atk-sys v0.18.2
+  Downloaded gdk-sys v0.18.2
+  Downloaded gdk-pixbuf v0.18.5
+  Downloaded gio-sys v0.18.1
+  Downloaded gobject-sys v0.18.0
+  Downloaded noop_proc_macro v0.3.0
+  Downloaded dirs-sys v0.5.0
+  Downloaded libxdo v0.6.0
+  Downloaded maybe-rayon v0.1.1
+  Downloaded muda v0.17.2
+  Downloaded foreign-types v0.3.2
+  Downloaded imgref v1.12.3
+  Downloaded arrayvec v0.7.9
+  Downloaded num-derive v0.4.2
+  Downloaded dpi v0.1.2
+  Downloaded option-ext v0.2.0
+  Downloaded javascriptcore-rs-sys v1.1.1
+  Downloaded crossbeam-epoch v0.9.21
+  Downloaded gdkwayland-sys v0.18.2
+  Downloaded openssl-macros v0.1.1
+  Downloaded dirs v6.0.0
+  Downloaded javascriptcore-rs v1.1.2
+  Downloaded proc-macro-error v1.0.4
+  Downloaded new_debug_unreachable v1.0.6
+  Downloaded num-integer v0.1.47
+  Downloaded crossbeam-deque v0.8.8
+  Downloaded equator v0.4.2
+  Downloaded global-hotkey v0.7.0
+  Downloaded equator-macro v0.4.2
+  Downloaded field-offset v0.3.6
+  Downloaded heck v0.4.1
+  Downloaded gdkx11-sys v0.18.2
+  Downloaded heck v0.5.0
+  Downloaded raw-window-handle v0.5.2
+  Downloaded crossbeam-utils v0.8.23
+  Downloaded jobserver v0.1.35
+  Downloaded num-rational v0.4.2
+  Downloaded gtk3-macros v0.18.2
+  Downloaded openssl-probe v0.2.2
+  Downloaded miniz_oxide v0.8.9
+  Downloaded libloading v0.7.4
+  Downloaded arg_enum_proc_macro v0.3.4
+  Downloaded pastey v0.1.1
+  Downloaded no_std_io2 v0.9.4
+  Downloaded av1-grain v0.2.5
+  Downloaded gif v0.14.2
+  Downloaded errno v0.3.15
+  Downloaded multiversion-macros v0.8.1
+  Downloaded image-webp v0.2.4
+  Downloaded qoi v0.4.1
+  Downloaded gdk v0.18.2
+  Downloaded atk v0.18.2
+  Downloaded nom v8.0.0
+  Downloaded flate2 v1.1.11
+  Downloaded image v0.25.10
+  Downloaded gtk-sys v0.18.2
+  Downloaded toml_datetime v0.6.3
+  Downloaded gio v0.18.4
+  Downloaded simd-adler32 v0.3.10
+  Downloaded toml_edit v0.19.15
+  Downloaded exr v1.74.3
+  Downloaded quick-error v2.0.1
+  Downloaded openssl v0.10.82
+  Downloaded glib v0.18.5
+  Downloaded pkg-config v0.3.34
+  Downloaded zlib-rs v0.6.9
+  Downloaded gtk v0.18.2
+  Downloaded dioxus-desktop v0.7.10
+  Downloaded av-scenechange v0.14.1
+  Downloaded rayon v1.12.0
+  Downloaded serde_spanned v0.6.9
+  Downloaded zune-inflate v0.2.54
+  Downloaded linux-raw-sys v0.12.1
+  Downloaded proc-macro-crate v2.0.2
+  Downloaded target-features v0.1.6
+  Downloaded profiling-procmacros v1.0.18
+  Downloaded soup3 v0.5.0
+  Downloaded target-lexicon v0.12.16
+  Downloaded system-deps v6.2.2
+  Downloaded ravif v0.13.0
+  Downloaded x11-dl v2.21.0
+  Downloaded zune-jpeg v0.5.15
+  Downloaded winnow v0.5.40
+  Downloaded x11rb v0.13.2
+  Downloaded tiff v0.11.3
+  Downloaded webbrowser v1.2.8
+  Downloaded proc-macro-crate v1.3.1
+  Downloaded profiling v1.0.18
+  Downloaded syn v1.0.109
+  Downloaded wry v0.53.5
+  Downloaded png v0.17.16
+  Downloaded tao v0.34.8
+  Downloaded x11rb-protocol v0.13.2
+  Downloaded vcpkg v0.2.15
+  Downloaded toml v0.8.2
+  Downloaded pxfm v0.1.30
+  Downloaded tokio-macros v2.7.2
+  Downloaded simd_helpers v0.1.1
+  Downloaded signal-hook-registry v1.4.8
+  Downloaded webkit2gtk-sys v2.0.1
+  Downloaded png v0.18.1
+  Downloaded webkit2gtk v2.0.1
+  Downloaded xkeysym v0.2.1
+  Downloaded proc-macro-error-attr v1.0.4
+  Downloaded pango-sys v0.18.0
+  Downloaded weezl v0.1.12
+  Downloaded raw-window-handle v0.6.2
+  Downloaded zune-core v0.5.4
+  Downloaded rgb v0.8.53
+  Downloaded rustix v1.1.6
+  Downloaded tray-icon v0.21.3
+  Downloaded y4m v0.8.0
+  Downloaded version-compare v0.2.1
+  Downloaded soup3-sys v0.5.0
+  Downloaded rayon-core v1.13.0
+  Downloaded rav1e v0.8.1
+glib v0.18.5
+├── atk v0.18.2
+│   └── gtk v0.18.2
+│       ├── libappindicator v0.9.0
+│       │   └── tray-icon v0.21.3
+│       │       └── dioxus-desktop v0.7.10
+│       │           └── dioxus v0.7.10
+│       │               └── spike-s2-dioxus v0.1.0 (spikes/s2-ui/dioxus-min)
+│       ├── muda v0.17.2
+│       │   ├── dioxus-desktop v0.7.10 (*)
+│       │   └── tray-icon v0.21.3 (*)
+│       ├── tao v0.34.8
+│       │   └── dioxus-desktop v0.7.10 (*)
+│       ├── webkit2gtk v2.0.1
+│       │   └── wry v0.53.5
+│       │       └── dioxus-desktop v0.7.10 (*)
+│       └── wry v0.53.5 (*)
+├── cairo-rs v0.18.5
+│   ├── gdk v0.18.2
+│   │   ├── gtk v0.18.2 (*)
+│   │   └── webkit2gtk v2.0.1 (*)
+│   ├── gtk v0.18.2 (*)
+│   └── webkit2gtk v2.0.1 (*)
+├── gdk v0.18.2 (*)
+├── gdk-pixbuf v0.18.5
+│   ├── gdk v0.18.2 (*)
+│   └── gtk v0.18.2 (*)
+├── gio v0.18.4
+│   ├── gdk v0.18.2 (*)
+│   ├── gdk-pixbuf v0.18.5 (*)
+│   ├── gtk v0.18.2 (*)
+│   ├── pango v0.18.3
+│   │   ├── gdk v0.18.2 (*)
+│   │   └── gtk v0.18.2 (*)
+│   ├── soup3 v0.5.0
+│   │   ├── webkit2gtk v2.0.1 (*)
+│   │   └── wry v0.53.5 (*)
+│   └── webkit2gtk v2.0.1 (*)
+├── gtk v0.18.2 (*)
+├── javascriptcore-rs v1.1.2
+│   ├── webkit2gtk v2.0.1 (*)
+│   └── wry v0.53.5 (*)
+├── libappindicator v0.9.0 (*)
+├── pango v0.18.3 (*)
+├── soup3 v0.5.0 (*)
+└── webkit2gtk v2.0.1 (*)
+EXIT:0

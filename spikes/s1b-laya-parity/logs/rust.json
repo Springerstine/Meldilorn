@@ -1,0 +1,203 @@
+{
+  "stamp": {
+    "git_sha": "942c382cd0ad5ede92d4de8c123cb47900f90452",
+    "binary_path": "/agent/repos/meldilorn/spikes/s1b-laya-parity/../../target/release/spike-s1-laya",
+    "binary_sha256": "a45bd2b4c97aa7e46e624e4de1e05ce3cafb16a95ae6f839929b1702cdf5f203",
+    "image_name": "localhost/s1b-parity:local",
+    "image_id": "9fc89f73b015a5a44bc2fc4bcd4e4e43171567356892525f8174accd044ab1a7",
+    "base_image": "docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016",
+    "started_utc": "2026-12-05T23:54:40Z",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+    "podman": "podman version 4.9.3",
+    "network_check": "closed OSError: [Errno 101] Network is unreachable",
+    "compare_exit": "0",
+    "container_python": "3.12.16"
+  },
+  "role": "rust-candle",
+  "revision": "ad9acb9735027bc4eabc1dfb2a15d58bfec0c772",
+  "weight_sha256": "891102d372688fc2a094dac56a384bc537b87c63f21f9f3dac0be2b7cbc8d86c",
+  "answers": [
+    {
+      "item_id": "s1-demo",
+      "question_id": "billing",
+      "kind": "noul",
+      "keys": [
+        "false",
+        "true"
+      ],
+      "option_texts": [
+        "false: no, the statement does not hold",
+        "true: yes, the statement holds"
+      ],
+      "probabilities": [
+        0.10124552994966507,
+        0.8987545371055603
+      ],
+      "noul": 0.8987545371055603,
+      "choice_index": null,
+      "confidence_measure": "confidence_entropy_v1",
+      "confidence": 0.5270686149597168,
+      "act_probability": 1.0,
+      "input_tokens": 41,
+      "elapsed_ms": 7028,
+      "vm_hwm_kib": 2453560
+    },
+    {
+      "item_id": "readme-quickstart",
+      "question_id": "department",
+      "kind": "choice",
+      "keys": [
+        "billing",
+        "technical",
+        "other"
+      ],
+      "option_texts": [
+        "billing: invoices, payments, refunds",
+        "technical: bugs, outages, system errors",
+        "other: everything else"
+      ],
+      "probabilities": [
+        0.9865158796310425,
+        0.00797469262033701,
+        0.005509360693395138
+      ],
+      "noul": null,
+      "choice_index": 0,
+      "confidence_measure": "confidence_entropy_v1",
+      "confidence": 0.9266545176506042,
+      "act_probability": 1.0,
+      "input_tokens": 59,
+      "elapsed_ms": 6426,
+      "vm_hwm_kib": 2464796
+    },
+    {
+      "item_id": "readme-quickstart",
+      "question_id": "urgency",
+      "kind": "score",
+      "keys": [
+        "0",
+        "1",
+        "2"
+      ],
+      "option_texts": [
+        "level 0: not urgent",
+        "level 1: soon",
+        "level 2: blocking"
+      ],
+      "probabilities": [
+        0.03890401870012283,
+        0.1500231772661209,
+        0.811072826385498
+      ],
+      "noul": null,
+      "choice_index": null,
+      "confidence_measure": "confidence_entropy_v1",
+      "confidence": 0.4713937044143677,
+      "act_probability": 1.0,
+      "input_tokens": 49,
+      "elapsed_ms": 1455,
+      "vm_hwm_kib": 2478372
+    },
+    {
+      "item_id": "readme-quickstart",
+      "question_id": "churn_risk",
+      "kind": "noul",
+      "keys": [
+        "false",
+        "true"
+      ],
+      "option_texts": [
+        "false: no, the statement does not hold",
+        "true: yes, the statement holds"
+      ],
+      "probabilities": [
+        0.12098205834627151,
+        0.8790179491043091
+      ],
+      "noul": 0.8790179491043091,
+      "choice_index": null,
+      "confidence_measure": "confidence_entropy_v1",
+      "confidence": 0.4678228497505188,
+      "act_probability": 1.0,
+      "input_tokens": 56,
+      "elapsed_ms": 2645,
+      "vm_hwm_kib": 2487032
+    },
+    {
+      "item_id": "login-error",
+      "question_id": "department",
+      "kind": "choice",
+      "keys": [
+        "billing",
+        "technical"
+      ],
+      "option_texts": [
+        "billing: invoices, payments, refunds",
+        "technical: bugs, outages, system errors"
+      ],
+      "probabilities": [
+        0.06534440815448761,
+        0.9346556067466736
+      ],
+      "noul": null,
+      "choice_index": 1,
+      "confidence_measure": "confidence_entropy_v1",
+      "confidence": 0.6516953706741333,
+      "act_probability": 1.0,
+      "input_tokens": 46,
+      "elapsed_ms": 1277,
+      "vm_hwm_kib": 2487032
+    },
+    {
+      "item_id": "login-error",
+      "question_id": "outage",
+      "kind": "noul",
+      "keys": [
+        "false",
+        "true"
+      ],
+      "option_texts": [
+        "false: no, the statement does not hold",
+        "true: yes, the statement holds"
+      ],
+      "probabilities": [
+        0.12785835564136505,
+        0.8721416592597961
+      ],
+      "noul": 0.8721416592597961,
+      "choice_index": null,
+      "confidence_measure": "confidence_entropy_v1",
+      "confidence": 0.44846469163894653,
+      "act_probability": 1.0,
+      "input_tokens": 47,
+      "elapsed_ms": 1374,
+      "vm_hwm_kib": 2491128
+    },
+    {
+      "item_id": "login-error",
+      "question_id": "severity",
+      "kind": "score",
+      "keys": [
+        "0",
+        "1"
+      ],
+      "option_texts": [
+        "level 0: minor",
+        "level 1: major"
+      ],
+      "probabilities": [
+        0.17777246236801147,
+        0.8222275376319885
+      ],
+      "noul": null,
+      "choice_index": null,
+      "confidence_measure": "confidence_entropy_v1",
+      "confidence": 0.324820339679718,
+      "act_probability": 1.0,
+      "input_tokens": 36,
+      "elapsed_ms": 1429,
+      "vm_hwm_kib": 2490660
+    }
+  ]
+}

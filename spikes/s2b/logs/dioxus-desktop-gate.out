@@ -1,0 +1,46 @@
+   Compiling proc-macro2 v1.0.107
+    Checking futures-core v0.3.34
+    Checking futures-util v0.3.34
+   Compiling quote v1.0.47
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling wasm-bindgen-macro-support v0.2.130
+   Compiling serde_derive v1.0.229
+    Checking serde v1.0.229
+   Compiling thiserror-impl v2.0.21
+   Compiling tracing-attributes v0.1.31
+   Compiling wasm-bindgen-macro v0.2.130
+    Checking wasm-bindgen v0.2.130
+   Compiling const_format_proc_macros v0.2.37
+    Checking js-sys v0.3.107
+    Checking tracing v0.1.44
+    Checking thiserror v2.0.21
+    Checking subsecond-types v0.7.10
+    Checking generational-box v0.7.10
+    Checking slotmap v1.1.1
+    Checking const_format v0.2.37
+    Checking futures-channel v0.3.34
+    Checking spike-s2b-fixtures v0.1.0 (spikes/s2b/fixtures)
+    Checking web-sys v0.3.107
+    Checking wasm-bindgen-futures v0.4.80
+    Checking subsecond v0.7.10
+    Checking dioxus-core v0.7.10
+    Checking dioxus v0.7.10
+    Checking spike-s2b-dioxus v0.1.0 (spikes/s2b/dioxus-app)
+error: Dioxus desktop stays gated until the glib crate is >= 0.20 (RUSTSEC-2024-0429).
+  --> spikes/s2b/dioxus-app/src/main.rs:16:1
+   |
+16 | compile_error!("Dioxus desktop stays gated until the glib crate is >= 0.20 (RUSTSEC-2024-0429).");
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: could not compile `spike-s2b-dioxus` (bin "spike-s2b-dioxus") due to 1 previous error
+warning: unused dependency `dioxus`
+  --> spikes/s2b/dioxus-app/Cargo.toml:12:1
+   |
+12 | dioxus = { version = "=0.7.10", default-features = false }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `dioxus`
+warning: `spike-s2b-dioxus` (manifest) generated 1 warning
+EXIT:101

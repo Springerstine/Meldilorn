@@ -1,0 +1,23 @@
+date_utc=2026-11-30T23:12:40Z
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: x86_64-unknown-linux-gnu
+release: 1.100.1
+LLVM version: 23.1.5
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+release: 1.100.1
+commit-hash: 3acc79c0c841844675bc53a605922dbfc441e750
+commit-date: 2026-11-05
+host: x86_64-unknown-linux-gnu
+libgit2: 1.9.6 (sys:0.21.0 vendored)
+libcurl: 8.21.0-DEV (sys:0.4.90+curl-8.21.0 vendored ssl:OpenSSL/3.6.3)
+ssl: OpenSSL 3.6.3 9 Jun 2026
+os: Ubuntu 24.4.0 (noble) [64-bit]
+nproc=4
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        10Gi       854Mi        17Mi       4.3Gi       4.8Gi
+Swap:             0B          0B          0B
+DISPLAY=:1
+wasm-opt version 108

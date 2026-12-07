@@ -1,0 +1,14 @@
+head_sha=371639a3c6c594d38e0067327f0566120ccebfdc
+clean_tree=1
+forced_sha_mismatch=1
+bindgen_tmp=/tmp/tmp.O5pHtjhUiW
+bad_sums=/tmp/tmp.aPo6Htk6gj
+sums_file_uses_bare_name=wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz
+wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz: FAILED
+sha256sum: WARNING: 1 computed checksum did NOT match
+EXIT:1
+binary_not_run
+bindgen_tmp=/tmp/tmp.O5pHtjhUiW
+bindgen_tmp_gone=1
+bad_sums=/tmp/tmp.aPo6Htk6gj
+bad_sums_gone=1

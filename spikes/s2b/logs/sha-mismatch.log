@@ -1,0 +1,7 @@
+forced_sha_mismatch=1
+sums_file_uses_bare_name=wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz
+wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz: FAILED
+sha256sum: WARNING: 1 computed checksum did NOT match
+EXIT:1
+binary_not_run
+MISMATCH_EXIT:1

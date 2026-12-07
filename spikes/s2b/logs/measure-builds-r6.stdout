@@ -1,0 +1,98 @@
+head_sha=3e38726a8c9224a16b058230ea34ab8b3d78597d
+clean_tree=1
+bindgen_tmp=/tmp/tmp.6aGSLJs78w
+wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz: OK
+
+===== dioxus-desktop-gate =====
+COMMAND: cargo check --manifest-path spikes/s2b/Cargo.toml -p spike-s2b-dioxus --features desktop --target wasm32-unknown-unknown
+CARGO_BUILD_JOBS=2
+EXIT:101
+
+===== dioxus-desktop-glib-tree =====
+COMMAND: cargo tree -p spike-s2-dioxus --features desktop -i glib
+CARGO_BUILD_JOBS=2
+EXIT:0
+
+===== leptos-cold =====
+COMMAND: cargo build --manifest-path spikes/s2b/Cargo.toml -p spike-s2b-leptos --release --target wasm32-unknown-unknown
+CARGO_BUILD_JOBS=2
+EXIT:0
+
+===== leptos-incremental =====
+COMMAND: cargo build --manifest-path spikes/s2b/Cargo.toml -p spike-s2b-leptos --release --target wasm32-unknown-unknown
+CARGO_BUILD_JOBS=2
+EXIT:0
+
+===== leptos-restore =====
+COMMAND: cargo build --manifest-path spikes/s2b/Cargo.toml -p spike-s2b-leptos --release --target wasm32-unknown-unknown
+CARGO_BUILD_JOBS=2
+EXIT:0
+
+===== leptos-bindgen =====
+COMMAND: /tmp/tmp.6aGSLJs78w/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen --target web --out-dir spikes/s2b/leptos-app/dist spikes/s2b/.targets/leptos/wasm32-unknown-unknown/release/spike-s2b-leptos.wasm
+CARGO_BUILD_JOBS=2
+EXIT:0
+
+===== leptos-wasm-opt =====
+COMMAND: wasm-opt -Oz spikes/s2b/leptos-app/dist/spike-s2b-leptos_bg.raw.wasm -o spikes/s2b/leptos-app/dist/spike-s2b-leptos_bg.opt.wasm
+CARGO_BUILD_JOBS=2
+EXIT:127
+
+===== dioxus-web-cold =====
+COMMAND: cargo build --manifest-path spikes/s2b/Cargo.toml -p spike-s2b-dioxus --features web --release --target wasm32-unknown-unknown
+CARGO_BUILD_JOBS=2
+EXIT:0
+
+===== dioxus-web-incremental =====
+COMMAND: cargo build --manifest-path spikes/s2b/Cargo.toml -p spike-s2b-dioxus --features web --release --target wasm32-unknown-unknown
+CARGO_BUILD_JOBS=2
+EXIT:0
+
+===== dioxus-web-restore =====
+COMMAND: cargo build --manifest-path spikes/s2b/Cargo.toml -p spike-s2b-dioxus --features web --release --target wasm32-unknown-unknown
+CARGO_BUILD_JOBS=2
+EXIT:0
+
+===== dioxus-bindgen =====
+COMMAND: /tmp/tmp.6aGSLJs78w/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen --target web --out-dir spikes/s2b/dioxus-app/dist spikes/s2b/.targets/dioxus/wasm32-unknown-unknown/release/spike-s2b-dioxus.wasm
+CARGO_BUILD_JOBS=2
+EXIT:0
+
+===== dioxus-wasm-opt =====
+COMMAND: wasm-opt -Oz spikes/s2b/dioxus-app/dist/spike-s2b-dioxus_bg.raw.wasm -o spikes/s2b/dioxus-app/dist/spike-s2b-dioxus_bg.opt.wasm
+CARGO_BUILD_JOBS=2
+EXIT:127
+
+===== tauri-cold =====
+COMMAND: cargo build --manifest-path spikes/s2b/Cargo.toml -p spike-s2b-tauri --features shell --release
+CARGO_BUILD_JOBS=2
+EXIT:101
+
+===== tauri-incremental =====
+COMMAND: cargo build --manifest-path spikes/s2b/Cargo.toml -p spike-s2b-tauri --features shell --release
+CARGO_BUILD_JOBS=2
+EXIT:101
+
+===== tauri-restore =====
+COMMAND: cargo build --manifest-path spikes/s2b/Cargo.toml -p spike-s2b-tauri --features shell --release
+CARGO_BUILD_JOBS=2
+EXIT:101
+
+===== npm-ci =====
+COMMAND: npm ci --ignore-scripts --prefix spikes/s2b/tools
+CARGO_BUILD_JOBS=2
+EXIT:0
+
+===== browser-leptos =====
+COMMAND: node spikes/s2b/tools/measure.mjs spikes/s2b/leptos-app/dist spikes/s2b/logs/browser-leptos.json
+CARGO_BUILD_JOBS=2
+EXIT:0
+
+===== browser-dioxus-web =====
+COMMAND: node spikes/s2b/tools/measure.mjs spikes/s2b/dioxus-app/dist spikes/s2b/logs/browser-dioxus-web.json
+CARGO_BUILD_JOBS=2
+EXIT:0
+measure-builds done
+bindgen_tmp=/tmp/tmp.6aGSLJs78w
+bindgen_tmp_gone=1
+BUILD_EXIT:0

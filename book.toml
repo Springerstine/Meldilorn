@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# Local preview only. Run `mdbook serve` from the repo root.
+
+[book]
+title = "Meldilorn"
+authors = ["Zachary Springer"]
+description = "Design documents for Meldilorn (Meldi), a modular AI agent harness."
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "book"
+create-missing = false

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+fn main() {
+    println!("cargo:rerun-if-changed=tauri.conf.json");
+    println!("cargo:rerun-if-changed=capabilities");
+    println!("cargo:rerun-if-changed=../dist");
+    #[cfg(feature = "shell")]
+    {
+        let manifest = tauri_build::AppManifest::new().commands(&["app_version"]);
+        let attrs = tauri_build::Attributes::new().app_manifest(manifest);
+        if let Err(error) = tauri_build::try_build(attrs) {
+            println!("{error:#}");
+            std::process::exit(1);
+        }
+    }
+}

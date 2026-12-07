@@ -1,0 +1,83 @@
+
+===== dioxus-desktop-gate =====
+EXIT:101
+
+===== dioxus-desktop-glib-tree =====
+EXIT:0
+
+===== leptos-cold =====
+EXIT:0
+
+===== leptos-incremental =====
+EXIT:0
+
+===== leptos-restore =====
+EXIT:0
+
+===== leptos-bindgen =====
+EXIT:1
+
+===== leptos-wasm-opt =====
+EXIT:1
+
+===== dioxus-web-cold =====
+EXIT:0
+
+===== dioxus-web-incremental =====
+EXIT:0
+
+===== dioxus-web-restore =====
+EXIT:0
+
+===== dioxus-bindgen =====
+EXIT:1
+
+===== dioxus-wasm-opt =====
+EXIT:1
+
+===== tauri-cold =====
+EXIT:101
+
+===== tauri-incremental =====
+EXIT:101
+
+===== tauri-restore =====
+EXIT:101
+
+===== npm-install =====
+EXIT:0
+
+===== browser-leptos =====
+EXIT:1
+
+===== browser-dioxus-web =====
+
+===== leptos-bindgen =====
+EXIT:0
+
+===== leptos-wasm-opt =====
+EXIT:0
+
+===== dioxus-web-bindgen =====
+EXIT:0
+
+===== dioxus-web-wasm-opt =====
+EXIT:1
+
+===== tauri-cold-retry =====
+EXIT:0
+
+===== tauri-incremental-retry =====
+EXIT:0
+
+===== tauri-restore-retry =====
+EXIT:0
+
+===== browser-leptos =====
+EXIT:1
+
+===== browser-dioxus-web =====
+EXIT:143
+
+===== tauri-launch =====
+measure-rest done

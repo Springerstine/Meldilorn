@@ -1,0 +1,3 @@
+[parse exception: invalid code after misc prefix: 17 (at 0:465314)]
+Fatal: error parsing wasm
+EXIT:1

@@ -1,0 +1,15 @@
+===== reject-star =====
+COMMAND: curl -sS -D - -o /dev/null -H Origin: https://evil.example -H Content-Type: application/json --data {"page":"leptos"} http://127.0.0.1:9741/record
+curl_exit:0
+===== reject-text =====
+COMMAND: curl -sS -D - -o /dev/null -H Origin: tauri://localhost -H Content-Type: text/plain --data not-json http://127.0.0.1:9741/record
+curl_exit:0
+===== reject-large =====
+COMMAND: curl -sS -D - -o /dev/null -H Origin: tauri://localhost -H Content-Type: application/json --data-binary @/tmp/tmp.thzgkU9g0L http://127.0.0.1:9741/record
+curl_exit:0
+===== allow-tauri =====
+COMMAND: curl -sS -D - -o /dev/null -H Origin: tauri://localhost -H Content-Type: application/json --data {"page":"check"} http://127.0.0.1:9741/record
+curl_exit:0
+===== saved-body =====
+{"page":"check"}
+record-server-checks done

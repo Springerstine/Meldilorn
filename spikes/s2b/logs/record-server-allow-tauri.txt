@@ -1,0 +1,7 @@
+HTTP/1.0 204 No Content
+Server: BaseHTTP/0.6 Python/3.12.3
+Date: Tue, 01 Dec 2026 00:35:12 GMT
+Access-Control-Allow-Origin: tauri://localhost
+Vary: Origin
+
+curl_exit:0

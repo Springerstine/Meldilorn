@@ -1,0 +1,11 @@
+   Compiling spike-s2b-tauri v0.1.0 (spikes/s2b/tauri-shell)
+error: proc macro panicked
+  --> src/main.rs:16:14
+   |
+16 |         .run(tauri::generate_context!())
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: message: failed to open icon spikes/s2b/tauri-shell/icons/icon.png: No such file or directory (os error 2)
+
+error: could not compile `spike-s2b-tauri` (bin "spike-s2b-tauri") due to 1 previous error
+EXIT:101

@@ -1,0 +1,17 @@
+file://spikes/s2b/tools/node_modules/puppeteer-core/lib/puppeteer/api/Realm.js:65
+        this.taskManager.terminateAll(new Error('waitForFunction failed: frame got detached.'));
+                                      ^
+
+Error: waitForFunction failed: frame got detached.
+    at IsolatedWorld.dispose (file://spikes/s2b/tools/node_modules/puppeteer-core/lib/puppeteer/api/Realm.js:65:39)
+    at [nodejs.dispose] (file://spikes/s2b/tools/node_modules/puppeteer-core/lib/puppeteer/api/Realm.js:68:14)
+    at [nodejs.dispose] (file://spikes/s2b/tools/node_modules/puppeteer-core/lib/puppeteer/cdp/IsolatedWorld.js:161:29)
+    at [nodejs.dispose] (file://spikes/s2b/tools/node_modules/puppeteer-core/lib/puppeteer/cdp/Frame.js:362:51)
+    at #removeFramesRecursively (file://spikes/s2b/tools/node_modules/puppeteer-core/lib/puppeteer/cdp/FrameManager.js:728:29)
+    at #onClientDisconnect (file://spikes/s2b/tools/node_modules/puppeteer-core/lib/puppeteer/cdp/FrameManager.js:146:46)
+    at file://spikes/s2b/tools/node_modules/puppeteer-core/lib/puppeteer/cdp/FrameManager.js:121:42
+    at onceHandler (file://spikes/s2b/tools/node_modules/puppeteer-core/lib/puppeteer/common/EventEmitter.js:98:13)
+    at file://spikes/s2b/tools/node_modules/puppeteer-core/lib/third_party/mitt/mitt.js:36:7
+    at Array.map (<anonymous>)
+
+Node.js v22.23.4

@@ -1,0 +1,7 @@
+bindgen_tmp=/tmp/tmp.O5pHtjhUiW
+bindgen_tmp_gone=1
+bad_sums=/tmp/tmp.aPo6Htk6gj
+bad_sums_gone=1
+bindgen_tmp=/tmp/tmp.6aGSLJs78w
+bindgen_tmp=/tmp/tmp.6aGSLJs78w
+bindgen_tmp_gone=1

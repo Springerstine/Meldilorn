@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+[application]
+name = "spike-s2-dioxus"
+default_platform = "web"
+
+[web.app]
+title = "Meldilorn"
+
+[web.resource]
+style = []
+script = []

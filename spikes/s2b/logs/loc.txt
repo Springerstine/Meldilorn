@@ -1,0 +1,6 @@
+  112 spikes/s2b/leptos-app/src/graph.rs
+   92 spikes/s2b/leptos-app/src/diff.rs
+  106 spikes/s2b/dioxus-app/src/graph.rs
+   96 spikes/s2b/dioxus-app/src/diff.rs
+  535 spikes/s2b/fixtures/src/lib.rs
+  941 total

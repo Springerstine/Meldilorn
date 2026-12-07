@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# Spike S2b is its own workspace.
+# The Tauri shell links webkit2gtk-sys 3.
+# The root workspace still resolves webkit2gtk-sys 2 from the S2 desktop feature.
+# Cargo allows one links value in a resolve, so this shell cannot join the root workspace.
+[workspace]
+resolver = "2"
+members = ["fixtures", "leptos-app", "dioxus-app", "tauri-shell"]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+publish = false
+rust-version = "1.100.1"

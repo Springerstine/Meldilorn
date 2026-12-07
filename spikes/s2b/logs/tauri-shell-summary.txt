@@ -1,0 +1,17 @@
+order=A,C,A,C,A,C
+warmup=first loop of each load dropped
+timed_runs_per_load=10
+paint_timed=false
+timer=performance.now around the update plus getBoundingClientRect
+load=1 page=leptos timer_resolution_ms=1.000 pan_median=6.000 pan_p90=7.000 diff_median=141.500 diff_p90=157.000
+load=2 page=dioxus timer_resolution_ms=1.000 pan_median=7.000 pan_p90=7.000 diff_median=125.000 diff_p90=127.000
+load=3 page=leptos timer_resolution_ms=1.000 pan_median=6.000 pan_p90=7.000 diff_median=135.000 diff_p90=144.000
+load=4 page=dioxus timer_resolution_ms=1.000 pan_median=7.000 pan_p90=7.000 diff_median=122.500 diff_p90=124.000
+load=5 page=leptos timer_resolution_ms=1.000 pan_median=6.000 pan_p90=6.000 diff_median=136.500 diff_p90=146.000
+load=6 page=dioxus timer_resolution_ms=1.000 pan_median=7.000 pan_p90=8.000 diff_median=125.000 diff_p90=131.000
+across_loads page=leptos
+pan_one_step_ms count=30 min=6.000 median=6.000 p90=7.000 max=8.000
+diff_render_prealigned_rows_ms count=30 min=132.000 median=136.500 p90=148.000 max=160.000
+across_loads page=dioxus
+pan_one_step_ms count=30 min=7.000 median=7.000 p90=7.000 max=8.000
+diff_render_prealigned_rows_ms count=30 min=120.000 median=124.500 p90=129.000 max=138.000

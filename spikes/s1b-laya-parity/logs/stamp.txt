@@ -1,0 +1,12 @@
+git_sha=942c382cd0ad5ede92d4de8c123cb47900f90452
+binary_path=/agent/repos/meldilorn/spikes/s1b-laya-parity/../../target/release/spike-s1-laya
+binary_sha256=a45bd2b4c97aa7e46e624e4de1e05ce3cafb16a95ae6f839929b1702cdf5f203
+image_name=localhost/s1b-parity:local
+image_id=9fc89f73b015a5a44bc2fc4bcd4e4e43171567356892525f8174accd044ab1a7
+base_image=docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+started_utc=2026-12-05T23:54:40Z
+rustc=rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo=cargo 1.100.1 (3acc79c0c 2026-11-05)
+podman=podman version 4.9.3
+network_check=closed OSError: [Errno 101] Network is unreachable
+compare_exit=0

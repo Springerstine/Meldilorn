@@ -1,0 +1,5 @@
+error: failed reading 'spikes/s2b/.targets/leptos/wasm32-unknown-unknown/release/spike_s2b_leptos.wasm'
+
+Caused by:
+    No such file or directory (os error 2)
+EXIT:1

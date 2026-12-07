@@ -1,0 +1,49 @@
+warning[license-not-encountered]: license was not encountered
+   ┌─ deny.toml:13:6
+   │
+13 │     "Apache-2.0 WITH LLVM-exception",
+   │      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ unmatched license allowance
+
+warning[license-not-encountered]: license was not encountered
+   ┌─ deny.toml:14:6
+   │
+14 │     "BSD-2-Clause",
+   │      ━━━━━━━━━━━━ unmatched license allowance
+
+warning[license-not-encountered]: license was not encountered
+   ┌─ deny.toml:15:6
+   │
+15 │     "BSL-1.0",
+   │      ━━━━━━━ unmatched license allowance
+
+warning[license-not-encountered]: license was not encountered
+   ┌─ deny.toml:16:6
+   │
+16 │     "CC0-1.0",
+   │      ━━━━━━━ unmatched license allowance
+
+warning[license-not-encountered]: license was not encountered
+   ┌─ deny.toml:17:6
+   │
+17 │     "ISC",
+   │      ━━━ unmatched license allowance
+
+warning[license-not-encountered]: license was not encountered
+   ┌─ deny.toml:19:6
+   │
+19 │     "Unicode-3.0",
+   │      ━━━━━━━━━━━ unmatched license allowance
+
+warning[license-not-encountered]: license was not encountered
+   ┌─ deny.toml:20:6
+   │
+20 │     "Unlicense",
+   │      ━━━━━━━━━ unmatched license allowance
+
+warning[license-not-encountered]: license was not encountered
+   ┌─ deny.toml:21:6
+   │
+21 │     "Zlib",
+   │      ━━━━ unmatched license allowance
+
+advisories ok, licenses ok, sources ok

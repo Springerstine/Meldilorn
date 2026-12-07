@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The main window may call app_version. No other command.",
+  "windows": ["main"],
+  "permissions": ["allow-app-version"]
+}

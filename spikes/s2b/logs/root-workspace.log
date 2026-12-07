@@ -1,0 +1,18 @@
+head_sha=ace4578aff4309a32df908b3484e5660498ecc05
+date_utc=2026-12-01T00:33:31Z
+CC=gcc
+CXX=g++
+CARGO_BUILD_JOBS=2
+===== root-lock-grep =====
+COMMAND: grep -n spike-s2b Cargo.lock
+EXIT:1
+===== root-build =====
+COMMAND: cargo build --workspace
+EXIT:0
+===== root-test =====
+COMMAND: cargo test --workspace
+EXIT:0
+===== root-clippy =====
+COMMAND: cargo clippy --workspace --all-targets -- -D warnings
+EXIT:0
+root-workspace done

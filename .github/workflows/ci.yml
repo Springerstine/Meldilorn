@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+name: ci
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        # v4.4.0
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Rust toolchain
+        # Commit df2a88e9 (2026-11-15). This revision has no release tag.
+        # The action requires the toolchain input. It does not read rust-toolchain.toml.
+        # The channel, components, and target below match that file.
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: "1.100.1"
+          components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
+
+      - name: Format
+        run: |
+          cargo fmt --all -- --check
+          cargo fmt --all --manifest-path app/Cargo.toml -- --check
+
+      - name: Clippy
+        run: |
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked --manifest-path app/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo clippy --locked --manifest-path app/Cargo.toml -p meldi-ui --target wasm32-unknown-unknown --all-targets -- -D warnings
+
+      - name: Test
+        run: |
+          cargo test --locked --workspace
+          cargo test --locked --manifest-path app/Cargo.toml --workspace
+
+      - name: Frontend wasm
+        run: app/ci/build-frontend.sh
+
+      - name: Linux WebKit packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            xvfb
+
+      - name: Shell clippy and test
+        run: |
+          # shell-test enables tauri/test for the refusal test. The product build uses shell only.
+          cargo clippy --locked --manifest-path app/Cargo.toml -p meldi-shell --features shell-test --all-targets -- -D warnings
+          xvfb-run -a cargo test --locked --manifest-path app/Cargo.toml -p meldi-shell --features shell-test -- --test-threads=1
+          cargo build --locked --manifest-path app/Cargo.toml -p meldi-shell --features shell
+
+      - name: gitleaks
+        # fetch-depth 0 fetches refs/heads/*, so origin/main is already present.
+        run: app/ci/run-gitleaks.sh "$GITHUB_WORKSPACE" origin/main

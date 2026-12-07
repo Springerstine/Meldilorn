@@ -1,0 +1,403 @@
+{
+  "stamp": {
+    "git_sha": "942c382cd0ad5ede92d4de8c123cb47900f90452",
+    "binary_path": "/agent/repos/meldilorn/spikes/s1b-laya-parity/../../target/release/spike-s1-laya",
+    "binary_sha256": "a45bd2b4c97aa7e46e624e4de1e05ce3cafb16a95ae6f839929b1702cdf5f203",
+    "image_name": "localhost/s1b-parity:local",
+    "image_id": "9fc89f73b015a5a44bc2fc4bcd4e4e43171567356892525f8174accd044ab1a7",
+    "base_image": "docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016",
+    "started_utc": "2026-12-05T23:54:40Z",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+    "podman": "podman version 4.9.3",
+    "network_check": "closed OSError: [Errno 101] Network is unreachable",
+    "compare_exit": "0",
+    "container_python": "3.12.16"
+  },
+  "abs_tol": 0.001,
+  "overall": "pass",
+  "python_parity": "pass",
+  "questions": [
+    {
+      "checks": [
+        {
+          "abs_diff": 4.546289443974061e-05,
+          "limit": 0.001,
+          "name": "noul",
+          "pass": true
+        },
+        {
+          "abs_diff": 0.0,
+          "limit": 0.001,
+          "name": "act_probability",
+          "pass": true
+        },
+        {
+          "abs_diff": 0.37173138504028325,
+          "gated": false,
+          "name": "confidence_entropy_v1",
+          "note": "intentional difference, owner decision B",
+          "python": 0.8988,
+          "rust": 0.5270686149597168,
+          "rust_measure": "confidence_entropy_v1"
+        }
+      ],
+      "item_id": "s1-demo",
+      "pass": true,
+      "question_id": "billing"
+    },
+    {
+      "checks": [
+        {
+          "abs_diff": 0.0,
+          "limit": 0.0,
+          "name": "keys",
+          "pass": true
+        },
+        {
+          "gated": false,
+          "name": "key_order",
+          "python": [
+            "billing",
+            "technical",
+            "other"
+          ],
+          "rust": [
+            "billing",
+            "technical",
+            "other"
+          ],
+          "same": true
+        },
+        {
+          "abs_diff": 1.5879631042436948e-05,
+          "limit": 0.001,
+          "name": "probability:billing",
+          "pass": true
+        },
+        {
+          "abs_diff": 2.5307379662990737e-05,
+          "limit": 0.001,
+          "name": "probability:technical",
+          "pass": true
+        },
+        {
+          "abs_diff": 9.360693395138106e-06,
+          "limit": 0.001,
+          "name": "probability:other",
+          "pass": true
+        },
+        {
+          "abs_diff": 0.0,
+          "limit": 0.0,
+          "name": "choice",
+          "pass": true,
+          "python": "billing",
+          "rust": "billing"
+        },
+        {
+          "abs_diff": 0.0,
+          "limit": 0.001,
+          "name": "act_probability",
+          "pass": true
+        },
+        {
+          "abs_diff": 4.5482349395720156e-05,
+          "gated": false,
+          "name": "confidence_entropy_v1",
+          "note": "intentional difference, owner decision B",
+          "python": 0.9267,
+          "rust": 0.9266545176506042,
+          "rust_measure": "confidence_entropy_v1"
+        }
+      ],
+      "item_id": "readme-quickstart",
+      "pass": true,
+      "question_id": "department"
+    },
+    {
+      "checks": [
+        {
+          "abs_diff": 0.0,
+          "limit": 0.0,
+          "name": "keys",
+          "pass": true
+        },
+        {
+          "gated": false,
+          "name": "key_order",
+          "python": [
+            "0",
+            "1",
+            "2"
+          ],
+          "rust": [
+            "0",
+            "1",
+            "2"
+          ],
+          "same": true
+        },
+        {
+          "abs_diff": 4.018700122836172e-06,
+          "limit": 0.001,
+          "name": "probability:0",
+          "pass": true
+        },
+        {
+          "abs_diff": 2.3177266120916196e-05,
+          "limit": 0.001,
+          "name": "probability:1",
+          "pass": true
+        },
+        {
+          "abs_diff": 2.717361450199629e-05,
+          "limit": 0.001,
+          "name": "probability:2",
+          "pass": true
+        },
+        {
+          "abs_diff": 3.116996288299312e-05,
+          "limit": 0.001,
+          "name": "score",
+          "pass": true
+        },
+        {
+          "abs_diff": 0.0,
+          "limit": 0.001,
+          "name": "act_probability",
+          "pass": true
+        },
+        {
+          "abs_diff": 6.295585632309919e-06,
+          "gated": false,
+          "name": "confidence_entropy_v1",
+          "note": "intentional difference, owner decision B",
+          "python": 0.4714,
+          "rust": 0.4713937044143677,
+          "rust_measure": "confidence_entropy_v1"
+        }
+      ],
+      "item_id": "readme-quickstart",
+      "pass": true,
+      "question_id": "urgency"
+    },
+    {
+      "checks": [
+        {
+          "abs_diff": 1.794910430907848e-05,
+          "limit": 0.001,
+          "name": "noul",
+          "pass": true
+        },
+        {
+          "abs_diff": 0.0,
+          "limit": 0.001,
+          "name": "act_probability",
+          "pass": true
+        },
+        {
+          "abs_diff": 0.4111771502494812,
+          "gated": false,
+          "name": "confidence_entropy_v1",
+          "note": "intentional difference, owner decision B",
+          "python": 0.879,
+          "rust": 0.4678228497505188,
+          "rust_measure": "confidence_entropy_v1"
+        }
+      ],
+      "item_id": "readme-quickstart",
+      "pass": true,
+      "question_id": "churn_risk"
+    },
+    {
+      "checks": [
+        {
+          "abs_diff": 0.0,
+          "limit": 0.0,
+          "name": "keys",
+          "pass": true
+        },
+        {
+          "gated": false,
+          "name": "key_order",
+          "python": [
+            "billing",
+            "technical"
+          ],
+          "rust": [
+            "billing",
+            "technical"
+          ],
+          "same": true
+        },
+        {
+          "abs_diff": 4.440815448761293e-05,
+          "limit": 0.001,
+          "name": "probability:billing",
+          "pass": true
+        },
+        {
+          "abs_diff": 4.4393253326391324e-05,
+          "limit": 0.001,
+          "name": "probability:technical",
+          "pass": true
+        },
+        {
+          "abs_diff": 0.0,
+          "limit": 0.0,
+          "name": "choice",
+          "pass": true,
+          "python": "technical",
+          "rust": "technical"
+        },
+        {
+          "abs_diff": 0.0,
+          "limit": 0.001,
+          "name": "act_probability",
+          "pass": true
+        },
+        {
+          "abs_diff": 4.6293258666452175e-06,
+          "gated": false,
+          "name": "confidence_entropy_v1",
+          "note": "intentional difference, owner decision B",
+          "python": 0.6517,
+          "rust": 0.6516953706741333,
+          "rust_measure": "confidence_entropy_v1"
+        }
+      ],
+      "item_id": "login-error",
+      "pass": true,
+      "question_id": "department"
+    },
+    {
+      "checks": [
+        {
+          "abs_diff": 4.1659259796156256e-05,
+          "limit": 0.001,
+          "name": "noul",
+          "pass": true
+        },
+        {
+          "abs_diff": 0.0,
+          "limit": 0.001,
+          "name": "act_probability",
+          "pass": true
+        },
+        {
+          "abs_diff": 0.42363530836105345,
+          "gated": false,
+          "name": "confidence_entropy_v1",
+          "note": "intentional difference, owner decision B",
+          "python": 0.8721,
+          "rust": 0.44846469163894653,
+          "rust_measure": "confidence_entropy_v1"
+        }
+      ],
+      "item_id": "login-error",
+      "pass": true,
+      "question_id": "outage"
+    },
+    {
+      "checks": [
+        {
+          "abs_diff": 0.0,
+          "limit": 0.0,
+          "name": "keys",
+          "pass": true
+        },
+        {
+          "gated": false,
+          "name": "key_order",
+          "python": [
+            "0",
+            "1"
+          ],
+          "rust": [
+            "0",
+            "1"
+          ],
+          "same": true
+        },
+        {
+          "abs_diff": 2.753763198853898e-05,
+          "limit": 0.001,
+          "name": "probability:0",
+          "pass": true
+        },
+        {
+          "abs_diff": 2.753763198848347e-05,
+          "limit": 0.001,
+          "name": "probability:1",
+          "pass": true
+        },
+        {
+          "abs_diff": 2.753763198848347e-05,
+          "limit": 0.001,
+          "name": "score",
+          "pass": true
+        },
+        {
+          "abs_diff": 0.0,
+          "limit": 0.001,
+          "name": "act_probability",
+          "pass": true
+        },
+        {
+          "abs_diff": 2.033967971803996e-05,
+          "gated": false,
+          "name": "confidence_entropy_v1",
+          "note": "intentional difference, owner decision B",
+          "python": 0.3248,
+          "rust": 0.324820339679718,
+          "rust_measure": "confidence_entropy_v1"
+        }
+      ],
+      "item_id": "login-error",
+      "pass": true,
+      "question_id": "severity"
+    }
+  ],
+  "s1_recorded": "pass",
+  "s1_recorded_checks": [
+    {
+      "abs_diff": 0.0,
+      "limit": 1e-06,
+      "name": "probability:false",
+      "pass": true
+    },
+    {
+      "abs_diff": 0.0,
+      "limit": 1e-06,
+      "name": "probability:true",
+      "pass": true
+    },
+    {
+      "abs_diff": 0.0,
+      "limit": 1e-06,
+      "name": "noul",
+      "pass": true
+    },
+    {
+      "abs_diff": 0.0,
+      "limit": 1e-06,
+      "name": "confidence",
+      "pass": true
+    },
+    {
+      "abs_diff": 0.0,
+      "limit": 1e-06,
+      "name": "act_probability",
+      "pass": true
+    },
+    {
+      "abs_diff": 0.0,
+      "limit": 0.0,
+      "name": "input_tokens",
+      "pass": true,
+      "recorded": 41,
+      "rust": 41
+    }
+  ]
+}

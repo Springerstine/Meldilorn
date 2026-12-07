@@ -1,0 +1,5 @@
+   Compiling spike-s2-leptos v0.1.0 (/agent/repos/meldilorn/spikes/s2-ui/leptos-min)
+   Compiling spike-s1-laya v0.1.0 (/agent/repos/meldilorn/spikes/s1-laya)
+   Compiling spike-s2-dioxus v0.1.0 (/agent/repos/meldilorn/spikes/s2-ui/dioxus-min)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.58s
+EXIT:0

@@ -1,0 +1,9 @@
+wasm_file=spike-s2b-leptos_bg.wasm
+js_file=spike-s2b-leptos.js
+cargo_wasm_bytes=1914964
+served_bindgen_bytes=735625
+js_bytes=35919
+snippet_js_files=0
+snippet_js_bytes=0
+page_weight_wasm_plus_js=771544
+wasm_opt_bytes=missing

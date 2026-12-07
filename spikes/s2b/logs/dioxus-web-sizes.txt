@@ -1,0 +1,7 @@
+wasm_file=spike-s2b-dioxus_bg.wasm
+js_file=spike-s2b-dioxus.js
+cargo_wasm_bytes=1962743
+served_bindgen_bytes=861436
+js_bytes=59201
+page_weight_wasm_plus_js=920637
+wasm_opt_bytes=missing

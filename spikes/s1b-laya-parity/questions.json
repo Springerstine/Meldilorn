@@ -1,0 +1,63 @@
+{
+  "revision": "ad9acb9735027bc4eabc1dfb2a15d58bfec0c772",
+  "weight_sha256": "891102d372688fc2a094dac56a384bc537b87c63f21f9f3dac0be2b7cbc8d86c",
+  "items": [
+    {
+      "id": "s1-demo",
+      "state": "I was charged twice. Please refund me.",
+      "questions": {
+        "billing": {
+          "type": "noul",
+          "instructions": "Is this request about billing?"
+        }
+      }
+    },
+    {
+      "id": "readme-quickstart",
+      "state": "Hi, we were billed twice for March. Please refund the duplicate today or we will cancel our plan.",
+      "questions": {
+        "department": {
+          "type": "choice",
+          "instructions": "Which department should handle this?",
+          "criteria": {
+            "billing": "invoices, payments, refunds",
+            "technical": "bugs, outages, system errors",
+            "other": "everything else"
+          }
+        },
+        "urgency": {
+          "type": "score",
+          "instructions": "How urgent is this?",
+          "criteria": ["not urgent", "soon", "blocking"]
+        },
+        "churn_risk": {
+          "type": "noul",
+          "instructions": "Does the user threaten to cancel or leave?"
+        }
+      }
+    },
+    {
+      "id": "login-error",
+      "state": "The login page returns a 500 error after I submit the form.",
+      "questions": {
+        "department": {
+          "type": "choice",
+          "instructions": "Which department should handle this?",
+          "criteria": {
+            "billing": "invoices, payments, refunds",
+            "technical": "bugs, outages, system errors"
+          }
+        },
+        "outage": {
+          "type": "noul",
+          "instructions": "Is this report about a system error?"
+        },
+        "severity": {
+          "type": "score",
+          "instructions": "How severe is this report?",
+          "criteria": ["minor", "major"]
+        }
+      }
+    }
+  ]
+}

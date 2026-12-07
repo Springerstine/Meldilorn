@@ -1,0 +1,8 @@
+warning[license-not-encountered]: license was not encountered
+   ┌─ /agent/repos/meldilorn/deny.toml:14:6
+   │
+14 │     "BSD-2-Clause",
+   │      ━━━━━━━━━━━━ unmatched license allowance
+
+advisories ok, licenses ok, sources ok
+EXIT:0

@@ -1,0 +1,14 @@
+libEGL warning: DRI3 error: Could not get DRI3 device
+libEGL warning: Ensure your X server supports DRI3 to get accelerated rendering
+PAGE_LOAD tauri://localhost/leptos/index.html?shell=1
+PAGE_LOAD tauri://localhost/leptos/index.html?shell=1
+PAGE_LOAD tauri://localhost/dioxus/index.html?shell=1&load=2
+PAGE_LOAD tauri://localhost/dioxus/index.html?shell=1&load=2
+PAGE_LOAD tauri://localhost/leptos/index.html?shell=1&load=3
+PAGE_LOAD tauri://localhost/leptos/index.html?shell=1&load=3
+PAGE_LOAD tauri://localhost/dioxus/index.html?shell=1&load=4
+PAGE_LOAD tauri://localhost/dioxus/index.html?shell=1&load=4
+PAGE_LOAD tauri://localhost/leptos/index.html?shell=1&load=5
+PAGE_LOAD tauri://localhost/leptos/index.html?shell=1&load=5
+PAGE_LOAD tauri://localhost/dioxus/index.html?shell=1&load=6
+PAGE_LOAD tauri://localhost/dioxus/index.html?shell=1&load=6

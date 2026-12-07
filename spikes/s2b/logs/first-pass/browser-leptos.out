@@ -1,0 +1,14 @@
+file://spikes/s2b/tools/node_modules/puppeteer-core/lib/puppeteer/common/WaitTask.js:50
+            this.#timeoutError = new TimeoutError(`Waiting failed: ${options.timeout}ms exceeded`);
+                                 ^
+
+TimeoutError: Waiting failed: 120000ms exceeded
+    at new WaitTask (file://spikes/s2b/tools/node_modules/puppeteer-core/lib/puppeteer/common/WaitTask.js:50:34)
+    at IsolatedWorld.waitForFunction (file://spikes/s2b/tools/node_modules/puppeteer-core/lib/puppeteer/api/Realm.js:49:26)
+    at CdpFrame.waitForFunction (file://spikes/s2b/tools/node_modules/puppeteer-core/lib/puppeteer/api/Frame.js:585:43)
+    at CdpFrame.<anonymous> (file://spikes/s2b/tools/node_modules/puppeteer-core/lib/puppeteer/util/decorators.js:101:27)
+    at CdpPage.waitForFunction (file://spikes/s2b/tools/node_modules/puppeteer-core/lib/puppeteer/api/Page.js:1519:33)
+    at file://spikes/s2b/tools/measure.mjs:151:14
+
+Node.js v22.23.4
+EXIT:1

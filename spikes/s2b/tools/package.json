@@ -1,0 +1,10 @@
+{
+  "name": "spike-s2b-measure",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "devDependencies": {
+    "axe-core": "4.14.1",
+    "puppeteer-core": "25.19.0"
+  }
+}

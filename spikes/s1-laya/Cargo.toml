@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+[package]
+name = "spike-s1-laya"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Spike S1: try the pinned Laya checkpoint with candle, then ort."
+
+[dependencies]
+candle-core = "=0.11.1"
+candle-nn = "=0.11.1"
+candle-transformers = "=0.11.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+tokenizers = "0.21"
+
+[features]
+default = []
+# ort 2 has no stable crates.io release. This feature is the ONNX try.
+ort-backend = ["dep:ort"]
+
+[dependencies.ort]
+version = "=2.0.0-rc.15"
+optional = true
+default-features = false
+features = ["std", "download-binaries", "tls-rustls", "copy-dylibs"]

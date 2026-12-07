@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-spike-record"
+description = "The spike page may append one measurement line."
+commands.allow = ["spike_record"]

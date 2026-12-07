@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# Product workspace. ADR-0013 grows this folder into the one product workspace.
+# Kernel crates are not in this folder yet. They take no Tauri dependency. Spikes stay apart.
+[workspace]
+resolver = "2"
+members = ["meldi-ui", "meldi-shell"]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+publish = false
+rust-version = "1.100.1"
+
+[workspace.lints.cargo]
+unused_workspace_package_fields = "allow"
