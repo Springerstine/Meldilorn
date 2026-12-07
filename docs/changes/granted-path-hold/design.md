@@ -2,7 +2,6 @@
 
 - Status: Draft. This file is the change design. It is not a new ADR.
 - Date: 2026-12-07.
-- Owner: Dev Security. Reviewers: Dev Architect.
 - Related: ADR-0008, ADR-0013, R-SAFE-6, R-SAFE-7. Spike result: `docs/changes/spike-s3-sandbox/result.md`.
 
 ## 4. Proposed design
@@ -12,39 +11,45 @@
 ```mermaid
 flowchart TD
   ASK["Read grant"] --> CORE{"Core check"}
-  CORE -->|Deny| STOP["SandboxPort stays uncalled"]
-  CORE -->|Allow| TIER{"Tier"}
-  TIER -->|Container| RO["Read-only volume"]
-  TIER -->|Wasmtime CLI| CLI["PathHold NotReadOnly"]
-  RO --> PORT["SandboxPort"]
-  CLI --> PORT
+  CORE -->|Deny or wider path| STOP["SandboxPort stays uncalled"]
+  CORE -->|Allow| TIER{"Tier hold"}
+  TIER -->|ReadOnly| PORT["SandboxPort"]
+  TIER -->|NotReadOnly| STOP
 ```
 
 ### 4.2 Components and responsibilities
 
 `meldi-core` lives in the `app/` workspace. ADR-0013 puts the first kernel crate there. The crate takes no Tauri dependency. Spikes stay apart.
 
-The core owns the grant check. `SandboxPort` receives a plan only after that check passes. The plan owns the hold. A caller cannot pass a read-only flag. The tier chooses the hold.
+The core owns the grant check. Approval sits on the grant. `SandboxPort` and `plan_granted_path` stay inside the crate. A caller cannot apply a plan without the core. `SandboxPort` receives a plan only after the check passes and only when the hold is `ReadOnly`.
 
 ### 4.3 Interfaces and contracts
 
-A container plan sets `--read-only` and one volume `host:guest:ro`. Spike S3 recorded those flags. Podman and Docker then failed the write with `Read-only file system (os error 30)`. Linux documents EROFS as "Read-only filesystem" (https://man7.org/linux/man-pages/man3/errno.3.html).
+The mount source is the granted host file. A host directory such as `/home/owner/.ssh` is wider than that file. The core refuses it and leaves the port uncalled.
 
-A Wasmtime CLI plan sets `--dir` to `host::guest`. The hold is `PathHold::NotReadOnly`. Spike S3 recorded that `wasmtime run --help` shows `--dir` and no read-only switch. The preopen accepted the write.
+A container plan mounts `host_file:guest_file:ro`. It also sets `--network=none`, `--user 65534:65534`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=32`, and `--memory=128m`. Those values match the S3 EROFS argv. Spike S3 recorded the read-only volume. Podman and Docker then failed the write with `Read-only file system (os error 30)`. Linux documents EROFS as "Read-only filesystem" (https://man7.org/linux/man-pages/man3/errno.3.html).
 
-This crate does not run those commands. The flags are the contract. A later slice can spawn a runtime after Dev Security reviews that command.
+A Wasmtime CLI plan would set `--dir` to `host::guest`. The hold is `PathHold::NotReadOnly`. Spike S3 recorded that `wasmtime run --help` shows `--dir` and no read-only switch. The preopen accepted the write. The core returns `HoldNotReadOnly` and does not call the port.
+
+This crate does not run those commands.
 
 ### 4.4 Data and state
 
-The manifest stores file rules. Each rule has a path, a read flag, and a write flag. The granted path has a host directory and a guest directory. The file path must sit under the guest directory. The core keeps no mount cache.
+The manifest stores file rules. Each rule has a path, a read flag, and a write flag. An empty manifest and a duplicate path fail at construction. A read grant carries its own approval, the manifest file path, and the host file path. The core keeps no mount cache.
+
+Path checks are lexical. They reject an empty path, a relative path, `:`, whitespace, a comma, `..`, a `.` segment, and a `->` segment. They do not resolve symbolic links. The canonicalize check will live in the later slice that opens the host file, and it runs before `SandboxPort`.
 
 ### 4.5 Error handling
 
-A deny returns `CoreError::Deny`. The port call count stays 0. A bad path, a `..` segment, and the host root `/` are bad paths. A write on a `write: false` rule is `NotInManifest`. A write on a `write: true` rule returns `WritableMountNotInThisSlice`. That path still leaves the port uncalled.
+A deny returns `CoreError::Deny`. The port call count stays 0. A bad path returns `BadPath`. A host path wider than the granted file returns `MountWiderThanGrant`. A Wasmtime CLI hold returns `HoldNotReadOnly`. A write on a `write: false` rule is `NotInManifest`. A write on a `write: true` rule returns `WritableMountNotInThisSlice`. Each of those paths leaves the port uncalled.
 
 ### 4.6 Security and privacy
 
-The core check stays in front of `SandboxPort`. The container hold is read-only by construction. The Wasmtime CLI plan must stay `NotReadOnly` until an adapter opens the directory with no write right. This slice does not open a socket. The plan has no publish flag and no network flag. Paths are strings. The crate does not read the host file system. Secret values stay out of this crate.
+The core check stays in front of `SandboxPort`. The container hold is read-only by construction. The mount is one file. The Wasmtime CLI hold stays `NotReadOnly`, and the core does not hand that plan to the port. This slice does not open a socket. The container plan sets `--network=none` and no publish flag.
+
+The plan does not pass `--tmpfs`. Podman with `--read-only` still mounts a read-write tmpfs on `/dev`, `/dev/shm`, `/run`, `/tmp`, and `/var/tmp` while `--read-only-tmpfs` stays at its default, true (https://docs.podman.io/en/latest/markdown/podman-run.1.html). The S3 Docker argv did not set `--read-only-tmpfs=false`. This shared plan does not set it either. Those Podman mounts are the remaining writable paths. They are not the granted file.
+
+Paths are strings. The crate does not read the host file system. Secret values stay out of this crate.
 
 This slice does not implement crypto. A later TLS path that we control negotiates `X25519MLKEM768` and TLS 1.3 only. `X25519MLKEM768` is a key exchange (RFC 10024, https://www.rfc-editor.org/rfc/rfc10024). It cannot sign. Signing stays hybrid Ed25519 plus ML-DSA-65 when the envelope design is no longer open. Symmetric crypto stays AES-256-GCM or ChaCha20-Poly1305. Hashes stay SHA-384 or stronger.
 
@@ -56,7 +61,7 @@ Plain summary: call Podman, Docker, and Wasmtime from `meldi-core`.
 
 - Pros: the test can show EROFS again.
 - Cons: the spike already recorded that result. A bad flag can publish a port. This slice would grow a process runner.
-- Why not: the smallest step is the hold the core hands to `SandboxPort`.
+- Why not: the core hands a read-only file plan to `SandboxPort`, or it refuses the tier.
 
 ### Mark the Wasmtime CLI plan read-only
 
@@ -64,32 +69,36 @@ Plain summary: set `PathHold::ReadOnly` on `--dir`.
 
 - Pros: one hold for every tier.
 - Cons: Spike S3 recorded a successful write through that preopen.
-- Why not: the product would claim a fence the CLI does not provide.
+- Why not: the product would claim a fence the CLI does not provide. The core refuses that hold instead.
 
-### Let the caller pass a read-only flag
+### Let the caller pass a host directory
 
-Plain summary: `plan_granted_path(tier, path, read_only)`.
+Plain summary: mount `host_dir` at a guest directory.
 
-- Pros: one function can emit `:rw` later.
-- Cons: a caller can mark the CLI read-only or mark the container writable.
-- Why not: the tier must choose the hold.
+- Pros: one mount covers every file under the directory.
+- Cons: `/home/owner/.ssh` can sit in that directory argument while the manifest names one file.
+- Why not: the mount source is the granted file. A wider host path is refused.
 
 ## 6. Testing and acceptance
 
 | Criterion | Test |
 |---|---|
 | Owner deny leaves the port uncalled | `owner_deny_does_not_call_port` |
+| Approval is per grant | `approvals_are_per_grant` |
 | A path outside the manifest leaves the port uncalled | `path_outside_manifest_does_not_call_port` |
 | A `..` file path leaves the port uncalled | `dotdot_file_does_not_call_port` |
 | A `..` host path leaves the port uncalled | `dotdot_host_does_not_call_port` |
 | `write: false` leaves the port uncalled | `write_false_does_not_call_port` |
-| A file outside the guest directory leaves the port uncalled | `file_outside_guest_dir_does_not_call_port` |
 | The host root leaves the port uncalled | `host_root_does_not_call_port` |
-| An allowed read calls the container port once with a read-only plan | `allowed_read_calls_container_once` |
-| An allowed read calls the Wasmtime CLI port once with `NotReadOnly` | `allowed_read_calls_wasmtime_cli_once` |
-| The container volume ends with `:ro` | `container_plan_holds_the_path_read_only` |
-| The Wasmtime CLI plan has `--dir` and no read-only flag | `wasmtime_cli_plan_records_not_read_only` |
-| Plans omit publish and network flags | `plans_omit_publish_and_network` |
+| `/home/owner/.ssh` is wider than one granted file | `wider_host_dir_is_refused` |
+| An allowed read calls the container port once with a read-only file plan | `allowed_read_calls_container_once` |
+| The Wasmtime CLI hold leaves the port uncalled | `wasmtime_cli_does_not_call_port` |
+| The Wasmtime CLI hold is `NotReadOnly` | `wasmtime_cli_hold_is_not_read_only` |
+| The container plan sets `--network=none` and no other network flag | `container_plan_sets_network_none` |
+| Empty, relative, `:`, whitespace, and comma paths leave the port uncalled | `empty_path_does_not_call_port`, `relative_path_does_not_call_port`, `colon_path_does_not_call_port`, `whitespace_path_does_not_call_port`, `comma_path_does_not_call_port` |
+| A symlink-looking path leaves the port uncalled | `symlink_looking_path_does_not_call_port` |
+| An empty manifest is refused | `empty_manifest_is_refused` |
+| A duplicate manifest is refused | `duplicate_manifest_is_refused` |
 | A writable rule still has no writable mount | `write_true_does_not_call_port` |
 | The crate sources do not open a socket | `crate_sources_do_not_open_a_socket` |
 
@@ -99,8 +108,8 @@ This slice adds `meldi-core`. The shell and the page do not call it yet. Archive
 
 ## 8. Risks
 
-The Wasmtime CLI plan tells the truth about the missing read-only switch. It does not close that gap. A later adapter must open the directory with no write right. This slice does not claim that adapter exists.
+The Wasmtime CLI hold records the missing read-only switch. The core does not apply that plan. A later adapter must open the file with no write right before a Wasmtime path can run. Podman can still mount its default tmpfs. Those mounts are not the granted file.
 
 ## 9. Architecture lesson
 
-The core checks the grant. The tier then fixes the hold. A container mount of a granted path is read-only. The Wasmtime CLI preopen is not that hold.
+The core checks the grant, then the hold. A container mounts the granted file read-only. A hold that is not read-only never reaches `SandboxPort`.

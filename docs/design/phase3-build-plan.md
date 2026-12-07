@@ -93,6 +93,12 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 - Exit test: a grant that fails the core check does not call the adapter (the R-SAFE-7 row in `security-and-sandboxing.md`). The result file records each tested field. It does not say both adapters enforce every manifest field. Wasmtime CLI `--dir` accepted a write of a write:false path. Podman and Docker returned EROFS for that write.
 - Carries closed: none of the sharing gate.
 
+### P3-1a. Granted-path hold
+
+- Scope: `app/meldi-core`. The core checks one read grant before `SandboxPort`. Approval is on that grant. The container plan mounts only that file, read-only, with the S3 isolation flags (`--network=none`, `--user 65534:65534`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=32`, `--memory=128m`). The Wasmtime CLI hold is `NotReadOnly`. The core returns that error and does not call the port. A host path wider than the granted file is refused. Path checks are lexical. The canonicalize check waits for the slice that opens the host file. This slice does not spawn a runtime, does not open a socket, and does not implement crypto.
+- Exit test: the rows in `../changes/granted-path-hold/specs/sandbox-port/spec.md`. R-SAFE-6 in `security-and-sandboxing.md` names those tests. A failed check does not call the port (R-SAFE-7).
+- Carries closed: none of the sharing gate.
+
 ### P3-2. Profile store
 
 - Scope: save, diff, rollback, and copy (R-PROF-1, R-PROF-2, R-PROF-3, R-PROF-4, R-PROF-8). The core has no industry-specific logic.
@@ -111,7 +117,7 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 
 - Scope: allow, ask, and deny. The audit log. Secrets by name only. The core still checks the permission list (R-SAFE-1, R-SAFE-2, R-SAFE-3, R-SAFE-4, R-SAFE-5, R-SAFE-14, R-TOOL-3).
 - The signer is not in this slice. ADR-0015 stays ACCEPTED. Zachary confirmed the pair. He did not name it first. The envelope design is OPEN and blocks any signing code. Owner: Dev Security. Phase 3 Q18 field grammars are OPEN. Owner: Dev Security. This slice does not invent them.
-- Exit test: the matching rows in `security-and-sandboxing.md` section 6. R-SAFE-6, R-SAFE-10, and R-SAFE-13 stay TODO in that table until their text exists.
+- Exit test: the matching rows in `security-and-sandboxing.md` section 6. R-SAFE-10 and R-SAFE-13 stay TODO in that table until their text exists. R-SAFE-6 names the granted-path tests.
 - Carries closed: none of the sharing gate.
 
 ### P3-5. Local model clients

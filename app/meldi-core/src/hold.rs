@@ -6,41 +6,41 @@
 //! That write failed with EROFS (https://man7.org/linux/man-pages/man3/errno.3.html).
 //! The Wasmtime CLI `--dir` preopen accepted the write.
 //! This module records that split. It does not spawn either runtime.
+//!
+//! Path checks here are lexical. They do not resolve symbolic links.
+//! The canonicalize check belongs in the later slice that opens the host file.
+//! That check runs before `SandboxPort`.
 
 use std::fmt;
 
-/// Tier that receives one granted path.
+/// Same non-root user as the S3 container argv (`65534:65534`).
+const CONTAINER_USER: &str = "65534:65534";
+
+/// Tier that receives one granted file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SandboxTier {
     /// `wasmtime run --dir`. This CLI has no read-only switch on `--dir`.
     WasmtimeCli,
-    /// Podman or Docker. The granted path is a read-only volume.
+    /// Podman or Docker. The granted file is a read-only mount.
     Container,
 }
 
-/// How the tier holds the granted path.
+/// How the tier holds the granted file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathHold {
-    /// The plan mounts the path read-only.
+    /// The plan mounts the file read-only.
     ReadOnly,
-    /// The plan does not hold the path read-only.
+    /// The plan does not hold the file read-only.
     NotReadOnly,
 }
 
-/// Host directory and guest directory for one granted path.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GrantedPath {
-    pub host_dir: String,
-    pub guest_dir: String,
-}
-
-/// Mount plan for one granted path. The tier chooses the hold.
+/// Mount plan for one granted file. The tier chooses the hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathHoldPlan {
     tier: SandboxTier,
     hold: PathHold,
-    host_dir: String,
-    guest_dir: String,
+    host_file: String,
+    guest_file: String,
     args: Vec<String>,
 }
 
@@ -57,12 +57,12 @@ impl PathHoldPlan {
         self.hold == PathHold::ReadOnly
     }
 
-    pub fn host_dir(&self) -> &str {
-        &self.host_dir
+    pub fn host_file(&self) -> &str {
+        &self.host_file
     }
 
-    pub fn guest_dir(&self) -> &str {
-        &self.guest_dir
+    pub fn guest_file(&self) -> &str {
+        &self.guest_file
     }
 
     pub fn args(&self) -> &[String] {
@@ -83,47 +83,62 @@ impl fmt::Display for HoldError {
 }
 
 /// Build the hold for one tier. The caller cannot choose the hold.
-pub fn plan_granted_path(tier: SandboxTier, path: &GrantedPath) -> Result<PathHoldPlan, HoldError> {
-    let host = normalize_abs(&path.host_dir)?;
-    let guest = normalize_abs(&path.guest_dir)?;
+/// `host_file` is the mount source. `guest_file` is the granted file.
+pub(crate) fn plan_granted_path(
+    tier: SandboxTier,
+    host_file: &str,
+    guest_file: &str,
+) -> Result<PathHoldPlan, HoldError> {
+    let host = normalize_abs(host_file)?;
+    let guest = normalize_abs(guest_file)?;
     plan_normalized(tier, &host, &guest)
 }
 
+/// Lexical absolute path. `.`, `..`, empty segments, and a symlink-looking
+/// segment fail. This function does not call canonicalize.
 pub(crate) fn normalize_abs(path: &str) -> Result<String, HoldError> {
-    if path.is_empty()
-        || !path.starts_with('/')
-        || path.chars().any(|ch| {
-            ch == '\0' || ch == '\\' || ch == ':' || ch.is_whitespace() || ch.is_control()
-        })
+    if path.is_empty() || !path.starts_with('/') {
+        return Err(HoldError::BadPath);
+    }
+    if path.chars().any(|ch| {
+        ch == '\0' || ch == '\\' || ch == ':' || ch == ',' || ch.is_whitespace() || ch.is_control()
+    }) || path.contains("->")
     {
         return Err(HoldError::BadPath);
     }
+    let body = &path[1..];
+    if body.is_empty() {
+        return Err(HoldError::BadPath);
+    }
     let mut parts = Vec::new();
-    for part in path.split('/') {
-        if part.is_empty() || part == "." {
-            continue;
-        }
-        if part == ".." {
+    for part in body.split('/') {
+        if part.is_empty() || part == "." || part == ".." {
             return Err(HoldError::BadPath);
         }
         parts.push(part);
     }
-    if parts.is_empty() {
-        return Err(HoldError::BadPath);
-    }
     Ok(format!("/{}", parts.join("/")))
+}
+
+/// True when `host` names a directory wider than the granted file.
+pub(crate) fn wider_than_file(host: &str, file: &str) -> bool {
+    let Some(file_name) = file.rsplit('/').next() else {
+        return true;
+    };
+    let Some(host_name) = host.rsplit('/').next() else {
+        return true;
+    };
+    if file_name.is_empty() || host_name.is_empty() || host_name != file_name {
+        return true;
+    }
+    file.len() > host.len()
+        && file.as_bytes().get(host.len()) == Some(&b'/')
+        && file.starts_with(host)
 }
 
 fn plan_normalized(tier: SandboxTier, host: &str, guest: &str) -> Result<PathHoldPlan, HoldError> {
     let (hold, args) = match tier {
-        SandboxTier::Container => (
-            PathHold::ReadOnly,
-            vec![
-                "--read-only".to_string(),
-                "--volume".to_string(),
-                format!("{host}:{guest}:ro"),
-            ],
-        ),
+        SandboxTier::Container => (PathHold::ReadOnly, container_args(host, guest)),
         SandboxTier::WasmtimeCli => (
             PathHold::NotReadOnly,
             vec!["--dir".to_string(), format!("{host}::{guest}")],
@@ -132,8 +147,32 @@ fn plan_normalized(tier: SandboxTier, host: &str, guest: &str) -> Result<PathHol
     Ok(PathHoldPlan {
         tier,
         hold,
-        host_dir: host.to_string(),
-        guest_dir: guest.to_string(),
+        host_file: host.to_string(),
+        guest_file: guest.to_string(),
         args,
     })
+}
+
+/// Isolation flags from the S3 EROFS argv, plus a read-only file mount.
+/// This plan does not pass `--tmpfs`.
+/// Podman with `--read-only` still mounts a read-write tmpfs on `/dev`,
+/// `/dev/shm`, `/run`, `/tmp`, and `/var/tmp` when `--read-only-tmpfs` stays
+/// at its default (true).
+/// Source: https://docs.podman.io/en/latest/markdown/podman-run.1.html
+/// The S3 Docker argv did not set `--read-only-tmpfs=false`, so this shared
+/// plan does not set it either. Those Podman mounts are the remaining
+/// writable paths. They are not the granted file.
+fn container_args(host: &str, guest: &str) -> Vec<String> {
+    vec![
+        "--network=none".to_string(),
+        "--user".to_string(),
+        CONTAINER_USER.to_string(),
+        "--read-only".to_string(),
+        "--cap-drop=ALL".to_string(),
+        "--security-opt=no-new-privileges".to_string(),
+        "--pids-limit=32".to_string(),
+        "--memory=128m".to_string(),
+        "--volume".to_string(),
+        format!("{host}:{guest}:ro"),
+    ]
 }

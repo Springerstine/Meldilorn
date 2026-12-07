@@ -6,7 +6,7 @@ ADR-0008 is accepted. Spike S3 recorded one split. A container holds a granted p
 
 ## What changes
 
-`app/meldi-core` checks a read grant before `SandboxPort`. A container plan mounts the granted path read-only. A Wasmtime CLI plan records `PathHold::NotReadOnly`. The crate does not spawn a runtime.
+`app/meldi-core` checks a read grant before `SandboxPort`. Approval is on that grant. A container plan mounts only that file, read-only. A Wasmtime CLI hold is `PathHold::NotReadOnly`. The core returns that error and leaves the port uncalled. The crate does not spawn a runtime.
 
 ## Capabilities
 
@@ -20,7 +20,7 @@ One product slice. Tests land with the grant check.
 ## No-gos
 
 - No listener and no published port.
-- No network flag on the plan.
+- The container plan sets `--network=none` and no other network flag.
 - No runtime spawn. Podman, Docker, and the Wasmtime CLI stay out of this crate.
 - No writable mount.
 - No claim that the Wasmtime CLI enforces a write denial.
@@ -30,4 +30,4 @@ One product slice. Tests land with the grant check.
 
 ## Impact
 
-Sandbox grants. Dev Security reviews this change. The crate stores no secret value.
+Sandbox grants. The crate stores no secret value.

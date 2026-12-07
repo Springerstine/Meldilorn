@@ -137,7 +137,7 @@ ADR-0005, ADR-0008, and ADR-0009 record the options. This doc does not reopen th
 | R-SAFE-2 | The ask fixture pauses and the action text equals the input fixture. |
 | R-SAFE-3 | A grant that is not in the manifest is blocked and logged. |
 | R-SAFE-4 | Allow, deny, and block each append an audit row. |
-| R-SAFE-6 | TODO. Not written in this draft. |
+| R-SAFE-6 | The container plan mounts one granted file with `:ro`, `--read-only`, and `--network=none`, and the port is called once (`allowed_read_calls_container_once`). The Wasmtime CLI hold returns `HoldNotReadOnly` and the port stays uncalled (`wasmtime_cli_does_not_call_port`). Host path `/home/owner/.ssh` with one granted file is refused (`wider_host_dir_is_refused`). |
 | R-SAFE-10 | TODO. Not written in this draft. |
 | R-SAFE-13 | TODO. Not written in this draft. |
 | R-SAFE-5 | A profile save with a secret value fails. A name-only reference passes. |

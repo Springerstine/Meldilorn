@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Core permission check. `SandboxPort` runs only after this check passes.
+//! Approval sits on the grant. The mount source is the granted host file.
 
-use crate::hold::{self, GrantedPath, HoldError, PathHoldPlan, SandboxTier};
-use crate::port::SandboxPort;
+use crate::hold::{self, HoldError, PathHold, PathHoldPlan, SandboxTier};
+use crate::port::{NopPort, SandboxPort};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileRule {
@@ -19,6 +20,9 @@ pub struct Manifest {
 
 impl Manifest {
     pub fn new(files: Vec<FileRule>) -> Result<Self, CoreDeny> {
+        if files.is_empty() {
+            return Err(CoreDeny::EmptyManifest);
+        }
         let mut stored = Vec::with_capacity(files.len());
         for file in files {
             let path = hold::normalize_abs(&file.path).map_err(|_| CoreDeny::BadPath)?;
@@ -39,6 +43,15 @@ impl Manifest {
     }
 }
 
+/// One read request. `approval` belongs to this grant.
+/// `host_path` is the mount source. It must name the granted file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadGrant {
+    pub approval: Approval,
+    pub file_path: String,
+    pub host_path: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Approval {
     Allow,
@@ -51,6 +64,7 @@ pub enum CoreDeny {
     NotInManifest,
     BadPath,
     DuplicatePath,
+    EmptyManifest,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,43 +72,51 @@ pub enum CoreError {
     Deny(CoreDeny),
     Hold(HoldError),
     Adapter(String),
+    /// The tier does not hold the granted file read-only. The port stays uncalled.
+    HoldNotReadOnly,
+    /// `host_path` is a directory wider than the granted file. The port stays uncalled.
+    MountWiderThanGrant,
     /// A write grant has no mount in this slice. The port stays uncalled.
     WritableMountNotInThisSlice,
 }
 
 pub struct Core {
     manifest: Manifest,
-    approval: Approval,
 }
 
 impl Core {
-    pub fn new(manifest: Manifest, approval: Approval) -> Self {
-        Self { manifest, approval }
+    pub fn new(manifest: Manifest) -> Self {
+        Self { manifest }
     }
 
     pub fn manifest(&self) -> &Manifest {
         &self.manifest
     }
 
-    /// Check a read grant. Call `SandboxPort` only when the check passes.
+    /// Check one read grant. Call `SandboxPort` only for a read-only file mount.
     pub fn apply_read(
         &self,
-        file_path: &str,
-        granted: &GrantedPath,
+        grant: &ReadGrant,
+        tier: SandboxTier,
+    ) -> Result<PathHoldPlan, CoreError> {
+        self.apply_read_to(grant, tier, &mut NopPort)
+    }
+
+    pub(crate) fn apply_read_to(
+        &self,
+        grant: &ReadGrant,
         tier: SandboxTier,
         port: &mut dyn SandboxPort,
     ) -> Result<PathHoldPlan, CoreError> {
-        if self.approval != Approval::Allow {
+        if grant.approval != Approval::Allow {
             return Err(CoreError::Deny(CoreDeny::OwnerDenied));
         }
-        let file =
-            hold::normalize_abs(file_path).map_err(|_| CoreError::Deny(CoreDeny::BadPath))?;
-        let guest = hold::normalize_abs(&granted.guest_dir)
+        let file = hold::normalize_abs(&grant.file_path)
             .map_err(|_| CoreError::Deny(CoreDeny::BadPath))?;
-        let host = hold::normalize_abs(&granted.host_dir)
+        let host = hold::normalize_abs(&grant.host_path)
             .map_err(|_| CoreError::Deny(CoreDeny::BadPath))?;
-        if !file.starts_with(&format!("{guest}/")) {
-            return Err(CoreError::Deny(CoreDeny::BadPath));
+        if hold::wider_than_file(&host, &file) {
+            return Err(CoreError::MountWiderThanGrant);
         }
         let allowed = self
             .manifest
@@ -104,30 +126,32 @@ impl Core {
         if !allowed {
             return Err(CoreError::Deny(CoreDeny::NotInManifest));
         }
-        let plan = hold::plan_granted_path(
-            tier,
-            &GrantedPath {
-                host_dir: host,
-                guest_dir: guest,
-            },
-        )
-        .map_err(CoreError::Hold)?;
+        let plan = hold::plan_granted_path(tier, &host, &file).map_err(CoreError::Hold)?;
+        if plan.hold() != PathHold::ReadOnly {
+            return Err(CoreError::HoldNotReadOnly);
+        }
         port.apply_granted_path(&plan).map_err(CoreError::Adapter)?;
         Ok(plan)
     }
 
     /// Check a write grant. This slice has no writable mount, so the port stays uncalled.
-    pub fn apply_write(
+    pub fn apply_write(&self, approval: Approval, file_path: &str) -> Result<(), CoreError> {
+        self.apply_write_to(approval, file_path, &mut NopPort)
+    }
+
+    pub(crate) fn apply_write_to(
         &self,
+        approval: Approval,
         file_path: &str,
         _port: &mut dyn SandboxPort,
     ) -> Result<(), CoreError> {
-        self.authorize_write(file_path).map_err(CoreError::Deny)?;
+        self.authorize_write(approval, file_path)
+            .map_err(CoreError::Deny)?;
         Err(CoreError::WritableMountNotInThisSlice)
     }
 
-    fn authorize_write(&self, file_path: &str) -> Result<(), CoreDeny> {
-        if self.approval != Approval::Allow {
+    fn authorize_write(&self, approval: Approval, file_path: &str) -> Result<(), CoreDeny> {
+        if approval != Approval::Allow {
             return Err(CoreDeny::OwnerDenied);
         }
         let file = hold::normalize_abs(file_path).map_err(|_| CoreDeny::BadPath)?;
