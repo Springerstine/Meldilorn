@@ -24,6 +24,7 @@ fn grant(approval: Approval, file_path: &str, host_path: &str) -> ReadGrant {
     ReadGrant {
         approval,
         file_path: file_path.to_string(),
+        approved_host_file: "/var/grant/ok.txt".to_string(),
         host_path: host_path.to_string(),
     }
 }
@@ -78,7 +79,7 @@ fn path_outside_manifest_does_not_call_port() {
     let mut spy = SpyPort::default();
     let err = apply(
         &core(),
-        &grant(Approval::Allow, "/secret/no.txt", "/secret/no.txt"),
+        &grant(Approval::Allow, "/secret/no.txt", "/var/grant/ok.txt"),
         SandboxTier::Container,
         &mut spy,
     )
@@ -148,22 +149,72 @@ fn host_root_does_not_call_port() {
 }
 
 #[test]
-fn wider_host_dir_is_refused() {
+fn same_name_file_in_another_directory_does_not_call_port() {
     let mut spy = SpyPort::default();
+    let err = apply(
+        &core(),
+        &grant(
+            Approval::Allow,
+            "/granted/ok.txt",
+            "/home/owner/.ssh/ok.txt",
+        ),
+        SandboxTier::Container,
+        &mut spy,
+    )
+    .expect_err("same name");
+    assert!(matches!(err, CoreError::HostPathNotApproved));
+    assert_eq!(spy.apply_calls, 0);
+}
+
+#[test]
+fn same_name_directory_does_not_call_port() {
+    let mut spy = SpyPort::default();
+    let err = apply(
+        &core(),
+        &grant(Approval::Allow, "/granted/ok.txt", "/home/owner/ok.txt/"),
+        SandboxTier::Container,
+        &mut spy,
+    )
+    .expect_err("directory");
+    assert!(matches!(err, CoreError::HostIsDirectory));
+    assert_eq!(spy.apply_calls, 0);
+    let err = apply(
+        &core(),
+        &ReadGrant {
+            approval: Approval::Allow,
+            file_path: "/granted/ok.txt".to_string(),
+            approved_host_file: "/home/owner/ok.txt/".to_string(),
+            host_path: "/home/owner/ok.txt/".to_string(),
+        },
+        SandboxTier::Container,
+        &mut spy,
+    )
+    .expect_err("approved directory");
+    assert!(matches!(err, CoreError::HostIsDirectory));
+    assert_eq!(spy.apply_calls, 0);
+}
+
+#[test]
+fn unapproved_host_path_does_not_call_port() {
+    let mut spy = SpyPort::default();
+    let err = apply(
+        &core(),
+        &grant(Approval::Allow, "/granted/ok.txt", "/tmp/other.txt"),
+        SandboxTier::Container,
+        &mut spy,
+    )
+    .expect_err("unapproved");
+    assert!(matches!(err, CoreError::HostPathNotApproved));
+    assert_eq!(spy.apply_calls, 0);
     let err = apply(
         &core(),
         &grant(Approval::Allow, "/granted/ok.txt", "/home/owner/.ssh"),
         SandboxTier::Container,
         &mut spy,
     )
-    .expect_err("ssh dir");
-    assert!(matches!(err, CoreError::MountWiderThanGrant));
+    .expect_err("ssh");
+    assert!(matches!(err, CoreError::HostPathNotApproved));
     assert_eq!(spy.apply_calls, 0);
-}
-
-#[test]
-fn parent_directory_is_wider_than_the_file() {
-    let mut spy = SpyPort::default();
     let err = apply(
         &core(),
         &grant(Approval::Allow, "/granted/ok.txt", "/var/grant"),
@@ -171,7 +222,7 @@ fn parent_directory_is_wider_than_the_file() {
         &mut spy,
     )
     .expect_err("parent");
-    assert!(matches!(err, CoreError::MountWiderThanGrant));
+    assert!(matches!(err, CoreError::HostPathNotApproved));
     assert_eq!(spy.apply_calls, 0);
 }
 
@@ -366,11 +417,15 @@ fn crate_sources_do_not_open_a_socket() {
     ];
     let banned = [
         "TcpListener",
+        "TcpStream",
         "UdpSocket",
+        "SocketAddr",
         "std::net",
+        "std::os::unix::net",
         "std::process",
         "0.0.0.0",
         "--publish",
+        "--expose",
     ];
     for source in sources {
         for word in banned {

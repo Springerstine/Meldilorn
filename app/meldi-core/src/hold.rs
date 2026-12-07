@@ -120,20 +120,10 @@ pub(crate) fn normalize_abs(path: &str) -> Result<String, HoldError> {
     Ok(format!("/{}", parts.join("/")))
 }
 
-/// True when `host` names a directory wider than the granted file.
-pub(crate) fn wider_than_file(host: &str, file: &str) -> bool {
-    let Some(file_name) = file.rsplit('/').next() else {
-        return true;
-    };
-    let Some(host_name) = host.rsplit('/').next() else {
-        return true;
-    };
-    if file_name.is_empty() || host_name.is_empty() || host_name != file_name {
-        return true;
-    }
-    file.len() > host.len()
-        && file.as_bytes().get(host.len()) == Some(&b'/')
-        && file.starts_with(host)
+/// A trailing slash is the lexical form of a directory.
+/// `/` itself stays a bad path. This check does not call canonicalize.
+pub(crate) fn is_directory_form(path: &str) -> bool {
+    path.len() > 1 && (path.ends_with('/') || path.ends_with("/."))
 }
 
 fn plan_normalized(tier: SandboxTier, host: &str, guest: &str) -> Result<PathHoldPlan, HoldError> {

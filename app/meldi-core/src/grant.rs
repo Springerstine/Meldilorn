@@ -44,11 +44,13 @@ impl Manifest {
 }
 
 /// One read request. `approval` belongs to this grant.
-/// `host_path` is the mount source. It must name the granted file.
+/// `approved_host_file` is the only host file the owner approved.
+/// `host_path` must be that exact path. A directory form is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadGrant {
     pub approval: Approval,
     pub file_path: String,
+    pub approved_host_file: String,
     pub host_path: String,
 }
 
@@ -74,8 +76,10 @@ pub enum CoreError {
     Adapter(String),
     /// The tier does not hold the granted file read-only. The port stays uncalled.
     HoldNotReadOnly,
-    /// `host_path` is a directory wider than the granted file. The port stays uncalled.
-    MountWiderThanGrant,
+    /// `host_path` is not the owner-approved host file. The port stays uncalled.
+    HostPathNotApproved,
+    /// `host_path` or the approved path is a directory form. The port stays uncalled.
+    HostIsDirectory,
     /// A write grant has no mount in this slice. The port stays uncalled.
     WritableMountNotInThisSlice,
 }
@@ -111,12 +115,19 @@ impl Core {
         if grant.approval != Approval::Allow {
             return Err(CoreError::Deny(CoreDeny::OwnerDenied));
         }
+        if hold::is_directory_form(&grant.host_path)
+            || hold::is_directory_form(&grant.approved_host_file)
+        {
+            return Err(CoreError::HostIsDirectory);
+        }
         let file = hold::normalize_abs(&grant.file_path)
             .map_err(|_| CoreError::Deny(CoreDeny::BadPath))?;
         let host = hold::normalize_abs(&grant.host_path)
             .map_err(|_| CoreError::Deny(CoreDeny::BadPath))?;
-        if hold::wider_than_file(&host, &file) {
-            return Err(CoreError::MountWiderThanGrant);
+        let approved = hold::normalize_abs(&grant.approved_host_file)
+            .map_err(|_| CoreError::Deny(CoreDeny::BadPath))?;
+        if host != approved {
+            return Err(CoreError::HostPathNotApproved);
         }
         let allowed = self
             .manifest

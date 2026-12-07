@@ -25,7 +25,7 @@ The core owns the grant check. Approval sits on the grant. `SandboxPort` and `pl
 
 ### 4.3 Interfaces and contracts
 
-The mount source is the granted host file. A host directory such as `/home/owner/.ssh` is wider than that file. The core refuses it and leaves the port uncalled.
+The mount source is the owner-approved host file stored on the grant. `host_path` must equal that path. A same-name file in another directory is not that path. A trailing slash is a directory form. The core refuses both and leaves the port uncalled. The check is lexical. This slice does not canonicalize.
 
 A container plan mounts `host_file:guest_file:ro`. It also sets `--network=none`, `--user 65534:65534`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=32`, and `--memory=128m`. Those values match the S3 EROFS argv. Spike S3 recorded the read-only volume. Podman and Docker then failed the write with `Read-only file system (os error 30)`. Linux documents EROFS as "Read-only filesystem" (https://man7.org/linux/man-pages/man3/errno.3.html).
 
@@ -41,7 +41,7 @@ Path checks are lexical. They reject an empty path, a relative path, `:`, whites
 
 ### 4.5 Error handling
 
-A deny returns `CoreError::Deny`. The port call count stays 0. A bad path returns `BadPath`. A host path wider than the granted file returns `MountWiderThanGrant`. A Wasmtime CLI hold returns `HoldNotReadOnly`. A write on a `write: false` rule is `NotInManifest`. A write on a `write: true` rule returns `WritableMountNotInThisSlice`. Each of those paths leaves the port uncalled.
+A deny returns `CoreError::Deny`. The port call count stays 0. A bad path returns `BadPath`. A host path that is not the approved file returns `HostPathNotApproved`. A directory form returns `HostIsDirectory`. A Wasmtime CLI hold returns `HoldNotReadOnly`. A write on a `write: false` rule is `NotInManifest`. A write on a `write: true` rule returns `WritableMountNotInThisSlice`. Each of those paths leaves the port uncalled.
 
 ### 4.6 Security and privacy
 
@@ -51,7 +51,7 @@ The plan does not pass `--tmpfs`. Podman with `--read-only` still mounts a read-
 
 Paths are strings. The crate does not read the host file system. Secret values stay out of this crate.
 
-This slice does not implement crypto. A later TLS path that we control negotiates `X25519MLKEM768` and TLS 1.3 only. `X25519MLKEM768` is a key exchange (RFC 10024, https://www.rfc-editor.org/rfc/rfc10024). It cannot sign. Signing stays hybrid Ed25519 plus ML-DSA-65 when the envelope design is no longer open. Symmetric crypto stays AES-256-GCM or ChaCha20-Poly1305. Hashes stay SHA-384 or stronger.
+This slice does not implement crypto. A later TLS path that we control negotiates `X25519MLKEM768` (IANA `0x11EC`) and TLS 1.3 only, with no silent classical fallback. `X25519MLKEM768` is a key exchange (RFC 10024, https://www.rfc-editor.org/rfc/rfc10024). It cannot sign. Signing stays hybrid Ed25519 plus ML-DSA-65 when the envelope design is no longer open. Symmetric crypto stays AES-256-GCM or ChaCha20-Poly1305. Hashes stay SHA-384, SHA-512, or SHA-3.
 
 ## 5. Alternatives considered
 
@@ -77,7 +77,7 @@ Plain summary: mount `host_dir` at a guest directory.
 
 - Pros: one mount covers every file under the directory.
 - Cons: `/home/owner/.ssh` can sit in that directory argument while the manifest names one file.
-- Why not: the mount source is the granted file. A wider host path is refused.
+- Why not: the mount source is the approved host file. Any other `host_path` is refused.
 
 ## 6. Testing and acceptance
 
@@ -90,8 +90,13 @@ Plain summary: mount `host_dir` at a guest directory.
 | A `..` host path leaves the port uncalled | `dotdot_host_does_not_call_port` |
 | `write: false` leaves the port uncalled | `write_false_does_not_call_port` |
 | The host root leaves the port uncalled | `host_root_does_not_call_port` |
-| `/home/owner/.ssh` is wider than one granted file | `wider_host_dir_is_refused` |
+| A same-name file in another directory leaves the port uncalled | `same_name_file_in_another_directory_does_not_call_port` |
+| A same-name directory leaves the port uncalled | `same_name_directory_does_not_call_port` |
+| An unapproved host path leaves the port uncalled | `unapproved_host_path_does_not_call_port` |
 | An allowed read calls the container port once with a read-only file plan | `allowed_read_calls_container_once` |
+| The adapter error follows a passed check | `adapter_error_follows_the_check` |
+| A manifest path with `..` is refused | `manifest_rejects_dotdot` |
+| A relative path passed to the planner is a bad path | `lexical_miss_is_hold_bad_path` |
 | The Wasmtime CLI hold leaves the port uncalled | `wasmtime_cli_does_not_call_port` |
 | The Wasmtime CLI hold is `NotReadOnly` | `wasmtime_cli_hold_is_not_read_only` |
 | The container plan sets `--network=none` and no other network flag | `container_plan_sets_network_none` |

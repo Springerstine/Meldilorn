@@ -85,22 +85,27 @@ WHEN a file rule sets write to false AND the core is asked to apply a write, THE
 - THEN `write_false_does_not_call_port` passes
 - AND the apply count is 0
 
-### Requirement: The mount is the granted file
+### Requirement: The mount is the approved host file
 
-WHEN the manifest allows one file AND the host path is a directory wider than that file, THE SYSTEM SHALL refuse the mount AND SHALL leave the `SandboxPort` apply count at 0.
+WHEN the manifest allows one file, THE SYSTEM SHALL mount `host_path` only when that path is exactly the owner-approved host file on the grant. THE SYSTEM SHALL refuse any other host path. THE SYSTEM SHALL refuse a directory form. THE SYSTEM SHALL leave the `SandboxPort` apply count at 0 for each refusal. The path check is lexical. This slice does not canonicalize.
 
-#### Scenario: SSH directory
+#### Scenario: Same-name file in another directory
 
-- WHEN the file path is `/granted/ok.txt`
-- AND the host path is `/home/owner/.ssh`
-- THEN `wider_host_dir_is_refused` passes
+- WHEN the approved host file is `/var/grant/ok.txt`
+- AND `host_path` is `/home/owner/.ssh/ok.txt`
+- THEN `same_name_file_in_another_directory_does_not_call_port` passes
 - AND the apply count is 0
 
-#### Scenario: Parent directory
+#### Scenario: Same-name directory
 
-- WHEN the host path is `/var/grant`
-- AND the granted file is `/granted/ok.txt`
-- THEN `parent_directory_is_wider_than_the_file` passes
+- WHEN `host_path` is `/home/owner/ok.txt/`
+- THEN `same_name_directory_does_not_call_port` passes
+- AND the apply count is 0
+
+#### Scenario: Unapproved host path
+
+- WHEN `host_path` is not the approved host file
+- THEN `unapproved_host_path_does_not_call_port` passes
 - AND the apply count is 0
 
 ### Requirement: Container holds the granted file read-only
