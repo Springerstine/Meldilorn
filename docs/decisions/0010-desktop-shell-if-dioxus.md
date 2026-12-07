@@ -7,8 +7,8 @@
 - Related: ADR-0007, Q2, Q23, `../changes/spike-s2-ui/result.md`, `../changes/spike-s2b-ui/`.
 - **Zachary's pick: Option A, Leptos CSR in a Tauri shell.**
 - Decision: The question card was sent on 2026-12-04 at 10:56 AM CT (16:56 UTC). Zachary Springer answered it no later than 11:32:51 AM CT (17:32:51 UTC); the exact answer time is not recorded.
-- Card question: "How should I finish the Meldilorn framework spike (PR 3)?" The commit id in that card is archived history, not public.
-- Selected option: "Choose Leptos and merge now". The commit id in that card is archived history, not public.
+- Card question, redacted: How should I finish the Meldilorn framework spike (PR 3, commit [id removed])?
+- Selected option, redacted: Choose Leptos and merge [id removed] now.
 - PR #3 merged as a commit that is archived history, not public.
 - Earlier delegation (2026-12-01T01:05:00Z): "Go with best fit". Dev Tech Lead mapped that reply to Option A. That mapping is not the question-card pick.
 - File name: this ADR is still `0010-desktop-shell-if-dioxus.md`. The heading title changed. A file rename is a separate decision. This ADR does not rename the file.
@@ -81,9 +81,9 @@ Option A, Leptos CSR in a Tauri shell.
 
 Decision: The question card was sent on 2026-12-04 at 10:56 AM CT (16:56 UTC). Zachary Springer answered it no later than 11:32:51 AM CT (17:32:51 UTC); the exact answer time is not recorded.
 
-Card question: "How should I finish the Meldilorn framework spike (PR 3)?" The commit id in that card is archived history, not public.
+Card question, redacted: How should I finish the Meldilorn framework spike (PR 3, commit [id removed])?
 
-Selected option: "Choose Leptos and merge now". The commit id in that card is archived history, not public.
+Selected option, redacted: Choose Leptos and merge [id removed] now.
 
 PR #3 merged as a commit that is archived history, not public.
 

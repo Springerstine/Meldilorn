@@ -95,7 +95,7 @@ Spike S2b is not a member of the root workspace. [root-workspace.log](../../../s
 
 ## Logs
 
-The copies of `measure-shell.log` and `supply-check.log` had absolute paths replaced in archived history, not public. Those two files are not raw. This round does not edit a log after the run, except an id-only redaction on the head line. No measured value changed. The head line is no longer raw in these files:
+The copies of `measure-shell.log` and `supply-check.log` had absolute paths replaced in archived history, not public. Those two files are not raw. This round does not edit a log after the run, except a redaction of history ids on the head line and a loss of the tool path on six gitleaks command lines. No measured value changed. The six command lines that lost the tool path are `spikes/s2b/logs/gitleaks-from-archived-history.txt` line 3, `spikes/s2b/logs/gitleaks-from-archived-history-r6.txt` line 3, `spikes/s2b/logs/gitleaks-from-archived-history-r7.txt` line 3, `spikes/s2b/logs/gitleaks-round4.txt` line 3, `spikes/s2b/logs/head-check.log` line 18, and `spikes/s2b/logs/supply-check.log` line 18. Three gitleaks logs were renamed. Their old names held a history id. The new names are `gitleaks-from-archived-history.txt`, `gitleaks-from-archived-history-r6.txt`, and `gitleaks-from-archived-history-r7.txt`. The head line is no longer raw in these S2b files:
 
 - `spikes/s2b/logs/measure-shell.log`
 - `spikes/s2b/logs/measure-shell-aborted-before-commit.log`
@@ -117,7 +117,7 @@ The copies of `measure-shell.log` and `supply-check.log` had absolute paths repl
 - `spikes/s2b/logs/r6-failed-rerun/browser-leptos.json`
 - `spikes/s2b/logs/r6-failed-rerun/browser-dioxus-web.json`
 
-Some command lines in the gitleaks logs also lost a history id. Those lines are not measured values.
+Six logs outside S2b also lost a history id. No measured value changed. They are `spikes/s1b-laya-parity/logs/parity.json` line 3, `spikes/s1b-laya-parity/logs/python.json` line 3, `spikes/s1b-laya-parity/logs/rust.json` line 3, `spikes/s1b-laya-parity/logs/run.txt` line 1, `spikes/s1b-laya-parity/logs/stamp.txt` line 1, and `spikes/s3-sandbox/logs/tier-results.json` line 3.
 
 One shell run started before the script was committed. Its log is [measure-shell-aborted-before-commit.log](../../../spikes/s2b/logs/measure-shell-aborted-before-commit.log). A later run loaded every page and wrote samples, then exited 1 because the first page URL had no `load=1`. That log is [measure-shell-page-load-grep.log](../../../spikes/s2b/logs/measure-shell-page-load-grep.log). The numbers in the table above come from the passing log only.
 
