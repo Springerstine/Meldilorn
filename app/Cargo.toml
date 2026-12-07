@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # Product workspace. ADR-0013 grows this folder into the one product workspace.
-# Kernel crates are not in this folder yet. They take no Tauri dependency. Spikes stay apart.
+# meldi-core is the first kernel crate. It takes no Tauri dependency. Spikes stay apart.
 [workspace]
 resolver = "2"
-members = ["meldi-ui", "meldi-shell"]
+members = ["meldi-core", "meldi-ui", "meldi-shell"]
 
 [workspace.package]
 edition = "2021"
