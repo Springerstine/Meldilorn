@@ -60,7 +60,7 @@ All clients are Rust. They live behind the ports (ADR-0003 C1).
 
 HTTP to a local server is preferred over an in-process C++ binding (ADR-0003). Community crates named in ADR-0003 stay optional. They are not a decision of this doc.
 
-ADR-0017 records phase 3 Q15. Own words (2026-12-05, 1:23:59 PM CST): "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm". Selected option (not the team pick), card t916s4947: "Record roles only, pick model after test". The team pick was Qwen3-4B as the default model. The team text says "default candidate". The test records peak RAM, tokens per second, and tool-call validity (PRD R-NFR-3). This doc names no weight file and claims no speed. Team detail: Qwen names, Q4_K_M, and Apache-2.0 in that ADR. They are not decided.
+ADR-0017 records phase 3 Q15. Own words (2026-12-05, 1:23:59 PM CST): "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm". Selected option (not the team pick): two roles. One role is a Laya-type classifier and orchestrator. The other role is a lightweight open-source LLM. Choose that LLM after the 16 GB CPU-only test. The test records peak RAM, tokens per second, and tool-call validity (PRD R-NFR-3). This doc names no weight file and claims no speed. Team detail: Qwen3-4B, Qwen2.5-1.5B, Qwen3-8B, Q4_K_M, and Apache-2.0 in that ADR. He did not choose these names.
 
 ### 4.5 Offline
 

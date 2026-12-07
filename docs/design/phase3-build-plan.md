@@ -172,7 +172,7 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 
 - Scope: the PRD P2 list. Contributor docs, the module test kit (R-MOD-5), the license files, a Dev Security pass, and Zachary's explicit OK.
 - Checklist additions (Zachary, 2026-12-05):
-  - Phase 3 Q1 is a selected option. At 9:40 AM CST he selected card t903s4851. At 9:41 AM CST he selected card t904s4860. The 9:41 AM selected option is "Publish when the repo goes public". That answer wins. Reserve `meldi` and `meldilorn` when the repo goes public. Do not reserve them before that. The crates.io policy forbids a package that exists only to reserve a name (https://crates.io/policies). This plan reads the launch step as publishing the real crates. An empty placeholder would still conflict with that policy.
+  - Phase 3 Q1 is a selected option. On 2026-12-05 he answered two cards. One card was at 9:40 AM CST. One card was at 9:41 AM CST. The 9:41 AM card wins. Its quote is "Publish when the repo goes public". team-pick status is not recorded in this repo. Reserve `meldi` and `meldilorn` when the repo goes public. Do not reserve them before that. The crates.io policy forbids a package that exists only to reserve a name (https://crates.io/policies). This plan reads the launch step as publishing the real crates. An empty placeholder would still conflict with that policy.
   - Phase 3 Q2: team knockout search only. Search USPTO and the web for "Meldilorn" and "meldi" in software. No lawyer clearance.
 - This slice is not blocked on whether to reserve the names. This plan does not publish crates. The license legal-review line in `../README.md` is a different topic from Q2. It stays.
 - Exit test: the P2 list in PRD section 7 is checked off only after those gates.
@@ -195,7 +195,7 @@ Rows Q2, Q3, Q4, Q6, Q8, Q10, Q12, Q13, Q14, Q16, Q17, Q18, Q19, Q20, Q22, Q25, 
 
 | # | Label | Answer | Record |
 |---|---|---|---|
-| Q1 | Selected option | At 9:40 AM CST on 2026-12-05 he selected card t903s4851. At 9:41 AM CST he selected card t904s4860. The 9:41 AM selected option is "Publish when the repo goes public". That answer wins. team-pick status not recorded in this repo. | P3-13 |
+| Q1 | Selected option | On 2026-12-05 he answered two cards. One card was at 9:40 AM CST. One card was at 9:41 AM CST. The 9:41 AM card wins. Its quote is "Publish when the repo goes public". team-pick status is not recorded in this repo. | P3-13 |
 | Q2 | Selected option (team pick) | Knockout search only (USPTO and the web) for "Meldilorn" and "meldi" in software. No lawyer clearance. | P3-13 |
 | Q3 | Selected option (team pick) | Strict JSON. Codec behind a port. | ADR-0012. Unblocks P3-2. |
 | Q4 | Selected option (team pick) | Grow `app/` into the one product workspace. One lock. `meldi-core` first. No Tauri dependency in kernel crates. Spikes stay apart. This is not November Q4. | ADR-0013. Crates are not added here. |
@@ -215,8 +215,8 @@ Rows Q2, Q3, Q4, Q6, Q8, Q10, Q12, Q13, Q14, Q16, Q17, Q18, Q19, Q20, Q22, Q25, 
 | Q13 | Selected option (team pick) | MCP for tools. JSON-RPC 2.0 over stdio for other types. No protocol code in phase 3. | ADR-0016. P3-11 does not add that code. |
 | Q14 | Selected option (team pick) | `schemars` 1.x at build and test time on a local machine. Committed schemas. Drift test. Pinned version. | ADR-0016. Fit is [UNVERIFIED]. |
 | Q15 | Own words | 2026-12-05, 1:23:59 PM CST: "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm" | ADR-0017 |
-| Q15 | Selected option (not the team pick) | Card t916s4947, "Confirm two Meldilorn records". Shown at 1:58:13 PM CST on 2026-12-05. Answered at 3:16 PM CST. "Record roles only, pick model after test". The team pick was Qwen3-4B as the default model. The team text says "default candidate". | ADR-0017 |
-| Q15 | Team detail | Qwen3-4B, Qwen2.5-1.5B, Q4_K_M, and Apache-2.0. Not decided. | ADR-0017 section "Team candidates, not decided" |
+| Q15 | Selected option (not the team pick) | Two roles: a Laya-type classifier and orchestrator, and a lightweight open-source LLM. Choose that LLM after the 16 GB CPU-only test. | ADR-0017 |
+| Q15 | Team detail | Qwen3-4B, Qwen2.5-1.5B, Qwen3-8B, Q4_K_M, and Apache-2.0. He did not choose these names. | ADR-0017 section "Team detail" |
 | Q16 | Selected option (team pick) | Retrieval is in the first release. | No requirement id. P0 versus P1 is not said. |
 | Q17 | Selected option (team pick) | `nomic-embed-text-v1.5` candidate. `bge-small` fallback. Store the model id. | ADR-0017. Hub id for the fallback is not named. |
 | Q18 | Selected option (team pick) | Manifest amendments. A manifest is a request, not a grant. | Security design. |

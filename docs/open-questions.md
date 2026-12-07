@@ -30,7 +30,7 @@
 | ~~Q22~~ | ~~Top-tier trust signing?~~ **RESOLVED 2026-11-29 8:51 AM CT:** ADR-0009 `TrustPort` with swappable verifiers; start = project key OR owner local key in OS keychain; logged; revocable; Sigstore and two-key later. | — | — |
 
 | ~~Q23~~ | ~~If the framework pick is Dioxus: Dioxus desktop target or Tauri wrapper?~~ **RESOLVED 2026-12-04 (date only):** Option A, Leptos CSR in a Tauri shell (ADR-0010). The question card was sent on 2026-12-04 at 10:56 AM CST (16:56 UTC). Zachary Springer answered it no later than 11:32:51 AM CST (17:32:51 UTC); the exact answer time is not recorded. Dioxus desktop was not built. | — | — |
-| — | Reserve-names left this table. It is phase 3 Q1. Selected option. The 9:41 AM selected option is "Publish when the repo goes public". team-pick status not recorded in this repo. Reserve `meldi` and `meldilorn` when the repo goes public, not before. | — | — |
+| — | Reserve-names left this table. It is phase 3 Q1. Selected option. On 2026-12-05 he answered two cards. One card was at 9:40 AM CST. One card was at 9:41 AM CST. The 9:41 AM card wins. Its quote is "Publish when the repo goes public". team-pick status is not recorded in this repo. Reserve `meldi` and `meldilorn` when the repo goes public, not before. | — | — |
 
 ---
 
@@ -80,7 +80,7 @@ The label list is in `design/phase3-build-plan.md`. Use that list. Do not use th
 
 | # | Decision | Record |
 |---|---|---|
-| Q1 | Selected option. At 9:40 AM CST he selected card t903s4851. At 9:41 AM CST he selected card t904s4860. The 9:41 AM selected option is "Publish when the repo goes public". That answer wins. team-pick status not recorded in this repo. | P3-13 checklist. crates.io policy forbids a name-only package (https://crates.io/policies). |
+| Q1 | Selected option. On 2026-12-05 he answered two cards. One card was at 9:40 AM CST. One card was at 9:41 AM CST. The 9:41 AM card wins. Its quote is "Publish when the repo goes public". team-pick status is not recorded in this repo. | P3-13 checklist. crates.io policy forbids a name-only package (https://crates.io/policies). |
 | Q2 | Selected option (team pick). Team knockout search (USPTO and the web) for "Meldilorn" and "meldi" in software. No lawyer clearance. | P3-13 checklist. Supersedes the November Q10 legal-advice sentence for this search. |
 | Q3 | Selected option (team pick). Profile files are strict JSON. The codec sits behind a port. | ADR-0012 |
 | Q4 | Selected option (team pick). Grow `app/` into the one product workspace. One lock. `meldi-core` first. Kernel crates take no Tauri dependency. Spikes stay apart. This is not November Q4 (who publishes modules). | ADR-0013 |
@@ -94,7 +94,7 @@ The label list is in `design/phase3-build-plan.md`. Use that list. Do not use th
 | Q12 | Selected option (team pick). Revoke at once. Deny new calls. Cancel running calls. Stop the module. One audit row. | `design/security-and-sandboxing.md`. Closes the ADR-0009 "next load" detail. |
 | Q13 | Selected option (team pick). MCP for tools. JSON-RPC 2.0 over stdio for other module types. No protocol code in phase 3. | ADR-0016 |
 | Q14 | Selected option (team pick). `schemars` 1.x at local build and test time. Commit the schema files. Drift test. Pin the version. | ADR-0016 |
-| Q15 | Own words (2026-12-05, 1:23:59 PM CST): "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm". Selected option (not the team pick), card t916s4947, "Confirm two Meldilorn records", shown at 1:58:13 PM CST on 2026-12-05 and answered at 3:16 PM CST: "Record roles only, pick model after test". The team pick was Qwen3-4B as the default model. The team text says "default candidate". Team candidates, not decided: Qwen3-4B, Qwen2.5-1.5B, Q4_K_M, and Apache-2.0. | ADR-0017 |
+| Q15 | Own words (2026-12-05, 1:23:59 PM CST): "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm". Selected option (not the team pick): two roles. One role is a Laya-type classifier and orchestrator. The other role is a lightweight open-source LLM. Choose that LLM after the 16 GB CPU-only test. Team detail: Qwen3-4B, Qwen2.5-1.5B, Qwen3-8B, Q4_K_M, and Apache-2.0. He did not choose these names. | ADR-0017 |
 | Q16 | Selected option (team pick). Knowledge-base retrieval is in the first release. | No PRD requirement id. "First release" does not say P0 or P1. |
 | Q17 | Selected option (team pick). Embedding default candidate `nomic-embed-text-v1.5`. Fallback name `bge-small`. Network-off bake-off on the owner's docs. Store the model id with the vectors. | ADR-0017. The Hub id for `bge-small` is not named. |
 | Q18 | Selected option (team pick): manifest amendments. The manifest is a request, not a grant. OPEN team detail: the field grammars. Owner: Dev Security. | `design/security-and-sandboxing.md` |

@@ -6,11 +6,11 @@
 - Format: MADR (https://adr.github.io/madr/)
 - Related: ADR-0003, ADR-0004. Phase 3 Q15 and Q17. PRD R-MDL-3, R-NFR-3. `../design/agent-runtime-and-models.md`. `../design/data-and-memory.md`.
 - **Own words** (2026-12-05, 1:23:59 PM CST): "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm".
-- **Selected option (not the team pick).** Card t916s4947, "Confirm two Meldilorn records". Shown at 1:58:13 PM CST on 2026-12-05. Answered at 3:16 PM CST. The card text is "Record roles only, pick model after test". The team pick was Qwen3-4B as the default model. The team text says "default candidate". The named LLM files are not decided.
+- **Selected option (not the team pick).** Two roles: a Laya-type classifier and orchestrator, and a lightweight open-source LLM. Choose that LLM after the 16 GB CPU-only test.
 
 ## Context and problem
 
-The hardware floor is a CPU-only computer with 16 GB of RAM (PRD R-NFR-3). The default local weights were open. Spike S1 loaded one Laya checkpoint and did not finish the Python comparison. Phase 3 Q16 puts knowledge-base retrieval in the first release. The PRD has no requirement id for that retrieval. This ADR does not invent one. Embeddings need a candidate model if retrieval is in that release.
+The hardware floor is a CPU-only computer with 16 GB of RAM (PRD R-NFR-3). The local weight files were not chosen. Spike S1 loaded one Laya checkpoint and did not finish the Python comparison. Phase 3 Q16 puts knowledge-base retrieval in the first release. The PRD has no requirement id for that retrieval. This ADR does not invent one. Embeddings need a candidate model if retrieval is in that release.
 
 ## Decision drivers
 
@@ -58,7 +58,7 @@ The hardware floor is a CPU-only computer with 16 GB of RAM (PRD R-NFR-3). The d
 
 **Own words (phase 3 Q15, 2026-12-05, 1:23:59 PM CST).** "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm".
 
-**Selected option (not the team pick).** Card t916s4947, "Confirm two Meldilorn records". Shown at 1:58:13 PM CST on 2026-12-05. Answered at 3:16 PM CST. "Record roles only, pick model after test". The team pick was Qwen3-4B as the default model. The team text says "default candidate". The 16 GB test records peak RAM, tokens per second, and tool-call validity on a CPU-only machine with 16 GB of RAM (PRD R-NFR-3). This ADR names no weight file. R-MDL-3 is the decision-model port. That mapping is team detail.
+**Selected option (not the team pick).** Two roles: a Laya-type classifier and orchestrator, and a lightweight open-source LLM. Choose that LLM after the 16 GB CPU-only test. The 16 GB test records peak RAM, tokens per second, and tool-call validity on a CPU-only machine with 16 GB of RAM (PRD R-NFR-3). This ADR names no weight file. R-MDL-3 is the decision-model port. That mapping is Team detail.
 
 The embedding default candidate is `nomic-embed-text-v1.5`. The fallback name is `bge-small`. The bake-off uses the owner's docs with the network off. The store keeps the model id with the vectors. The exact `bge-small` Hub id is not in the decision.
 
@@ -76,21 +76,23 @@ S1b compares the Python package and the Rust Candle output before a product Laya
 
 Split the classifier from the generator. Name candidates only. Pin a weight file after a measurement on the hardware floor. Store the embedding model id beside the vectors so a later model cannot read old vectors by accident.
 
-## Team candidates, not decided
+## Team detail
 
-These names are not the phase 3 Q15 decision. Choose the LLM after the 16 GB test.
+These names are not his pick. Choose the lightweight open-source LLM after the 16 GB CPU-only test.
 
-- Qwen3-4B. Quantization label Q4_K_M. https://huggingface.co/Qwen/Qwen3-4B. The Hub card checked for the first draft reported Apache-2.0. That license note is a team candidate, not a decision.
-- Qwen2.5-1.5B. https://huggingface.co/Qwen/Qwen2.5-1.5B. The same draft reported Apache-2.0. That license note is a team candidate, not a decision.
-- Qwen3-8B was on the same draft list. https://huggingface.co/Qwen/Qwen3-8B. It is not decided.
+- Qwen3-4B. Quantization label Q4_K_M. https://huggingface.co/Qwen/Qwen3-4B. The Hub card checked for the first draft reported Apache-2.0. That license note is Team detail.
+- Qwen2.5-1.5B. https://huggingface.co/Qwen/Qwen2.5-1.5B. The same draft reported Apache-2.0. That license note is Team detail.
+- Qwen3-8B was on the same draft list. https://huggingface.co/Qwen/Qwen3-8B. He did not choose that name.
 
-Q4_K_M is a quantization label. It is not a file name. It is not decided.
+Q4_K_M is a quantization label. It is not a file name. He did not choose it.
 
 ## Q15 and Q17 labels (2026-12-05)
 
 **Own words (Q15, 2026-12-05, 1:23:59 PM CST):** "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm".
 
-**Selected option (not the team pick), Q15:** card t916s4947. "Record roles only, pick model after test". The team pick was Qwen3-4B as the default model. The team text says "default candidate".
+**Selected option (not the team pick), Q15:** Two roles: a Laya-type classifier and orchestrator, and a lightweight open-source LLM. Choose that LLM after the 16 GB CPU-only test.
+
+**Team detail, Q15:** Qwen3-4B, Qwen2.5-1.5B, Qwen3-8B, Q4_K_M, and Apache-2.0. He did not choose these names.
 
 **Selected option (team pick), Q17:** `nomic-embed-text-v1.5` is the default candidate. `bge-small` is the fallback. Run a network-off bake-off on the owner's docs. Store the model id with the vectors.
 
