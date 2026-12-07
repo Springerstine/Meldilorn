@@ -4,7 +4,7 @@
 - The gate is the probability values. The absolute tolerance stays `0.001`. The status stays PROPOSED.
 - A gated check passes when the absolute difference is less than or equal to `0.001`.
 - Confidence is not a gate. The column name is `confidence_entropy_v1`. The note is "intentional difference, owner decision B".
-- **Selected option (not the team pick).** Zachary selected the card outcome 'keep the Rust entropy formula, gate parity on probabilities only'. Source: Dev Tech Lead transcript 65e1fda1-282c-424b-9652-cf5208c17f83, card at 5:02:49 PM CST (options listed at 5:02:46 PM CST). The team pick was option A, 'Match Python exactly'. Zachary typed no words about this decision.
+- **Selected option (not the team pick).** Zachary selected the card outcome 'keep the Rust entropy formula, gate parity on probabilities only'. The card was at 5:02:49 PM CT (options listed at 5:02:46 PM CT). The team pick was option A, 'Match Python exactly'. Zachary typed no words about this decision.
 - The same probabilities failed under the gate that was originally locked. That gate required confidence within `0.001`. The noul confidence gaps are 0.37173138504028325, 0.4111771502494812, and 0.42363530836105345. Those gaps fail `0.001`. The PASS comes from the gate change in decision B. Confidence is no longer a gate.
 - The largest gated probability gap in this run is `4.546289443974061e-05` on `s1-demo` / `billing` / `noul`.
 
@@ -13,7 +13,7 @@
 The logs start with this stamp. The git sha is the code that ran. The log commit comes after this run.
 
 ```text
-git_sha=942c382cd0ad5ede92d4de8c123cb47900f90452
+git_sha=archived history, not public
 binary_sha256=a45bd2b4c97aa7e46e624e4de1e05ce3cafb16a95ae6f839929b1702cdf5f203
 image_id=9fc89f73b015a5a44bc2fc4bcd4e4e43171567356892525f8174accd044ab1a7
 base_image=docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
@@ -30,7 +30,7 @@ compare_exit=0
 
 ## How this was measured
 
-The code commit is `942c382cd0ad5ede92d4de8c123cb47900f90452`. The work tree was clean. The release binary was built with `CXX=g++-13 cargo build --release -p spike-s1-laya`.
+The code commit is `archived history, not public`. The work tree was clean. The release binary was built with `CXX=g++-13 cargo build --release -p spike-s1-laya`.
 
 Host command:
 

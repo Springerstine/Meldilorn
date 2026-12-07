@@ -6,8 +6,8 @@
 - Format: MADR (https://adr.github.io/madr/)
 - Related: ADR-0009. Phase 3 Q11. PRD R-SAFE-15, R-SAFE-16. `../design/security-and-sandboxing.md`.
 - Status stays ACCEPTED.
-- **Selected option (not the team pick).** Card t916s4947, "Confirm two Meldilorn records". Shown at 1:58:13 PM CST on 2026-12-05. Answered at 3:16 PM CST. The card text is "Hybrid Ed25519 + ML-DSA-65, both required". The team pick was Ed25519 minisign only. ADR-0015 stays ACCEPTED.
-- **Own words** (2026-12-05, 1:20:14 PM CST): "Pick the X25519MLKEM768 hybrid post quantum algorithm for signing". `X25519MLKEM768` is a key exchange (RFC 10024, https://www.rfc-editor.org/rfc/rfc10024). It cannot sign. The team applies it to TLS only. That TLS use is team detail.
+- **Selected option (not the team pick).** Card t916s4947, "Confirm two Meldilorn records". Shown at 1:58:13 PM CT on 2026-12-05. Answered at 3:16 PM CT. The card text is "Hybrid Ed25519 + ML-DSA-65, both required". The team pick was Ed25519 minisign only. ADR-0015 stays ACCEPTED.
+- **Own words** (2026-12-05, 1:20:14 PM CT): "Pick the X25519MLKEM768 hybrid post quantum algorithm for signing". `X25519MLKEM768` is a key exchange (RFC 10024, https://www.rfc-editor.org/rfc/rfc10024). It cannot sign. The team applies it to TLS only. That TLS use is team detail.
 
 ## Context and problem
 
@@ -64,7 +64,7 @@ Dev Security vets the Rust ML-DSA crate before code. This ADR names no crate.
 
 Any TLS path negotiates `X25519MLKEM768` (RFC 10024, https://www.rfc-editor.org/rfc/rfc10024). ADR-0014 uses the same group for the later private bind.
 
-`X25519MLKEM768` is a key exchange. It cannot sign. The 1:20:14 PM CST words ask for it for signing. This ADR does not use it as a signature. The TLS sentence above is team detail.
+`X25519MLKEM768` is a key exchange. It cannot sign. The 1:20:14 PM CT words ask for it for signing. This ADR does not use it as a signature. The TLS sentence above is team detail.
 
 ADR-0009 rule 4 left "stop at once" open. Phase 3 Q12 closes that detail in the security design. Revoke denies new calls, cancels running calls, stops the module, and writes one audit row. This ADR does not reopen that sentence.
 
@@ -85,9 +85,9 @@ Keep the trust port. Change the evidence it checks. Require two algorithms on on
 
 The envelope design is open. Owner: Dev Security. This open item blocks any signing code. The crate vet also blocks that code. This ADR does not draw the envelope bytes.
 
-## Confirmation (2026-12-05, 3:16 PM CST)
+## Confirmation (2026-12-05, 3:16 PM CT)
 
-**Selected option (not the team pick).** Card t916s4947, "Confirm two Meldilorn records". Shown at 1:58:13 PM CST on 2026-12-05. Answered at 3:16 PM CST. The card text is "Hybrid Ed25519 + ML-DSA-65, both required". The team pick was Ed25519 minisign only.
+**Selected option (not the team pick).** Card t916s4947, "Confirm two Meldilorn records". Shown at 1:58:13 PM CT on 2026-12-05. Answered at 3:16 PM CT. The card text is "Hybrid Ed25519 + ML-DSA-65, both required". The team pick was Ed25519 minisign only.
 
 ## Team detail
 

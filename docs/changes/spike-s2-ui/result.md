@@ -36,7 +36,7 @@ These build times are not comparable.
 
 ## Follow-up spike S2b (proposed)
 
-Build the same graph view, the same diff view, and a basic accessibility check in both frameworks. See `../spike-s2b-ui/`. **Selected option (not the team pick).** The card text is "Decide after the graph test". The card was answered at 5:22:55 PM CST on Nov 29, 2026. Team detail (Dev Tech Lead summary): "Decide after the graph and diff screen test in both." This folder does not start that code.
+Build the same graph view, the same diff view, and a basic accessibility check in both frameworks. See `../spike-s2b-ui/`. **Selected option (not the team pick).** The card text is "Decide after the graph test". The card was answered at 5:22:55 PM CT on Nov 29, 2026. Team detail (Dev Tech Lead summary): "Decide after the graph and diff screen test in both." This folder does not start that code.
 
 ## Desktop path
 
@@ -50,4 +50,4 @@ This folder defers the framework pick to spike S2b. Update (2026-12-04): ADR-001
 
 Dev Architect recommended Leptos CSR in Tauri. At the time of this spike, that recommendation was not a decision. The final comparison is S2b.
 
-**Selected option (not the team pick).** The card text is "Decide after the graph test". The card was answered at 5:22:55 PM CST on Nov 29, 2026. Team detail (Dev Tech Lead summary): "Decide after the graph and diff screen test in both." The recommendation in this folder is Team detail. Update (2026-12-04): ADR-0010 accepts Option A.
+**Selected option (not the team pick).** The card text is "Decide after the graph test". The card was answered at 5:22:55 PM CT on Nov 29, 2026. Team detail (Dev Tech Lead summary): "Decide after the graph and diff screen test in both." The recommendation in this folder is Team detail. Update (2026-12-04): ADR-0010 accepts Option A.

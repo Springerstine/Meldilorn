@@ -6,7 +6,7 @@
 - Owner: Dev AI Harness. Reviewers: Dev Architect
 - Format: MADR (https://adr.github.io/madr/)
 - Related: ADR-0003. Spike S1b. PRD R-MDL-3. `../changes/spike-s1b-laya-parity/result.md`.
-- **Selected option (not the team pick).** Zachary selected the card outcome 'keep the Rust entropy formula, gate parity on probabilities only'. Source: Dev Tech Lead transcript 65e1fda1-282c-424b-9652-cf5208c17f83, card at 5:02:49 PM CST (options listed at 5:02:46 PM CST). The team pick was option A, 'Match Python exactly'. Zachary typed no words about this decision.
+- **Selected option (not the team pick).** Zachary selected the card outcome 'keep the Rust entropy formula, gate parity on probabilities only'. The card was at 5:02:49 PM CT (options listed at 5:02:46 PM CT). The team pick was option A, 'Match Python exactly'. Zachary typed no words about this decision.
 
 ## Context and problem
 
@@ -43,7 +43,7 @@ Leave the spike as FAIL for now. This costs nothing today. It leaves the Laya pa
 
 ## Decision outcome
 
-**Selected option (not the team pick).** Zachary selected the card outcome 'keep the Rust entropy formula, gate parity on probabilities only'. Source: Dev Tech Lead transcript 65e1fda1-282c-424b-9652-cf5208c17f83, card at 5:02:49 PM CST (options listed at 5:02:46 PM CST). The team pick was option A, 'Match Python exactly'. Zachary typed no words about this decision.
+**Selected option (not the team pick).** Zachary selected the card outcome 'keep the Rust entropy formula, gate parity on probabilities only'. The card was at 5:02:49 PM CT (options listed at 5:02:46 PM CT). The team pick was option A, 'Match Python exactly'. Zachary typed no words about this decision.
 
 That card outcome is option B.
 

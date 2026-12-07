@@ -5,7 +5,7 @@
 - Owner: Dev AI Harness. Reviewers: Dev Data, Dev Architect.
 - Format: MADR (https://adr.github.io/madr/)
 - Related: ADR-0003, ADR-0004. Phase 3 Q15 and Q17. PRD R-MDL-3, R-NFR-3. `../design/agent-runtime-and-models.md`. `../design/data-and-memory.md`.
-- **Own words** (2026-12-05, 1:23:59 PM CST): "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm".
+- **Own words** (2026-12-05, 1:23:59 PM CT): "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm".
 - **Selected option (not the team pick).** "Record roles only, pick model after test".
 
 ## Context and problem
@@ -56,7 +56,7 @@ The hardware floor is a CPU-only computer with 16 GB of RAM (PRD R-NFR-3). The l
 
 **Option B and Option D. Option C and Option E are not the pick.**
 
-**Own words (phase 3 Q15, 2026-12-05, 1:23:59 PM CST).** "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm".
+**Own words (phase 3 Q15, 2026-12-05, 1:23:59 PM CT).** "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm".
 
 **Selected option (not the team pick).** "Record roles only, pick model after test".
 
@@ -88,7 +88,7 @@ Q4_K_M is a quantization label. It is not a file name. He did not choose it.
 
 ## Q15 and Q17 labels (2026-12-05)
 
-**Own words (Q15, 2026-12-05, 1:23:59 PM CST):** "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm".
+**Own words (Q15, 2026-12-05, 1:23:59 PM CT):** "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm".
 
 **Selected option (not the team pick), Q15:** "Record roles only, pick model after test".
 

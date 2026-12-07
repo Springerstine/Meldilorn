@@ -6,16 +6,16 @@
 - Format: MADR (https://adr.github.io/madr/)
 - Related: ADR-0007, Q2, Q23, `../changes/spike-s2-ui/result.md`, `../changes/spike-s2b-ui/`.
 - **Zachary's pick: Option A, Leptos CSR in a Tauri shell.**
-- Decision: The question card was sent on 2026-12-04 at 10:56 AM CST (16:56 UTC). Zachary Springer answered it no later than 11:32:51 AM CST (17:32:51 UTC); the exact answer time is not recorded.
-- Card question: "How should I finish the Meldilorn framework spike (PR 3, commit b954ecbb)?"
-- Selected option: "Choose Leptos and merge b954ecbb now".
-- PR #3 merged as `9bf8ae9597c2261a5605e872323bb5a48cbe1074` (`9bf8ae9`).
+- Decision: The question card was sent on 2026-12-04 at 10:56 AM CT (16:56 UTC). Zachary Springer answered it no later than 11:32:51 AM CT (17:32:51 UTC); the exact answer time is not recorded.
+- Card question: "How should I finish the Meldilorn framework spike (PR 3)?" The commit id in that card is archived history, not public.
+- Selected option: "Choose Leptos and merge now". The commit id in that card is archived history, not public.
+- PR #3 merged as a commit that is archived history, not public.
 - Earlier delegation (2026-12-01T01:05:00Z): "Go with best fit". Dev Tech Lead mapped that reply to Option A. That mapping is not the question-card pick.
 - File name: this ADR is still `0010-desktop-shell-if-dioxus.md`. The heading title changed. A file rename is a separate decision. This ADR does not rename the file.
 
 ## Context and problem
 
-Q2 picked a Tauri wrapper around the Rust UI. Q23 asks a follow-up: if the framework pick is Dioxus, does the desktop app use Dioxus desktop or the Tauri wrapper? Spike S2 built a tiny screen. It did not build the graph or the diff. **Selected option (not the team pick).** The card text is "Decide after the graph test". The card was answered at 5:22:55 PM CST on Nov 29, 2026. Team detail (Dev Tech Lead summary): "Decide after the graph and diff screen test in both."
+Q2 picked a Tauri wrapper around the Rust UI. Q23 asks a follow-up: if the framework pick is Dioxus, does the desktop app use Dioxus desktop or the Tauri wrapper? Spike S2 built a tiny screen. It did not build the graph or the diff. **Selected option (not the team pick).** The card text is "Decide after the graph test". The card was answered at 5:22:55 PM CT on Nov 29, 2026. Team detail (Dev Tech Lead summary): "Decide after the graph and diff screen test in both."
 
 ## Decision drivers
 
@@ -79,13 +79,13 @@ Both shells use `wry` for the webview. They are not two webview engines. They ar
 
 Option A, Leptos CSR in a Tauri shell.
 
-Decision: The question card was sent on 2026-12-04 at 10:56 AM CST (16:56 UTC). Zachary Springer answered it no later than 11:32:51 AM CST (17:32:51 UTC); the exact answer time is not recorded.
+Decision: The question card was sent on 2026-12-04 at 10:56 AM CT (16:56 UTC). Zachary Springer answered it no later than 11:32:51 AM CT (17:32:51 UTC); the exact answer time is not recorded.
 
-Card question: "How should I finish the Meldilorn framework spike (PR 3, commit b954ecbb)?"
+Card question: "How should I finish the Meldilorn framework spike (PR 3)?" The commit id in that card is archived history, not public.
 
-Selected option: "Choose Leptos and merge b954ecbb now".
+Selected option: "Choose Leptos and merge now". The commit id in that card is archived history, not public.
 
-PR #3 merged as `9bf8ae9597c2261a5605e872323bb5a48cbe1074` (`9bf8ae9`).
+PR #3 merged as a commit that is archived history, not public.
 
 The earlier delegation (2026-12-01T01:05:00Z) is "Go with best fit". Dev Tech Lead mapped that reply to Option A. That mapping is not this decision.
 
@@ -114,4 +114,4 @@ The earlier delegation (2026-12-01T01:05:00Z) is "Go with best fit".
 
 Dev Tech Lead's mapping of that reply: Option A, Leptos CSR in Tauri. This line is the Tech Lead's pick. It is not the question-card pick.
 
-The question-card pick is in the Decision section. The question card was sent on 2026-12-04 at 10:56 AM CST (16:56 UTC). Zachary Springer answered it no later than 11:32:51 AM CST (17:32:51 UTC); the exact answer time is not recorded.
+The question-card pick is in the Decision section. The question card was sent on 2026-12-04 at 10:56 AM CT (16:56 UTC). Zachary Springer answered it no later than 11:32:51 AM CT (17:32:51 UTC); the exact answer time is not recorded.

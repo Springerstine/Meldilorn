@@ -6,7 +6,7 @@
 - Script: `../../../spikes/s2b/measure-shell.sh`.
 - Log: [measure-shell.log](../../../spikes/s2b/logs/measure-shell.log). The log is in this tree. It records `EXIT:0`. The old head id is archived history, not public.
 - Compiler: `rustc 1.100.1`. `CARGO_BUILD_JOBS=2`.
-- Decision: Option A (Leptos CSR in a Tauri shell). ADR-0010 is ACCEPTED. The question card was sent on 2026-12-04 at 10:56 AM CST (16:56 UTC). Zachary Springer answered it no later than 11:32:51 AM CST (17:32:51 UTC); the exact answer time is not recorded. The card text is in that ADR. The earlier delegation (2026-12-01T01:05:00Z) is "Go with best fit".
+- Decision: Option A (Leptos CSR in a Tauri shell). ADR-0010 is ACCEPTED. The question card was sent on 2026-12-04 at 10:56 AM CT (16:56 UTC). Zachary Springer answered it no later than 11:32:51 AM CT (17:32:51 UTC); the exact answer time is not recorded. The card text is in that ADR. The earlier delegation (2026-12-01T01:05:00Z) is "Go with best fit".
 
 Targets below are PROPOSED. This spike records measurements.
 
@@ -95,7 +95,29 @@ Spike S2b is not a member of the root workspace. [root-workspace.log](../../../s
 
 ## Logs
 
-The copies of `measure-shell.log` and `supply-check.log` had absolute paths replaced in archived history, not public. Those two files are not raw.
+The copies of `measure-shell.log` and `supply-check.log` had absolute paths replaced in archived history, not public. Those two files are not raw. This round does not edit a log after the run, except an id-only redaction on the head line. No measured value changed. The head line is no longer raw in these files:
+
+- `spikes/s2b/logs/measure-shell.log`
+- `spikes/s2b/logs/measure-shell-aborted-before-commit.log`
+- `spikes/s2b/logs/measure-shell-page-load-grep.log`
+- `spikes/s2b/logs/root-workspace.log`
+- `spikes/s2b/logs/browser-leptos.json`
+- `spikes/s2b/logs/browser-dioxus-web.json`
+- `spikes/s2b/logs/measure-builds-clean.txt`
+- `spikes/s2b/logs/measure-builds-r6.stdout`
+- `spikes/s2b/logs/page-weight-snippets.txt`
+- `spikes/s2b/logs/sha-mismatch-parent-mktemp.log`
+- `spikes/s2b/logs/supply-check.log`
+- `spikes/s2b/logs/head-check.log`
+- `spikes/s2b/logs/gitleaks-round4.txt`
+- `spikes/s2b/logs/gitleaks-from-archived-history.txt`
+- `spikes/s2b/logs/gitleaks-from-archived-history-r6.txt`
+- `spikes/s2b/logs/gitleaks-from-archived-history-r7.txt`
+- `spikes/s2b/logs/r6-failed-rerun/measure-shell.log`
+- `spikes/s2b/logs/r6-failed-rerun/browser-leptos.json`
+- `spikes/s2b/logs/r6-failed-rerun/browser-dioxus-web.json`
+
+Some command lines in the gitleaks logs also lost a history id. Those lines are not measured values.
 
 One shell run started before the script was committed. Its log is [measure-shell-aborted-before-commit.log](../../../spikes/s2b/logs/measure-shell-aborted-before-commit.log). A later run loaded every page and wrote samples, then exited 1 because the first page URL had no `load=1`. That log is [measure-shell-page-load-grep.log](../../../spikes/s2b/logs/measure-shell-page-load-grep.log). The numbers in the table above come from the passing log only.
 
@@ -113,7 +135,7 @@ An earlier summary recorded pan medians of 0.000 ms and 2.000 ms. That summary i
 
 ## Recommendation
 
-ADR-0010 accepts Option A (Leptos CSR in a Tauri shell). The question card was sent on 2026-12-04 at 10:56 AM CST (16:56 UTC). Zachary Springer answered it no later than 11:32:51 AM CST (17:32:51 UTC); the exact answer time is not recorded.
+ADR-0010 accepts Option A (Leptos CSR in a Tauri shell). The question card was sent on 2026-12-04 at 10:56 AM CT (16:56 UTC). Zachary Springer answered it no later than 11:32:51 AM CT (17:32:51 UTC); the exact answer time is not recorded.
 
 The earlier delegation (2026-12-01T01:05:00Z) is "Go with best fit". Dev Tech Lead's best-fit pick on that delegation is Option A. That sentence is the Tech Lead's pick. It is not the question-card pick.
 
