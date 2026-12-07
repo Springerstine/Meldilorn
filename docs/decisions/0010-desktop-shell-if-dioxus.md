@@ -26,7 +26,7 @@ Q2 picked a Tauri wrapper around the Rust UI. Q23 asks a follow-up: if the frame
 
 ## Options
 
-Spike S2b measured two pages inside one Tauri release shell. The result is `../design/spikes/s2b-results.md`. The log [measure-shell.log](../../spikes/s2b/logs/measure-shell.log) was produced at `head_sha=2f48ab83ff0c2c7ddde1b20aa24d43de8c709387` and records `EXIT:0`. Those bytes are in this tree at `spikes/s2b/logs/measure-shell.log`.
+Spike S2b measured two pages inside one Tauri release shell. The result is `../design/spikes/s2b-results.md`. The log [measure-shell.log](../../spikes/s2b/logs/measure-shell.log) is in this tree and records `EXIT:0`. The old head id is archived history, not public.
 
 ### Measured
 
@@ -52,7 +52,7 @@ Spike S2b measured two pages inside one Tauri release shell. The result is `../d
 **Plain summary:** The desktop app is Tauri around the Leptos page. This is the decision.
 - Pros: Tauri documents a Leptos setup (https://v2.tauri.app/start/frontend/leptos/). The page is lighter by 170200 bytes on the glue files (750437 versus 920637) and by 194634 bytes once Dioxus snippet js is counted (750437 versus 945071). `wasm-opt` exited 0 for this wasm ([leptos-wasm-opt.out](../../spikes/s2b/logs/leptos-wasm-opt.out)). The pan step is a tie with option C: medians 6.000 ms and 7.000 ms, one 1.000 ms timer tick ([tauri-shell-summary.txt](../../spikes/s2b/logs/tauri-shell-summary.txt)).
 - Cons: Diff render is 12.000 ms slower (median 136.500 versus 124.500). 12.000 / 124.500 is 0.096, about 9%.
-- Pan jump: commit `39d38599aa22b5fe0ce6c2d6e3b2d54e291cf0b7` added the summary with pan medians 0.000 ms and 2.000 ms. `git log -S median=0.000 -- spikes/s2b/logs/tauri-shell-summary.txt` names that commit. Commit `2f48ab8` did not change the file. The summary file records 6.000 ms and 7.000 ms: [tauri-shell-summary.txt](../../spikes/s2b/logs/tauri-shell-summary.txt). A likely cause is that each later run shows the diff and then mounts the graph again, so the next pan's forced layout includes that remount.
+- Pan jump: An earlier summary recorded pan medians of 0.000 ms and 2.000 ms. That summary is archived history, not public. The summary file in this tree records 6.000 ms and 7.000 ms: [tauri-shell-summary.txt](../../spikes/s2b/logs/tauri-shell-summary.txt). A likely cause is that each later run shows the diff and then mounts the graph again, so the next pan's forced layout includes that remount.
 - Architecture lesson: when the measured options are near a tie, pick the one with fewer open problems and the better-documented path. Fix the shared bottleneck by design.
 
 ### Option B: Dioxus desktop when the framework is Dioxus

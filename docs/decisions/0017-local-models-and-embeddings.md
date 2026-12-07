@@ -6,7 +6,7 @@
 - Format: MADR (https://adr.github.io/madr/)
 - Related: ADR-0003, ADR-0004. Phase 3 Q15 and Q17. PRD R-MDL-3, R-NFR-3. `../design/agent-runtime-and-models.md`. `../design/data-and-memory.md`.
 - **Own words** (2026-12-05, 1:23:59 PM CST): "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm".
-- **Selected option (not the team pick).** Two roles: a Laya-type classifier and orchestrator, and a lightweight open-source LLM. Choose that LLM after the 16 GB CPU-only test.
+- **Selected option (not the team pick).** "Record roles only, pick model after test".
 
 ## Context and problem
 
@@ -58,7 +58,7 @@ The hardware floor is a CPU-only computer with 16 GB of RAM (PRD R-NFR-3). The l
 
 **Own words (phase 3 Q15, 2026-12-05, 1:23:59 PM CST).** "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm".
 
-**Selected option (not the team pick).** Two roles: a Laya-type classifier and orchestrator, and a lightweight open-source LLM. Choose that LLM after the 16 GB CPU-only test. The 16 GB test records peak RAM, tokens per second, and tool-call validity on a CPU-only machine with 16 GB of RAM (PRD R-NFR-3). This ADR names no weight file. R-MDL-3 is the decision-model port. That mapping is Team detail.
+**Selected option (not the team pick).** "Record roles only, pick model after test".
 
 The embedding default candidate is `nomic-embed-text-v1.5`. The fallback name is `bge-small`. The bake-off uses the owner's docs with the network off. The store keeps the model id with the vectors. The exact `bge-small` Hub id is not in the decision.
 
@@ -78,7 +78,7 @@ Split the classifier from the generator. Name candidates only. Pin a weight file
 
 ## Team detail
 
-These names are not his pick. Choose the lightweight open-source LLM after the 16 GB CPU-only test.
+Dev Tech Lead wording, not the card answer: a Laya-type classifier and orchestrator, and a lightweight open-source LLM. Choose that LLM after the 16 GB CPU-only test. The 16 GB test records peak RAM, tokens per second, and tool-call validity on a CPU-only machine with 16 GB of RAM (PRD R-NFR-3). This ADR names no weight file. R-MDL-3 is the decision-model port. That mapping is Team detail. He did not choose the names below.
 
 - Qwen3-4B. Quantization label Q4_K_M. https://huggingface.co/Qwen/Qwen3-4B. The Hub card checked for the first draft reported Apache-2.0. That license note is Team detail.
 - Qwen2.5-1.5B. https://huggingface.co/Qwen/Qwen2.5-1.5B. The same draft reported Apache-2.0. That license note is Team detail.
@@ -90,9 +90,9 @@ Q4_K_M is a quantization label. It is not a file name. He did not choose it.
 
 **Own words (Q15, 2026-12-05, 1:23:59 PM CST):** "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm".
 
-**Selected option (not the team pick), Q15:** Two roles: a Laya-type classifier and orchestrator, and a lightweight open-source LLM. Choose that LLM after the 16 GB CPU-only test.
+**Selected option (not the team pick), Q15:** "Record roles only, pick model after test".
 
-**Team detail, Q15:** Qwen3-4B, Qwen2.5-1.5B, Qwen3-8B, Q4_K_M, and Apache-2.0. He did not choose these names.
+**Team detail, Q15:** Dev Tech Lead wording, not the card answer: a Laya-type classifier and orchestrator, and a lightweight open-source LLM. Choose that LLM after the 16 GB CPU-only test. Qwen3-4B, Qwen2.5-1.5B, Qwen3-8B, Q4_K_M, and Apache-2.0. He did not choose these names.
 
 **Selected option (team pick), Q17:** `nomic-embed-text-v1.5` is the default candidate. `bge-small` is the fallback. Run a network-off bake-off on the owner's docs. Store the model id with the vectors.
 

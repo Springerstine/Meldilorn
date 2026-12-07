@@ -4,15 +4,15 @@
 - Date: 2026-12-04 (date only).
 - Code: `../../../spikes/s2b/`.
 - Script: `../../../spikes/s2b/measure-shell.sh`.
-- Log: [measure-shell.log](../../../spikes/s2b/logs/measure-shell.log). It was produced at `head_sha=2f48ab83ff0c2c7ddde1b20aa24d43de8c709387` and ends with `EXIT:0`.
+- Log: [measure-shell.log](../../../spikes/s2b/logs/measure-shell.log). The log is in this tree. It records `EXIT:0`. The old head id is archived history, not public.
 - Compiler: `rustc 1.100.1`. `CARGO_BUILD_JOBS=2`.
 - Decision: Option A (Leptos CSR in a Tauri shell). ADR-0010 is ACCEPTED. The question card was sent on 2026-12-04 at 10:56 AM CST (16:56 UTC). Zachary Springer answered it no later than 11:32:51 AM CST (17:32:51 UTC); the exact answer time is not recorded. The card text is in that ADR. The earlier delegation (2026-12-01T01:05:00Z) is "Go with best fit".
 
 Targets below are PROPOSED. This spike records measurements.
 
-## Round 6 rerun (b964b02)
+## Round 6 rerun
 
-Round 6 rerun (b964b02): failed (Tauri build EXIT:101, gdk-3.0 missing; wasm-opt EXIT:127, not installed). Not a measurement. Its logs are in `spikes/s2b/logs/r6-failed-rerun-b964b02/`.
+Round 6 rerun: failed (Tauri build EXIT:101, gdk-3.0 missing; wasm-opt EXIT:127, not installed). Not a measurement. Its logs are in `spikes/s2b/logs/r6-failed-rerun/`. The old run id is archived history, not public.
 
 ## How the shell run works
 
@@ -26,7 +26,7 @@ Each load drops its first loop. Each load then records 10 runs. A run times one 
 
 After each recorded step the page checks that the `#camera` transform changed and that 2000 diff rows exist. The summary script exits if a run fails that check. The shell log ends with `EXIT:0`.
 
-That passing log does not store the camera transform from before the pan. `spikes/s2b/leptos-app/src/measure.rs` and `spikes/s2b/dioxus-app/src/measure.rs` are Rust source. They do not run as Rust in the measured pages. The measured pages run as WebAssembly in the Tauri webview. `measure-shell.sh` runs on the host. The wasm that produced the passing log does not send `camera_before`. The current source and the summary script require that string and exit if it is empty. This round did not re-run the timings. The table below comes from the passing log whose `head_sha` is `2f48ab83ff0c2c7ddde1b20aa24d43de8c709387`.
+That passing log does not store the camera transform from before the pan. `spikes/s2b/leptos-app/src/measure.rs` and `spikes/s2b/dioxus-app/src/measure.rs` are Rust source. They do not run as Rust in the measured pages. The measured pages run as WebAssembly in the Tauri webview. `measure-shell.sh` runs on the host. The wasm that produced the passing log does not send `camera_before`. The current source and the summary script require that string and exit if it is empty. This round did not re-run the timings. The table below comes from the passing log in this tree. The old head id is archived history, not public.
 
 The window log shows all six URLs ([tauri-shell-run.out](../../../spikes/s2b/logs/tauri-shell-run.out)). The measure log prints `page_load_proved=A,C,A,C,A,C`.
 
@@ -80,13 +80,13 @@ These numbers are not the Tauri shell timings. Accessibility and first render we
 | JS heap used, bytes | 3386901 | 2021121 |
 | axe-core violations | 0 on the graph and 0 on the diff | 0 on the graph and 0 on the diff |
 
-Logs: [browser-leptos.json](../../../spikes/s2b/logs/browser-leptos.json), [browser-leptos.out](../../../spikes/s2b/logs/browser-leptos.out) (`EXIT:0`), [browser-dioxus-web.json](../../../spikes/s2b/logs/browser-dioxus-web.json), [browser-dioxus-web.out](../../../spikes/s2b/logs/browser-dioxus-web.out) (`EXIT:0`). Both JSON files record `headSha` `2f48ab83ff0c2c7ddde1b20aa24d43de8c709387`.
+Logs: [browser-leptos.json](../../../spikes/s2b/logs/browser-leptos.json), [browser-leptos.out](../../../spikes/s2b/logs/browser-leptos.out) (`EXIT:0`), [browser-dioxus-web.json](../../../spikes/s2b/logs/browser-dioxus-web.json), [browser-dioxus-web.out](../../../spikes/s2b/logs/browser-dioxus-web.out) (`EXIT:0`). Both JSON files are in this tree. The old head id is archived history, not public.
 
 This is not a WCAG 2.2 AA claim (https://www.w3.org/TR/WCAG22/). A screen reader was not run.
 
 ## Root workspace after the move
 
-Spike S2b is not a member of the root workspace. [root-workspace.log](../../../spikes/s2b/logs/root-workspace.log) records `head_sha=ace4578aff4309a32df908b3484e5660498ecc05`.
+Spike S2b is not a member of the root workspace. [root-workspace.log](../../../spikes/s2b/logs/root-workspace.log) is in this tree. The old head id is archived history, not public.
 
 - `grep -n spike-s2b Cargo.lock` wrote no matching lines and exited 1 ([root-lock-s2b-grep.txt](../../../spikes/s2b/logs/root-lock-s2b-grep.txt)).
 - `cargo build --workspace` exited 0 ([root-build.out](../../../spikes/s2b/logs/root-build.out)).
@@ -95,7 +95,7 @@ Spike S2b is not a member of the root workspace. [root-workspace.log](../../../s
 
 ## Logs
 
-The copies of `measure-shell.log` and `supply-check.log` committed in `ace4578` had absolute paths replaced before that commit. Those two files are not raw. This round does not edit a log after the run.
+The copies of `measure-shell.log` and `supply-check.log` had absolute paths replaced in archived history, not public. Those two files are not raw.
 
 One shell run started before the script was committed. Its log is [measure-shell-aborted-before-commit.log](../../../spikes/s2b/logs/measure-shell-aborted-before-commit.log). A later run loaded every page and wrote samples, then exited 1 because the first page URL had no `load=1`. That log is [measure-shell-page-load-grep.log](../../../spikes/s2b/logs/measure-shell-page-load-grep.log). The numbers in the table above come from the passing log only.
 
@@ -109,7 +109,7 @@ One shell run started before the script was committed. Its log is [measure-shell
 
 ## Pan jump
 
-Commit `39d38599aa22b5fe0ce6c2d6e3b2d54e291cf0b7` added [tauri-shell-summary.txt](../../../spikes/s2b/logs/tauri-shell-summary.txt) with pan medians of 0.000 ms and 2.000 ms. `git log -S median=0.000 -- spikes/s2b/logs/tauri-shell-summary.txt` names that commit. Commit `2f48ab8` did not change the file. The summary file records 6.000 ms and 7.000 ms. A likely cause is that the later script shows the diff and then mounts the graph again before the next pan, so the forced layout includes that remount. The earlier script panned a graph that stayed mounted. The 6.000 ms and 7.000 ms medians differ by one 1.000 ms timer tick. Treat the pan step as a tie.
+An earlier summary recorded pan medians of 0.000 ms and 2.000 ms. That summary is archived history, not public. The summary file in this tree, [tauri-shell-summary.txt](../../../spikes/s2b/logs/tauri-shell-summary.txt), records 6.000 ms and 7.000 ms. A likely cause is that the later script shows the diff and then mounts the graph again before the next pan, so the forced layout includes that remount. The earlier script panned a graph that stayed mounted. The 6.000 ms and 7.000 ms medians differ by one 1.000 ms timer tick. Treat the pan step as a tie.
 
 ## Recommendation
 
