@@ -9,11 +9,11 @@
 //!
 //! Path checks here are lexical. They do not resolve symbolic links.
 //! `host_file` canonicalizes the host file and opens it before `SandboxPort`.
+//! Container binding fails closed. This module does not emit a mount.
+//! Runtime argv for a container stays in the adapter. No handoff exists yet.
 
 use std::fmt;
-
-/// Same non-root user as the S3 container argv (`65534:65534`).
-const CONTAINER_USER: &str = "65534:65534";
+use std::fs::File;
 
 /// Tier that receives one granted file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +34,24 @@ pub enum PathHold {
 }
 
 /// Mount plan for one granted file. The tier chooses the hold.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `host_file` is a host path. This type does not implement `Debug`.
+///
+/// ```compile_fail
+/// fn needs_debug<T: std::fmt::Debug>() {}
+/// fn check_path_hold_plan() {
+///     needs_debug::<meldi_core::PathHoldPlan>();
+/// }
+/// ```
+///
+/// The plan does not implement `Clone`. A clone must not outlive an fd.
+///
+/// ```compile_fail
+/// fn needs_clone<T: Clone>() {}
+/// fn check_plan_not_clone() {
+///     needs_clone::<meldi_core::PathHoldPlan>();
+/// }
+/// ```
+#[derive(PartialEq, Eq)]
 pub struct PathHoldPlan {
     tier: SandboxTier,
     hold: PathHold,
@@ -69,15 +86,21 @@ impl PathHoldPlan {
     }
 }
 
-/// The path is not a safe absolute path for this slice.
+/// The path is not a safe absolute path, or no checked-fd handoff exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HoldError {
     BadPath,
+    /// No proven handoff exists. The core emits no mount.
+    /// The text does not include a host path or an fd number.
+    NoHandoff,
 }
 
 impl fmt::Display for HoldError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("bad granted path")
+        f.write_str(match self {
+            HoldError::BadPath => "bad granted path",
+            HoldError::NoHandoff => "no checked-fd handoff exists. The core emits no mount",
+        })
     }
 }
 
@@ -127,7 +150,8 @@ pub(crate) fn is_directory_form(path: &str) -> bool {
 
 fn plan_normalized(tier: SandboxTier, host: &str, guest: &str) -> Result<PathHoldPlan, HoldError> {
     let (hold, args) = match tier {
-        SandboxTier::Container => (PathHold::ReadOnly, container_args(host, guest)),
+        // No mount and no runtime argv. The adapter owns argv and fails closed.
+        SandboxTier::Container => (PathHold::ReadOnly, Vec::new()),
         SandboxTier::WasmtimeCli => (
             PathHold::NotReadOnly,
             vec!["--dir".to_string(), format!("{host}::{guest}")],
@@ -142,32 +166,36 @@ fn plan_normalized(tier: SandboxTier, host: &str, guest: &str) -> Result<PathHol
     })
 }
 
-/// Isolation flags from the S3 EROFS argv, plus a read-only file mount.
-/// This plan does not set `seccomp=`.
-/// Spike S3 copies `/usr/share/containers/seccomp.json` and denies socket calls.
-/// That host base profile is not in this tree.
-/// A stand-in profile would replace the runtime default.
-/// `--network=none` stays. Spike S3 recorded that this flag still allowed a loopback bind.
-/// This plan does not claim a loopback block.
-/// This plan does not pass `--tmpfs`.
-/// Podman with `--read-only` still mounts a read-write tmpfs on `/dev`,
-/// `/dev/shm`, `/run`, `/tmp`, and `/var/tmp` when `--read-only-tmpfs` stays
-/// at its default (true).
-/// Source: https://docs.podman.io/en/latest/markdown/podman-run.1.html
-/// The S3 Docker argv did not set `--read-only-tmpfs=false`, so this shared
-/// plan does not set it either. Those Podman mounts are the remaining
-/// writable paths. They are not the granted file.
-fn container_args(host: &str, guest: &str) -> Vec<String> {
-    vec![
-        "--network=none".to_string(),
-        "--user".to_string(),
-        CONTAINER_USER.to_string(),
-        "--read-only".to_string(),
-        "--cap-drop=ALL".to_string(),
-        "--security-opt=no-new-privileges".to_string(),
-        "--pids-limit=32".to_string(),
-        "--memory=128m".to_string(),
-        "--volume".to_string(),
-        format!("{host}:{guest}:ro"),
-    ]
+/// Refuse a container mount on every platform.
+/// macOS fails in its own branch. Linux fails in its own branch.
+/// This function does not read an fd number and does not build runtime argv.
+pub(crate) fn bind_checked_fd(plan: PathHoldPlan, file: &File) -> Result<PathHoldPlan, HoldError> {
+    let _ = file;
+    if plan.tier != SandboxTier::Container {
+        return Err(HoldError::NoHandoff);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos_bind_fails_closed()
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        linux_bind_fails_closed()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+    {
+        Err(HoldError::NoHandoff)
+    }
+}
+
+/// macOS has no checked-fd handoff. Binding fails closed.
+#[cfg(target_os = "macos")]
+fn macos_bind_fails_closed() -> Result<PathHoldPlan, HoldError> {
+    Err(HoldError::NoHandoff)
+}
+
+/// Linux has no checked-fd handoff. Binding fails closed.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn linux_bind_fails_closed() -> Result<PathHoldPlan, HoldError> {
+    Err(HoldError::NoHandoff)
 }

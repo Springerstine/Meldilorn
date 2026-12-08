@@ -129,17 +129,35 @@ Supported platforms: Linux x86_64, x86, aarch64, arm, powerpc, and powerpc64 bui
 - AND the error is `HostInodeChanged`
 - AND the apply count is 0
 
-WHEN the canonical path is outside the grant root OR the canonical path is not the walked path, THE SYSTEM SHALL return `CanonicalPathOutside` AND SHALL leave the apply count at 0. The post-open checks still read the file type, refuse `nlink` greater than 1, and compare dev and inode.
-
 #### Scenario: Linux open flag for this arch
 
 - WHEN the build target is Linux
 - THEN `o_nofollow_matches_this_linux_arch` passes
 - AND `O_NOFOLLOW` is the kernel value for that arch
 
+### Requirement: The canonical path matches the walked path
+
+WHEN the canonical path is outside the grant root OR the canonical path is not the walked path, THE SYSTEM SHALL return `CanonicalPathOutside` AND SHALL leave the apply count at 0. The post-open checks still read the file type, refuse `nlink` greater than 1, and compare dev and inode. A case-only mismatch on a case-insensitive file system fails closed. A symlink loop is not this result. `canonicalize` fails. The I/O map returns `HostFileUnreadable`. This crate does not map ELOOP to its own error.
+
+#### Scenario: Prefix, root, and case
+
+- WHEN `canonical_matches` compares `/a/bc` with grant root `/a/b`
+- AND WHEN it compares the root with the root
+- AND WHEN the canonical path differs only by case
+- THEN `canonical_prefix_and_root_do_not_match` passes
+- AND `case_only_mismatch_fails_closed` passes
+- AND each compare returns false
+
+#### Scenario: Parent symlink loop
+
+- WHEN a parent directory is a symlink to itself
+- THEN `parent_symlink_loop_is_unreadable` passes
+- AND the error is `HostFileUnreadable`
+- AND the apply count is 0
+
 ### Requirement: Open one regular file
 
-WHEN the canonical path is the approved host file AND the file type is a regular file AND the hold is read-only, THE SYSTEM SHALL open that file read-only AND SHALL call `SandboxPort` once.
+WHEN the canonical path is the approved host file AND the file type is a regular file AND the hold is read-only, THE SYSTEM SHALL open that file read-only AND SHALL call `SandboxPort` once. The container-checked-fd delta supersedes the container row. Cite `docs/changes/container-checked-fd/specs/sandbox-port/spec.md:52`.
 
 #### Scenario: Allowed container read
 

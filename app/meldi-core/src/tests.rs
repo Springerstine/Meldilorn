@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11,6 +10,20 @@ use crate::{
     Approval, Core, CoreDeny, CoreError, FileRule, GrantId, HoldError, Manifest, OpenedGrant,
     PathHold, PathHoldPlan, SandboxTier,
 };
+
+/// Take the error. Do not format the success value with `Debug`.
+trait ErrOnly<T, E> {
+    fn err_only(self, label: &str) -> E;
+}
+
+impl<T, E> ErrOnly<T, E> for Result<T, E> {
+    fn err_only(self, label: &str) -> E {
+        match self {
+            Err(err) => err,
+            Ok(_) => panic!("{label}"),
+        }
+    }
+}
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -93,19 +106,10 @@ fn apply(
     core.apply_read_to(grant_id, host_path, tier, port)
 }
 
-fn container_args(host: &str) -> Vec<String> {
-    vec![
-        "--network=none".to_string(),
-        "--user".to_string(),
-        "65534:65534".to_string(),
-        "--read-only".to_string(),
-        "--cap-drop=ALL".to_string(),
-        "--security-opt=no-new-privileges".to_string(),
-        "--pids-limit=32".to_string(),
-        "--memory=128m".to_string(),
-        "--volume".to_string(),
-        format!("{host}:/granted/ok.txt:ro"),
-    ]
+fn assert_no_mount(args: &[String]) {
+    assert!(args.iter().all(|arg| arg != "--volume"));
+    assert!(args.iter().all(|arg| !arg.contains("/proc/self/fd/")));
+    assert!(args.iter().all(|arg| !arg.contains("/dev/fd/")));
 }
 
 #[test]
@@ -125,7 +129,7 @@ fn owner_deny_does_not_call_port() {
         SandboxTier::Container,
         &mut spy,
     )
-    .expect_err("deny");
+    .err_only("deny");
     assert!(matches!(err, CoreError::Deny(CoreDeny::OwnerDenied)));
     assert_eq!(spy.apply_calls, 0);
 }
@@ -140,7 +144,7 @@ fn unknown_grant_does_not_call_port() {
         SandboxTier::Container,
         &mut spy,
     )
-    .expect_err("unknown");
+    .err_only("unknown");
     assert!(matches!(err, CoreError::UnknownGrant));
     assert_eq!(spy.apply_calls, 0);
 }
@@ -166,12 +170,13 @@ fn approvals_are_per_grant() {
         SandboxTier::Container,
         &mut spy,
     )
-    .expect_err("deny");
+    .err_only("deny");
     assert!(matches!(err, CoreError::Deny(CoreDeny::OwnerDenied)));
     assert_eq!(spy.apply_calls, 0);
-    let opened = apply(&core, allowed, &host, SandboxTier::Container, &mut spy).expect("allow");
-    assert_eq!(spy.apply_calls, 1);
-    assert!(opened.plan().holds_granted_path_read_only());
+    let err = apply(&core, allowed, &host, SandboxTier::Container, &mut spy).err_only("allow");
+    assert!(matches!(err, CoreError::Hold(HoldError::NoHandoff)));
+    assert!(!err.to_string().contains(&host));
+    assert_eq!(spy.apply_calls, 0);
 }
 
 #[test]
@@ -191,7 +196,7 @@ fn path_outside_manifest_does_not_call_port() {
         SandboxTier::Container,
         &mut spy,
     )
-    .expect_err("outside");
+    .err_only("outside");
     assert!(matches!(err, CoreError::Deny(CoreDeny::NotInManifest)));
     assert_eq!(spy.apply_calls, 0);
 }
@@ -213,7 +218,7 @@ fn dotdot_file_does_not_call_port() {
         SandboxTier::Container,
         &mut spy,
     )
-    .expect_err("dotdot");
+    .err_only("dotdot");
     assert!(matches!(err, CoreError::Deny(CoreDeny::BadPath)));
     assert_eq!(spy.apply_calls, 0);
 }
@@ -235,7 +240,7 @@ fn dotdot_host_does_not_call_port() {
         SandboxTier::Container,
         &mut spy,
     )
-    .expect_err("host dotdot");
+    .err_only("host dotdot");
     assert!(matches!(err, CoreError::Deny(CoreDeny::BadPath)));
     assert_eq!(spy.apply_calls, 0);
 }
@@ -245,7 +250,7 @@ fn write_false_does_not_call_port() {
     let mut spy = SpyPort::default();
     let err = core()
         .apply_write_to(Approval::Allow, "/granted/ok.txt", &mut spy)
-        .expect_err("write");
+        .err_only("write");
     assert!(matches!(err, CoreError::Deny(CoreDeny::NotInManifest)));
     assert_eq!(spy.apply_calls, 0);
 }
@@ -260,7 +265,7 @@ fn host_root_does_not_call_port() {
         "/var/grant/ok.txt",
     );
     let mut spy = SpyPort::default();
-    let err = apply(&core, id, "/", SandboxTier::Container, &mut spy).expect_err("root");
+    let err = apply(&core, id, "/", SandboxTier::Container, &mut spy).err_only("root");
     assert!(matches!(err, CoreError::Deny(CoreDeny::BadPath)));
     assert_eq!(spy.apply_calls, 0);
 }
@@ -282,7 +287,7 @@ fn same_name_file_in_another_directory_does_not_call_port() {
         SandboxTier::Container,
         &mut spy,
     )
-    .expect_err("same name");
+    .err_only("same name");
     assert!(matches!(err, CoreError::HostPathNotApproved));
     assert_eq!(spy.apply_calls, 0);
 }
@@ -304,7 +309,7 @@ fn same_name_directory_does_not_call_port() {
         SandboxTier::Container,
         &mut spy,
     )
-    .expect_err("directory");
+    .err_only("directory");
     assert!(matches!(err, CoreError::HostIsDirectory));
     assert_eq!(spy.apply_calls, 0);
     let approved = record(
@@ -320,7 +325,7 @@ fn same_name_directory_does_not_call_port() {
         SandboxTier::Container,
         &mut spy,
     )
-    .expect_err("approved directory");
+    .err_only("approved directory");
     assert!(matches!(err, CoreError::HostIsDirectory));
     assert_eq!(spy.apply_calls, 0);
 }
@@ -335,7 +340,7 @@ fn real_directory_does_not_call_port() {
     let mut core = core();
     let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host_text);
     let mut spy = SpyPort::default();
-    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).expect_err("dir");
+    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).err_only("dir");
     assert!(matches!(err, CoreError::HostIsDirectory));
     assert_eq!(spy.apply_calls, 0);
 }
@@ -357,7 +362,7 @@ fn unapproved_host_path_does_not_call_port() {
         SandboxTier::Container,
         &mut spy,
     )
-    .expect_err("unapproved");
+    .err_only("unapproved");
     assert!(matches!(err, CoreError::HostPathNotApproved));
     assert_eq!(spy.apply_calls, 0);
     let err = apply(
@@ -367,10 +372,10 @@ fn unapproved_host_path_does_not_call_port() {
         SandboxTier::Container,
         &mut spy,
     )
-    .expect_err("ssh");
+    .err_only("ssh");
     assert!(matches!(err, CoreError::HostPathNotApproved));
     assert_eq!(spy.apply_calls, 0);
-    let err = apply(&core, id, "/var/grant", SandboxTier::Container, &mut spy).expect_err("parent");
+    let err = apply(&core, id, "/var/grant", SandboxTier::Container, &mut spy).err_only("parent");
     assert!(matches!(err, CoreError::HostPathNotApproved));
     assert_eq!(spy.apply_calls, 0);
 }
@@ -388,7 +393,7 @@ fn symlink_outside_grant_does_not_call_port() {
     let mut core = core();
     let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host_text);
     let mut spy = SpyPort::default();
-    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).expect_err("symlink");
+    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).err_only("symlink");
     assert!(matches!(err, CoreError::SymlinkLeavesGrant));
     assert_eq!(spy.apply_calls, 0);
 }
@@ -405,7 +410,7 @@ fn symlink_inside_grant_does_not_call_port() {
     let mut core = core();
     let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host_text);
     let mut spy = SpyPort::default();
-    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).expect_err("inside");
+    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).err_only("inside");
     assert!(matches!(err, CoreError::SymlinkInsideGrant));
     assert_eq!(spy.apply_calls, 0);
 }
@@ -422,7 +427,7 @@ fn canonical_path_outside_file_does_not_call_port() {
     let mut core = core();
     let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host_text);
     let mut spy = SpyPort::default();
-    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).expect_err("canon");
+    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).err_only("canon");
     assert!(matches!(err, CoreError::CanonicalPathOutside));
     assert_eq!(spy.apply_calls, 0);
 }
@@ -439,7 +444,7 @@ fn symlink_in_parent_directory_does_not_call_port() {
     let mut core = core();
     let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host_text);
     let mut spy = SpyPort::default();
-    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).expect_err("parent");
+    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).err_only("parent");
     assert!(matches!(err, CoreError::CanonicalPathOutside));
     assert_eq!(spy.apply_calls, 0);
 }
@@ -485,7 +490,7 @@ fn inode_change_does_not_call_port() {
     crate::host_file::testing_set_before_open(Some(replace_host_with_sibling));
     let _clear = ClearBeforeOpen;
     let mut spy = SpyPort::default();
-    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).expect_err("inode");
+    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).err_only("inode");
     assert!(matches!(err, CoreError::HostInodeChanged));
     assert_eq!(spy.apply_calls, 0);
 }
@@ -519,9 +524,9 @@ fn o_nofollow_matches_this_linux_arch() {
 #[cfg(not(unix))]
 #[test]
 fn non_unix_host_open_is_unsupported() {
-    let err = crate::host_file::open_granted_host("/var/grant/ok.txt").expect_err("platform");
+    let err = crate::host_file::open_granted_host("/var/grant/ok.txt").err_only("platform");
     assert!(matches!(err, CoreError::HostPlatformUnsupported));
-    let err = crate::host_file::open_read_only(Path::new("/var/grant/ok.txt")).expect_err("open");
+    let err = crate::host_file::open_read_only(Path::new("/var/grant/ok.txt")).err_only("open");
     assert!(matches!(err, CoreError::HostPlatformUnsupported));
 }
 
@@ -531,7 +536,7 @@ fn grant_id_space_returns_an_error() {
     core.testing_set_next_grant(u64::MAX);
     let err = core
         .record_read(Approval::Allow, "/granted/ok.txt", "/var/grant/ok.txt")
-        .expect_err("full");
+        .err_only("full");
     assert!(matches!(err, CoreError::GrantIdsExhausted));
     let mut spy = SpyPort::default();
     let err = apply(
@@ -541,7 +546,7 @@ fn grant_id_space_returns_an_error() {
         SandboxTier::Container,
         &mut spy,
     )
-    .expect_err("missing id");
+    .err_only("missing id");
     assert!(matches!(err, CoreError::UnknownGrant));
     assert_eq!(spy.apply_calls, 0);
 }
@@ -558,7 +563,7 @@ fn hard_link_does_not_call_port() {
     let mut core = core();
     let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host_text);
     let mut spy = SpyPort::default();
-    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).expect_err("nlink");
+    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).err_only("nlink");
     assert!(matches!(err, CoreError::HostHasHardLink));
     assert!(err.to_string().contains("Remove the extra name"));
     assert!(err.to_string().contains("one name"));
@@ -604,48 +609,46 @@ fn missing_host_file_does_not_call_port() {
     let mut core = core();
     let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host_text);
     let mut spy = SpyPort::default();
-    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).expect_err("missing");
+    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).err_only("missing");
     assert!(matches!(err, CoreError::HostFileMissing));
     assert_eq!(spy.apply_calls, 0);
 }
 
 #[test]
 fn allowed_read_calls_container_once() {
+    assert_container_bind_fails_closed();
+}
+
+fn assert_container_bind_fails_closed() {
     let scratch = Scratch::new();
     scratch.write_host("granted-bytes");
     let host = scratch.host();
     let mut core = core();
     let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host);
     let mut spy = SpyPort::default();
-    let mut opened = apply(&core, id, &host, SandboxTier::Container, &mut spy).expect("allow");
-    assert_eq!(spy.apply_calls, 1);
-    assert_eq!(spy.last_hold, Some(PathHold::ReadOnly));
-    assert_eq!(opened.plan().host_file(), host);
-    assert_eq!(opened.plan().guest_file(), "/granted/ok.txt");
-    assert_eq!(opened.plan().args(), container_args(&host));
-    assert!(opened
-        .plan()
-        .args()
-        .iter()
-        .all(|arg| !arg.contains("seccomp")));
-    assert_eq!(spy.last_args, opened.plan().args());
-    let mut body = String::new();
-    opened
-        .file_mut()
-        .read_to_string(&mut body)
-        .expect("read granted file");
-    assert_eq!(body, "granted-bytes");
-    assert!(opened.file_mut().write(b"x").is_err());
-    let mut public = core
-        .apply_read(id, &host, SandboxTier::Container)
-        .expect("public");
-    assert_eq!(public.plan().args(), opened.plan().args());
-    body.clear();
-    public
-        .file_mut()
-        .read_to_string(&mut body)
-        .expect("read again");
-    assert_eq!(body, "granted-bytes");
+    let err = apply(&core, id, &host, SandboxTier::Container, &mut spy).err_only("handoff");
+    assert!(matches!(err, CoreError::Hold(HoldError::NoHandoff)));
+    assert!(!err.to_string().contains(&host));
+    assert!(!err.to_string().contains("/proc/"));
+    assert!(!err.to_string().contains("/dev/"));
+    assert_eq!(spy.apply_calls, 0);
+    assert!(spy.last_args.is_empty());
+    let plan = plan_granted_path(SandboxTier::Container, &host, "/granted/ok.txt").expect("plan");
+    assert_eq!(plan.hold(), PathHold::ReadOnly);
+    assert_no_mount(plan.args());
+    assert!(plan.args().iter().all(|arg| !arg.contains(&host)));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn container_bind_fails_closed_on_linux() {
+    assert_container_bind_fails_closed();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn container_bind_fails_closed_on_macos() {
+    assert_container_bind_fails_closed();
 }
 
 #[test]
@@ -665,7 +668,7 @@ fn wasmtime_cli_does_not_call_port() {
         SandboxTier::WasmtimeCli,
         &mut spy,
     )
-    .expect_err("cli");
+    .err_only("cli");
     assert!(matches!(err, CoreError::HoldNotReadOnly));
     assert_eq!(spy.apply_calls, 0);
     assert!(spy.last_hold.is_none());
@@ -689,33 +692,16 @@ fn wasmtime_cli_hold_is_not_read_only() {
 
 #[test]
 fn container_plan_sets_network_none() {
-    let scratch = Scratch::new();
-    scratch.write_host("granted-bytes");
-    let host = scratch.host();
-    let mut core = core();
-    let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host);
-    let opened = core
-        .apply_read(id, &host, SandboxTier::Container)
-        .expect("plan");
-    let network: Vec<_> = opened
-        .plan()
-        .args()
-        .iter()
-        .filter(|arg| {
-            arg == &"-p"
-                || arg == &"--publish"
-                || arg.starts_with("--publish=")
-                || arg.starts_with("--network")
-                || arg.contains("0.0.0.0")
-        })
-        .cloned()
-        .collect();
-    assert_eq!(network, vec!["--network=none".to_string()]);
-    assert!(opened
-        .plan()
-        .args()
-        .iter()
-        .all(|arg| !arg.contains("seccomp")));
+    let plan = plan_granted_path(
+        SandboxTier::Container,
+        "/var/grant/ok.txt",
+        "/granted/ok.txt",
+    )
+    .expect("plan");
+    assert!(plan.args().is_empty());
+    assert_no_mount(plan.args());
+    let err = crate::container::container_runtime_argv().err_only("argv");
+    assert_eq!(err, HoldError::NoHandoff);
 }
 
 #[test]
@@ -730,7 +716,7 @@ fn write_true_does_not_call_port() {
     let mut spy = SpyPort::default();
     let err = core
         .apply_write_to(Approval::Allow, "/granted/ok.txt", &mut spy)
-        .expect_err("writable");
+        .err_only("writable");
     assert!(matches!(err, CoreError::WritableMountNotInThisSlice));
     assert_eq!(spy.apply_calls, 0);
 }
@@ -751,8 +737,84 @@ fn adapter_error_follows_the_check() {
     }
     let err = core
         .apply_read_to(id, &host, SandboxTier::Container, &mut FailPort)
-        .expect_err("adapter");
-    assert!(matches!(err, CoreError::Adapter(ref text) if text == "adapter refused"));
+        .err_only("adapter");
+    assert!(matches!(err, CoreError::Hold(HoldError::NoHandoff)));
+    assert!(!err.to_string().contains("adapter refused"));
+    assert!(!err.to_string().contains(&host));
+    let adapter_err = CoreError::Adapter;
+    assert!(!adapter_err.to_string().contains(&host));
+    assert!(!format!("{adapter_err:?}").contains(&host));
+    let plan = plan_granted_path(SandboxTier::Container, &host, "/granted/ok.txt").expect("plan");
+    let mut adapter = crate::container::ContainerAdapter;
+    let refused = adapter.apply_granted_path(&plan).err_only("adapter call");
+    assert!(!refused.contains(&host));
+    assert!(!refused.contains("proc"));
+    assert!(!refused.contains("/dev/"));
+}
+
+#[cfg(unix)]
+#[test]
+fn stale_or_cloned_plan_has_no_fd_number() {
+    let scratch = Scratch::new();
+    scratch.write_host("granted-bytes");
+    let host = scratch.host();
+    let opened = crate::host_file::open_granted_host(&host).expect("open");
+    use std::os::unix::io::AsRawFd;
+    let fd = opened.file.as_raw_fd();
+    let plan = plan_granted_path(SandboxTier::Container, &host, "/granted/ok.txt").expect("plan");
+    assert_no_mount(plan.args());
+    let err = crate::hold::bind_checked_fd(plan, &opened.file).err_only("bind");
+    assert_eq!(err, HoldError::NoHandoff);
+    drop(opened);
+    let again = plan_granted_path(SandboxTier::Container, &host, "/granted/ok.txt").expect("again");
+    let blob = again.args().join(" ");
+    assert!(!blob.contains(&format!("/proc/self/fd/{fd}")));
+    assert!(!blob.contains(&format!("/dev/fd/{fd}")));
+    assert_no_mount(again.args());
+}
+
+#[test]
+fn canonical_prefix_and_root_do_not_match() {
+    assert!(!crate::host_file::canonical_matches(
+        Path::new("/a/bc"),
+        Path::new("/a/bc"),
+        Path::new("/a/b"),
+    ));
+    assert!(!crate::host_file::canonical_matches(
+        Path::new("/"),
+        Path::new("/"),
+        Path::new("/"),
+    ));
+    assert!(!crate::host_file::canonical_matches(
+        Path::new("/a/bc"),
+        Path::new("/a/b"),
+        Path::new("/"),
+    ));
+}
+
+#[test]
+fn case_only_mismatch_fails_closed() {
+    assert!(!crate::host_file::canonical_matches(
+        Path::new("/Grant/ok.txt"),
+        Path::new("/grant/ok.txt"),
+        Path::new("/grant"),
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn parent_symlink_loop_is_unreadable() {
+    let scratch = Scratch::new();
+    let link = scratch.path("loopdir");
+    std::os::unix::fs::symlink("loopdir", &link).expect("loop");
+    let host = link.join("ok.txt");
+    let host_text = path_text(&host);
+    let mut core = core();
+    let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host_text);
+    let mut spy = SpyPort::default();
+    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).err_only("eloop");
+    assert!(matches!(err, CoreError::HostFileUnreadable), "{err:?}");
+    assert_eq!(spy.apply_calls, 0);
 }
 
 #[test]
@@ -789,13 +851,13 @@ fn symlink_looking_path_does_not_call_port() {
         read: true,
         write: false,
     }])
-    .expect_err("arrow");
+    .err_only("arrow");
     assert_eq!(err, CoreDeny::BadPath);
 }
 
 #[test]
 fn empty_manifest_is_refused() {
-    let err = Manifest::new(vec![]).expect_err("empty");
+    let err = Manifest::new(vec![]).err_only("empty");
     assert_eq!(err, CoreDeny::EmptyManifest);
 }
 
@@ -813,7 +875,7 @@ fn duplicate_manifest_is_refused() {
             write: false,
         },
     ])
-    .expect_err("duplicate");
+    .err_only("duplicate");
     assert_eq!(err, CoreDeny::DuplicatePath);
 }
 
@@ -824,8 +886,25 @@ fn manifest_rejects_dotdot() {
         read: true,
         write: false,
     }])
-    .expect_err("dotdot");
+    .err_only("dotdot");
     assert_eq!(err, CoreDeny::BadPath);
+}
+
+#[test]
+fn core_does_not_build_container_runtime_argv() {
+    let sources = [include_str!("hold.rs"), include_str!("grant.rs")];
+    let banned = ["--volume", "--network=none", "/proc/self/fd/", "/dev/fd/"];
+    for source in sources {
+        for line in source.lines() {
+            let code = line.trim();
+            if code.starts_with("//") {
+                continue;
+            }
+            for word in banned {
+                assert!(!code.contains(word), "{word} in {code}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -836,6 +915,7 @@ fn crate_sources_do_not_open_a_socket() {
         include_str!("hold.rs"),
         include_str!("host_file.rs"),
         include_str!("port.rs"),
+        include_str!("container.rs"),
     ];
     let banned = [
         "TcpListener",
@@ -857,9 +937,59 @@ fn crate_sources_do_not_open_a_socket() {
 }
 
 #[test]
+fn sources_do_not_debug_log_path_holders() {
+    let product = [
+        include_str!("lib.rs"),
+        include_str!("grant.rs"),
+        include_str!("hold.rs"),
+        include_str!("host_file.rs"),
+        include_str!("port.rs"),
+        include_str!("container.rs"),
+    ];
+    let names = ["FileRule", "Manifest", "PathHoldPlan", "OpenedGrant"];
+    let banned = [
+        "{plan:?}",
+        "{manifest:?}",
+        "{opened:?}",
+        "{rule:?}",
+        "{file_rule:?}",
+        "dbg!(plan)",
+        "dbg!(manifest)",
+        "dbg!(opened)",
+        "dbg!(rule)",
+        "dbg!(file_rule)",
+    ];
+    for source in product {
+        for snippet in banned {
+            assert!(!source.contains(snippet), "{snippet}");
+        }
+    }
+    let scanned = [
+        include_str!("lib.rs"),
+        include_str!("grant.rs"),
+        include_str!("hold.rs"),
+        include_str!("host_file.rs"),
+        include_str!("port.rs"),
+        include_str!("container.rs"),
+        include_str!("tests.rs"),
+    ];
+    for source in scanned {
+        for line in source.lines() {
+            let code = line.split("//").next().unwrap_or(line);
+            if !code.contains(":?") {
+                continue;
+            }
+            for name in names {
+                assert!(!code.contains(name), "{name} {code}");
+            }
+        }
+    }
+}
+
+#[test]
 fn lexical_miss_is_hold_bad_path() {
     let err = plan_granted_path(SandboxTier::Container, "relative", "/granted/ok.txt")
-        .expect_err("relative");
+        .err_only("relative");
     assert_eq!(err, HoldError::BadPath);
 }
 
@@ -901,7 +1031,7 @@ fn assert_host_not_a_file(path: &Path) {
     let mut core = core();
     let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host);
     let mut spy = SpyPort::default();
-    let err = apply(&core, id, &host, SandboxTier::Container, &mut spy).expect_err("type");
+    let err = apply(&core, id, &host, SandboxTier::Container, &mut spy).err_only("type");
     assert!(matches!(err, CoreError::HostNotAFile), "{host}: {err:?}");
     assert_eq!(spy.apply_calls, 0);
 }
@@ -917,7 +1047,7 @@ fn assert_bad_path(file_path: &str) {
         SandboxTier::Container,
         &mut spy,
     )
-    .expect_err("bad");
+    .err_only("bad");
     assert!(
         matches!(err, CoreError::Deny(CoreDeny::BadPath)),
         "{file_path}: {err:?}"

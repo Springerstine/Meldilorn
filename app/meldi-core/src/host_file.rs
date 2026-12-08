@@ -136,15 +136,22 @@ pub(crate) fn open_granted_host(approved: &str) -> Result<OpenedHost, CoreError>
 fn open_granted_host_unix(approved: &str) -> Result<OpenedHost, CoreError> {
     let path = Path::new(approved);
     let grant_root = path.parent().ok_or(CoreError::Deny(CoreDeny::BadPath))?;
-    let walked = walk_components(path)?;
-    if let Some(link) = walked.symlink {
+    let mut walked = walk_components(path)?;
+    if let Some(link) = walked.symlink.clone() {
         if link.as_path() == path {
             return Err(symlink_error(&link, grant_root));
         }
-        // A parent symlink resolves to a different path. `SymlinkLeavesGrant`
-        // here was unreachable: canonicalize does not return this same path.
-        fs::canonicalize(path).map_err(io_error)?;
-        return Err(CoreError::CanonicalPathOutside);
+        // Compare the canonicalize result. Do not drop it.
+        // A symlink loop fails canonicalize. That error uses the I/O map.
+        // This crate does not map ELOOP to its own error.
+        let canonical = fs::canonicalize(path).map_err(io_error)?;
+        if !canonical_matches(&canonical, path, grant_root) {
+            return Err(CoreError::CanonicalPathOutside);
+        }
+        walked = walk_components(path)?;
+        if walked.symlink.is_some() {
+            return Err(CoreError::CanonicalPathOutside);
+        }
     }
     let meta = walked.meta;
     if meta.file_type().is_dir() {
@@ -160,7 +167,7 @@ fn open_granted_host_unix(approved: &str) -> Result<OpenedHost, CoreError> {
     if !canonical_matches(&canonical, path, grant_root) {
         return Err(CoreError::CanonicalPathOutside);
     }
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     run_before_open(path);
     let file = open_read_only(path)?;
     let opened = file.metadata().map_err(io_error)?;
@@ -213,8 +220,10 @@ fn walk_components(path: &Path) -> Result<Walked, CoreError> {
 }
 
 /// The canonical path stays inside the grant root and matches the walked path.
-#[cfg(unix)]
-fn canonical_matches(canonical: &Path, walked: &Path, grant_root: &Path) -> bool {
+/// The compare is textual. `/a/bc` does not start with `/a/b`.
+/// The root is not a granted file.
+/// A case-only mismatch fails closed.
+pub(crate) fn canonical_matches(canonical: &Path, walked: &Path, grant_root: &Path) -> bool {
     canonical.starts_with(grant_root) && canonical != grant_root && canonical == walked
 }
 
@@ -272,6 +281,9 @@ fn open_flags() -> i32 {
     O_NONBLOCK | O_NOFOLLOW
 }
 
+/// `NotFound` is `HostFileMissing`.
+/// Every other I/O error is `HostFileUnreadable`.
+/// A symlink loop is one of those errors. This function does not map ELOOP.
 #[cfg(unix)]
 fn io_error(err: std::io::Error) -> CoreError {
     if err.kind() == ErrorKind::NotFound {
