@@ -61,28 +61,6 @@ WHEN code in this crate formats a value, THE SYSTEM SHALL NOT format `FileRule`,
 - WHEN the crate sources are scanned
 - THEN `sources_do_not_debug_log_path_holders` passes
 
-### Requirement: Canonical prefix, root, and case
-
-WHEN `canonical_matches` compares `/a/bc` with grant root `/a/b`, THE SYSTEM SHALL return false. WHEN the canonical path is the root, THE SYSTEM SHALL return false. WHEN the canonical path differs only by case, THE SYSTEM SHALL return false. A case-only mismatch on a case-insensitive file system fails closed.
-
-#### Scenario: Prefix, root, and case
-
-- WHEN the tests call `canonical_matches`
-- THEN `canonical_prefix_and_root_do_not_match` passes
-- AND `case_only_mismatch_fails_closed` passes
-- AND each compare returns false
-
-### Requirement: No ELOOP variant
-
-WHEN `canonicalize` fails because of a symlink loop, THE SYSTEM SHALL return `HostFileUnreadable` AND SHALL leave the apply count at 0. THE SYSTEM SHALL NOT map ELOOP to its own error.
-
-#### Scenario: Parent symlink loop
-
-- WHEN a parent directory is a symlink to itself
-- THEN `parent_symlink_loop_is_unreadable` passes
-- AND the error is `HostFileUnreadable`
-- AND the apply count is 0
-
 ## MODIFIED Requirements
 
 ### Requirement: Container holds the granted file read-only
@@ -101,7 +79,7 @@ WHEN the tier is the container, THE SYSTEM SHALL NOT call `SandboxPort` with a m
 
 ### Requirement: The canonical path matches the walked path
 
-WHEN the canonical path is outside the grant root OR the canonical path is not the walked path, THE SYSTEM SHALL return `CanonicalPathOutside` AND SHALL leave the apply count at 0. The parent-symlink branch SHALL compare the canonicalize result. It SHALL NOT drop that result. The inode seam SHALL stay test-only.
+WHEN the canonical path is outside the grant root OR the canonical path is not the walked path, THE SYSTEM SHALL return `CanonicalPathOutside` AND SHALL leave the apply count at 0. The post-open checks still read the file type, refuse `nlink` greater than 1, and compare dev and inode. A case-only mismatch on a case-insensitive file system fails closed. A symlink loop is not this result. `canonicalize` fails. The I/O map returns `HostFileUnreadable`. This crate does not map ELOOP to its own error. The parent-symlink branch compares the canonicalize result. It does not drop that result. The inode seam is test-only.
 
 #### Scenario: Canonical compare
 
@@ -125,8 +103,6 @@ WHEN the canonical path is outside the grant root OR the canonical path is not t
 - THEN `inode_change_does_not_call_port` passes
 - AND the error is `HostInodeChanged`
 - AND the apply count is 0
-
-The container row is the requirement below.
 
 ### Requirement: Open one regular file
 

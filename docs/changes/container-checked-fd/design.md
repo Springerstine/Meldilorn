@@ -3,7 +3,7 @@
 - Status: Draft. This file is the change design. It is not a new ADR.
 - Date: 2026-12-08.
 - Related: ADR-0008, ADR-0013, R-SAFE-6, R-SAFE-7. Prior delta: `docs/changes/open-granted-file/`.
-- Cite `specs/sandbox-port/spec.md:133`.
+- Cite `specs/sandbox-port/spec.md:109`.
 
 ## 4. Proposed design
 
@@ -29,7 +29,7 @@ macOS fails closed in its own branch. Linux fails closed in its own branch. Ever
 
 `PathHoldPlan` does not implement `Clone`. The plan stores no fd number. A clone cannot outlive the fd, because a clone of the plan does not compile. The open `File` is the fd owner. It is not `Clone`.
 
-The requirement text to cite is `specs/sandbox-port/spec.md:133`.
+The requirement text to cite is `specs/sandbox-port/spec.md:109`.
 
 P3-1 / PR3-3 stays open until a spike proves the mount.
 
@@ -74,7 +74,7 @@ Plain summary: pass the fd into the runtime with a proven channel.
 | A dropped file leaves no fd number | `stale_or_cloned_plan_has_no_fd_number` |
 | The core builds no container argv | `core_does_not_build_container_runtime_argv` |
 
-The requirement SHALL is `specs/sandbox-port/spec.md:133`.
+The requirement SHALL is `specs/sandbox-port/spec.md:109`.
 
 ## 7. Rollout
 

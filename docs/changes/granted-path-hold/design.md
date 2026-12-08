@@ -93,7 +93,7 @@ Plain summary: mount `host_dir` at a guest directory.
 | A same-name file in another directory leaves the port uncalled | `same_name_file_in_another_directory_does_not_call_port` |
 | A same-name directory leaves the port uncalled | `same_name_directory_does_not_call_port` |
 | An unapproved host path leaves the port uncalled | `unapproved_host_path_does_not_call_port` |
-| An allowed read calls the container port once with a read-only file plan | `allowed_read_calls_container_once` |
+| An allowed read returns `NoHandoff`. The adapter does not emit the mount | `allowed_read_calls_container_once` |
 | The adapter error follows a passed check | `adapter_error_follows_the_check` |
 | A manifest path with `..` is refused | `manifest_rejects_dotdot` |
 | A relative path passed to the planner is a bad path | `lexical_miss_is_hold_bad_path` |

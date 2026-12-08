@@ -621,6 +621,13 @@ fn allowed_read_calls_container_once() {
     assert_eq!(spy.apply_calls, 0);
     assert!(spy.last_args.is_empty());
     assert!(!err.to_string().contains(&host));
+    let plan = plan_granted_path(SandboxTier::Container, &host, "/granted/ok.txt").expect("plan");
+    assert!(plan.args().iter().all(|arg| arg != "--volume"));
+    assert!(plan
+        .args()
+        .iter()
+        .all(|arg| !arg.contains("/proc/self/fd/")));
+    assert!(plan.args().iter().all(|arg| !arg.contains("/dev/fd/")));
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -790,6 +797,12 @@ fn stale_or_cloned_plan_has_no_fd_number() {
     use std::os::unix::io::AsRawFd;
     let fd = opened.file.as_raw_fd();
     let plan = plan_granted_path(SandboxTier::Container, &host, "/granted/ok.txt").expect("plan");
+    assert!(plan.args().iter().all(|arg| arg != "--volume"));
+    assert!(plan
+        .args()
+        .iter()
+        .all(|arg| !arg.contains("/proc/self/fd/")));
+    assert!(plan.args().iter().all(|arg| !arg.contains("/dev/fd/")));
     let err = crate::hold::bind_checked_fd(plan, &opened.file).err_only("bind");
     assert_eq!(err, HoldError::NoHandoff);
     let _still_open = opened.file.metadata().expect("file stays open");
@@ -798,6 +811,11 @@ fn stale_or_cloned_plan_has_no_fd_number() {
     assert!(!blob.contains(&format!("/proc/self/fd/{fd}")));
     assert!(!blob.contains(&format!("/dev/fd/{fd}")));
     assert!(again.args().iter().all(|arg| arg != "--volume"));
+    assert!(again
+        .args()
+        .iter()
+        .all(|arg| !arg.contains("/proc/self/fd/")));
+    assert!(again.args().iter().all(|arg| !arg.contains("/dev/fd/")));
     drop(opened);
 }
 
