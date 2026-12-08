@@ -1,7 +1,7 @@
 # AGENTS.md: Guide for AI Coding Agents
 
 - Format: AGENTS.md open format (https://agents.md/). Stewarded by the Agentic AI Foundation, Linux Foundation (https://www.linuxfoundation.org/press/linux-foundation-announces-the-formation-of-the-agentic-ai-foundation).
-- Status: Draft v0.1. Design docs are drafts. Spike code may exist under `spikes/`. The product core is not built yet. The GitHub repo is Springerstine/Meldilorn.
+- Status: Draft v0.1. Design docs are drafts. Spike code may exist under `spikes/`. `app/meldi-core` checks one read grant and opens one host file. The rest of the product core is not built yet. The GitHub repo is Springerstine/Meldilorn.
 - Language: Write all docs in ASD-STE100 Simplified Technical English: short sentences, active voice.
 
 ## 1. Project overview

@@ -87,7 +87,7 @@ The profile names a version range. The lockfile pins the exact version and a con
 
 ### 4.8 Cargo workspace
 
-ADR-0013 (Zachary, 2026-12-05, phase 3 Q4): grow `app/` into the one product workspace. One lockfile. The first kernel crate is `meldi-core`. Kernel crates take no Tauri dependency. Spikes stay apart. This phase does not add those crates. The spike workspace at the repo root stays the spike workspace.
+ADR-0013 (Zachary, 2026-12-05, phase 3 Q4): grow `app/` into the one product workspace. One lockfile. The first kernel crate is `meldi-core`. Kernel crates take no Tauri dependency. Spikes stay apart. `meldi-core` is in `app/`. It checks one read grant and opens one host file. The other kernel crates are not in this tree. The spike workspace at the repo root stays the spike workspace.
 
 ### 4.9 Error handling
 

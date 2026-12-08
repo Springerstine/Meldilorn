@@ -95,9 +95,16 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 
 ### P3-1a. Granted-path hold
 
-- Scope: `app/meldi-core`. The core checks one read grant before `SandboxPort`. Approval is on that grant. The container plan mounts the owner-approved host file, read-only, with the S3 isolation flags (`--network=none`, `--user 65534:65534`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=32`, `--memory=128m`). `host_path` must equal that approved file. A directory form is refused. The Wasmtime CLI hold is `NotReadOnly`. The core returns that error and does not call the port. Wasmtime stays the PRD default tier. This slice does not run it. Path checks are lexical. The canonicalize check waits for the next slice. This slice does not spawn a runtime, does not open a socket, and does not implement crypto.
+- Scope: `app/meldi-core`. The core checks one read grant before `SandboxPort`. Approval is on that grant. The container plan mounts the owner-approved host file, read-only, with the S3 isolation flags (`--network=none`, `--user 65534:65534`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=32`, `--memory=128m`). `host_path` must equal that approved file. A directory form is refused. The Wasmtime CLI hold is `NotReadOnly`. The core returns that error and does not call the port. Wasmtime stays the PRD default tier. This slice does not run it. Path checks in this slice are lexical. P3-1b canonicalizes the host file. This slice does not spawn a runtime, does not open a socket, and does not implement crypto.
 - Exit test: the rows in `../changes/granted-path-hold/specs/sandbox-port/spec.md`. This slice meets R-SAFE-7. It partly meets R-SAFE-6 because only the container tier runs.
 - Carries closed: none of the sharing gate.
+
+### P3-1b. Open one granted host file
+
+- Scope: `app/meldi-core`. The core stores the read approval. `apply_read` takes a grant id. The core canonicalizes the approved host file and opens that regular file read-only. Then it calls `SandboxPort` for a read-only hold. A symlink that leaves the grant, a canonical path outside the granted file, a missing file, and a directory leave the port uncalled. A hold that is not read-only still leaves the port uncalled. The directory check reads the file type. A trailing slash is not the only check. Wasmtime stays the PRD default tier. This slice does not run it. This slice does not spawn a runtime, does not open a socket, and does not implement crypto.
+- Seccomp: Spike S3 copies `/usr/share/containers/seccomp.json` and denies socket calls. That deny is the loopback block in the spike. This tree has no copy of that host base profile. This slice does not add `seccomp=` to the argv. It does not claim a loopback block. `--network=none` stays.
+- Exit test: the rows in `../changes/open-granted-file/specs/sandbox-port/spec.md`. The granted-path rows still apply. This slice meets R-SAFE-7. It partly meets R-SAFE-6 because only the container tier runs.
+- Carries closed: R3-1 / PR2R3-1 (core-owned approval record). PR2R3-2 (file-type check). PR2R3-3 (docs match the code). The seccomp loopback block stays open. The host base profile is absent.
 
 ### P3-2. Profile store
 
@@ -117,7 +124,7 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 
 - Scope: allow, ask, and deny. The audit log. Secrets by name only. The core still checks the permission list (R-SAFE-1, R-SAFE-2, R-SAFE-3, R-SAFE-4, R-SAFE-5, R-SAFE-14, R-TOOL-3).
 - The signer is not in this slice. ADR-0015 stays ACCEPTED. Zachary confirmed the pair. He did not name it first. The envelope design is OPEN and blocks any signing code. Owner: Dev Security. Phase 3 Q18 field grammars are OPEN. Owner: Dev Security. This slice does not invent them.
-- Exit test: the matching rows in `security-and-sandboxing.md` section 6. R-SAFE-10 and R-SAFE-13 stay TODO in that table until their text exists. The granted-path slice meets R-SAFE-7 and partly meets R-SAFE-6.
+- Exit test: the matching rows in `security-and-sandboxing.md` section 6. R-SAFE-10 and R-SAFE-13 stay TODO in that table until their text exists. The granted-path slice and the open-file slice meet R-SAFE-7 and partly meet R-SAFE-6.
 - Carries closed: none of the sharing gate.
 
 ### P3-5. Local model clients
@@ -204,7 +211,7 @@ Rows Q2, Q3, Q4, Q6, Q8, Q10, Q12, Q13, Q14, Q16, Q17, Q18, Q19, Q20, Q22, Q25, 
 | Q1 | Selected option | On 2026-12-05 he answered two cards. One card was at 9:39:53 AM CT. One card was at 9:40:44 AM CT. The 9:40:44 AM CT card wins. Its quote is "Publish when the repo goes public". team-pick status is not recorded in this repo. | P3-13 |
 | Q2 | Selected option (team pick) | Knockout search only (USPTO and the web) for "Meldilorn" and "meldi" in software. No lawyer clearance. | P3-13 |
 | Q3 | Selected option (team pick) | Strict JSON. Codec behind a port. | ADR-0012. Unblocks P3-2. |
-| Q4 | Selected option (team pick) | Grow `app/` into the one product workspace. One lock. `meldi-core` first. No Tauri dependency in kernel crates. Spikes stay apart. This is not November Q4. | ADR-0013. Crates are not added here. |
+| Q4 | Selected option (team pick) | Grow `app/` into the one product workspace. One lock. `meldi-core` first. No Tauri dependency in kernel crates. Spikes stay apart. This is not November Q4. | ADR-0013. The ADR does not add the crate. P3-1a adds `meldi-core`. |
 | Q5 | Selected option (not the team pick) | "always run the core as a localhost service" | ADR-0014 |
 | Q5 | Team detail | Desktop, browser, and self-host use `UiPort`. Loopback bind. Socket auth. The Tauri "no http plugin" note. The CSP note. The listen gate. | ADR-0014. P3-0 does not listen. |
 | Q6 | Selected option (team pick) | SQLite default `MemoryPort`. One file per profile. | ADR-0012. Unblocks P3-3. |

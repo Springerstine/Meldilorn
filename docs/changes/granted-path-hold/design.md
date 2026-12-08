@@ -21,11 +21,11 @@ flowchart TD
 
 `meldi-core` lives in the `app/` workspace. ADR-0013 puts the first kernel crate there. The crate takes no Tauri dependency. Spikes stay apart.
 
-The core owns the grant check. Approval sits on the grant. `SandboxPort` and `plan_granted_path` stay inside the crate. A caller cannot apply a plan without the core. `SandboxPort` receives a plan only after the check passes and only when the hold is `ReadOnly`.
+The core owns the grant check. In this slice, approval sits on the grant value the caller passes. The open-granted-file slice stores that approval on the core. `SandboxPort` and `plan_granted_path` stay inside the crate. A caller cannot apply a plan without the core. `SandboxPort` receives a plan only after the check passes and only when the hold is `ReadOnly`.
 
 ### 4.3 Interfaces and contracts
 
-The mount source is the owner-approved host file stored on the grant. `host_path` must equal that path. A same-name file in another directory is not that path. A trailing slash is a directory form. The core refuses both and leaves the port uncalled. The check is lexical. This slice does not canonicalize.
+The mount source is the owner-approved host file stored on the grant. `host_path` must equal that path. A same-name file in another directory is not that path. A trailing slash is a directory form. The core refuses both and leaves the port uncalled. The check in this slice is lexical. The open-granted-file slice canonicalizes the host file and reads the file type.
 
 A container plan mounts `host_file:guest_file:ro`. It also sets `--network=none`, `--user 65534:65534`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=32`, and `--memory=128m`. Those values match the S3 EROFS argv. Spike S3 recorded the read-only volume. Podman and Docker then failed the write with `Read-only file system (os error 30)`. Linux documents EROFS as "Read-only filesystem" (https://man7.org/linux/man-pages/man3/errno.3.html).
 
@@ -35,9 +35,9 @@ This crate does not run those commands.
 
 ### 4.4 Data and state
 
-The manifest stores file rules. Each rule has a path, a read flag, and a write flag. An empty manifest and a duplicate path fail at construction. A read grant carries its own approval, the manifest file path, and the host file path. The core keeps no mount cache.
+The manifest stores file rules. Each rule has a path, a read flag, and a write flag. An empty manifest and a duplicate path fail at construction. This slice puts the approval on the grant value the caller passes. The open-granted-file slice stores that approval on the core. `apply_read` then takes a grant id.
 
-Path checks are lexical. They reject an empty path, a relative path, `:`, whitespace, a comma, `..`, a `.` segment, and a `->` segment. They do not resolve symbolic links. The canonicalize check will live in the later slice that opens the host file, and it runs before `SandboxPort`.
+Path checks in this slice are lexical. They reject an empty path, a relative path, `:`, whitespace, a comma, `..`, a `.` segment, and a `->` segment. They do not resolve symbolic links. The open-granted-file slice canonicalizes the host file before `SandboxPort`.
 
 ### 4.5 Error handling
 
@@ -49,7 +49,7 @@ The core check stays in front of `SandboxPort`. The container hold is read-only 
 
 The plan does not pass `--tmpfs`. Podman with `--read-only` still mounts a read-write tmpfs on `/dev`, `/dev/shm`, `/run`, `/tmp`, and `/var/tmp` while `--read-only-tmpfs` stays at its default, true (https://docs.podman.io/en/latest/markdown/podman-run.1.html). The S3 Docker argv did not set `--read-only-tmpfs=false`. This shared plan does not set it either. Those Podman mounts are the remaining writable paths. They are not the granted file.
 
-Paths are strings. The crate does not read the host file system. Secret values stay out of this crate.
+This slice keeps paths as strings and does not read the host file system. The open-granted-file slice opens one regular host file. Secret values stay out of this crate.
 
 This slice does not implement crypto. A later TLS path that we control negotiates `X25519MLKEM768` (IANA `0x11EC`) and TLS 1.3 only, with no silent classical fallback. `X25519MLKEM768` is a key exchange (RFC 10024, https://www.rfc-editor.org/rfc/rfc10024). It cannot sign. Signing stays hybrid Ed25519 plus ML-DSA-65 when the envelope design is no longer open. Symmetric crypto stays AES-256-GCM or ChaCha20-Poly1305. Hashes stay SHA-384, SHA-512, or SHA-3.
 

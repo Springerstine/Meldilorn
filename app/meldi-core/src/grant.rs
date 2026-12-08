@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Core permission check. `SandboxPort` runs only after this check passes.
-//! Approval sits on the grant. The mount source is the granted host file.
+//! The core stores the read approval. `apply_read` takes a grant id.
+//! The mount source is the granted host file.
+
+use std::collections::BTreeMap;
+use std::fs::File;
 
 use crate::hold::{self, HoldError, PathHold, PathHoldPlan, SandboxTier};
+use crate::host_file;
 use crate::port::{NopPort, SandboxPort};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,15 +48,43 @@ impl Manifest {
     }
 }
 
-/// One read request. `approval` belongs to this grant.
-/// `approved_host_file` is the only host file the owner approved.
-/// `host_path` must be that exact path. A directory form is refused.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReadGrant {
-    pub approval: Approval,
-    pub file_path: String,
-    pub approved_host_file: String,
-    pub host_path: String,
+/// Id of one read approval stored on the core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct GrantId(u64);
+
+impl GrantId {
+    #[cfg(test)]
+    pub(crate) fn from_raw(raw: u64) -> Self {
+        Self(raw)
+    }
+}
+
+#[derive(Clone)]
+struct ReadRecord {
+    approval: Approval,
+    file_path: String,
+    host_file: String,
+}
+
+/// The core opened the granted host file. The plan is read-only.
+#[derive(Debug)]
+pub struct OpenedGrant {
+    plan: PathHoldPlan,
+    file: File,
+}
+
+impl OpenedGrant {
+    pub fn plan(&self) -> &PathHoldPlan {
+        &self.plan
+    }
+
+    pub fn file(&self) -> &File {
+        &self.file
+    }
+
+    pub fn file_mut(&mut self) -> &mut File {
+        &mut self.file
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,53 +111,90 @@ pub enum CoreError {
     HoldNotReadOnly,
     /// `host_path` is not the owner-approved host file. The port stays uncalled.
     HostPathNotApproved,
-    /// `host_path` or the approved path is a directory form. The port stays uncalled.
+    /// The host path is a directory form or a directory. The port stays uncalled.
     HostIsDirectory,
+    /// The host path is not a regular file. The port stays uncalled.
+    HostNotAFile,
+    /// No approval is stored for this id. The port stays uncalled.
+    UnknownGrant,
+    /// A symlink resolves outside the grant directory. The port stays uncalled.
+    SymlinkLeavesGrant,
+    /// The canonical path is not the granted file. The port stays uncalled.
+    CanonicalPathOutside,
+    /// The host file is missing. The port stays uncalled.
+    HostFileMissing,
+    /// The host file could not be opened. The port stays uncalled.
+    HostFileUnreadable,
     /// A write grant has no mount in this slice. The port stays uncalled.
     WritableMountNotInThisSlice,
 }
 
 pub struct Core {
     manifest: Manifest,
+    reads: BTreeMap<GrantId, ReadRecord>,
+    next_grant: u64,
 }
 
 impl Core {
     pub fn new(manifest: Manifest) -> Self {
-        Self { manifest }
+        Self {
+            manifest,
+            reads: BTreeMap::new(),
+            next_grant: 1,
+        }
     }
 
     pub fn manifest(&self) -> &Manifest {
         &self.manifest
     }
 
-    /// Check one read grant. Call `SandboxPort` only for a read-only file mount.
+    /// Store one read approval. The caller cannot pass this decision to `apply_read`.
+    pub fn record_read(&mut self, approval: Approval, file_path: &str, host_file: &str) -> GrantId {
+        let id = GrantId(self.next_grant);
+        self.next_grant = self.next_grant.checked_add(1).expect("grant id space");
+        self.reads.insert(
+            id,
+            ReadRecord {
+                approval,
+                file_path: file_path.to_string(),
+                host_file: host_file.to_string(),
+            },
+        );
+        id
+    }
+
+    /// Check one stored read grant. Open the host file only for a read-only hold.
     pub fn apply_read(
         &self,
-        grant: &ReadGrant,
+        grant_id: GrantId,
+        host_path: &str,
         tier: SandboxTier,
-    ) -> Result<PathHoldPlan, CoreError> {
-        self.apply_read_to(grant, tier, &mut NopPort)
+    ) -> Result<OpenedGrant, CoreError> {
+        self.apply_read_to(grant_id, host_path, tier, &mut NopPort)
     }
 
     pub(crate) fn apply_read_to(
         &self,
-        grant: &ReadGrant,
+        grant_id: GrantId,
+        host_path: &str,
         tier: SandboxTier,
         port: &mut dyn SandboxPort,
-    ) -> Result<PathHoldPlan, CoreError> {
-        if grant.approval != Approval::Allow {
+    ) -> Result<OpenedGrant, CoreError> {
+        let Some(record) = self.reads.get(&grant_id) else {
+            return Err(CoreError::UnknownGrant);
+        };
+        let record = record.clone();
+        if record.approval != Approval::Allow {
             return Err(CoreError::Deny(CoreDeny::OwnerDenied));
         }
-        if hold::is_directory_form(&grant.host_path)
-            || hold::is_directory_form(&grant.approved_host_file)
-        {
+        if hold::is_directory_form(host_path) || hold::is_directory_form(&record.host_file) {
             return Err(CoreError::HostIsDirectory);
         }
-        let file = hold::normalize_abs(&grant.file_path)
+        let file = hold::normalize_abs(&record.file_path)
             .map_err(|_| CoreError::Deny(CoreDeny::BadPath))?;
-        let host = hold::normalize_abs(&grant.host_path)
-            .map_err(|_| CoreError::Deny(CoreDeny::BadPath))?;
-        let approved = hold::normalize_abs(&grant.approved_host_file)
+        let host =
+            hold::normalize_abs(host_path).map_err(|_| CoreError::Deny(CoreDeny::BadPath))?;
+        let approved = hold::normalize_abs(&record.host_file)
             .map_err(|_| CoreError::Deny(CoreDeny::BadPath))?;
         if host != approved {
             return Err(CoreError::HostPathNotApproved);
@@ -141,8 +211,12 @@ impl Core {
         if plan.hold() != PathHold::ReadOnly {
             return Err(CoreError::HoldNotReadOnly);
         }
+        let opened = host_file::open_granted_host(&host)?;
         port.apply_granted_path(&plan).map_err(CoreError::Adapter)?;
-        Ok(plan)
+        Ok(OpenedGrant {
+            plan,
+            file: opened.file,
+        })
     }
 
     /// Check a write grant. This slice has no writable mount, so the port stays uncalled.
