@@ -453,10 +453,41 @@ fn open_read_only_refuses_a_final_symlink() {
     let link = scratch.host_path();
     std::os::unix::fs::symlink(&real, &link).expect("symlink");
     let opened = crate::host_file::open_read_only(&link);
-    assert!(
-        opened.is_err(),
-        "O_NOFOLLOW did not refuse the last component"
-    );
+    assert!(matches!(opened, Err(CoreError::HostFileUnreadable)));
+}
+
+#[cfg(unix)]
+fn replace_host_with_sibling(path: &Path) {
+    let sibling = path.with_file_name("swap.txt");
+    std::fs::rename(&sibling, path).expect("swap");
+}
+
+#[cfg(unix)]
+struct ClearBeforeOpen;
+
+#[cfg(unix)]
+impl Drop for ClearBeforeOpen {
+    fn drop(&mut self) {
+        crate::host_file::testing_set_before_open(None);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn inode_change_does_not_call_port() {
+    let scratch = Scratch::new();
+    let host = scratch.host_path();
+    write_file(&host, "first");
+    write_file(&scratch.path("grant/swap.txt"), "second");
+    let host_text = path_text(&host);
+    let mut core = core();
+    let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host_text);
+    crate::host_file::testing_set_before_open(Some(replace_host_with_sibling));
+    let _clear = ClearBeforeOpen;
+    let mut spy = SpyPort::default();
+    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).expect_err("inode");
+    assert!(matches!(err, CoreError::HostInodeChanged));
+    assert_eq!(spy.apply_calls, 0);
 }
 
 #[cfg(all(

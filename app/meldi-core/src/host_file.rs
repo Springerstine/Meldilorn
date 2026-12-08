@@ -28,7 +28,9 @@ use std::path::Path;
 #[cfg(unix)]
 use std::path::{Component, PathBuf};
 
-use crate::grant::{CoreDeny, CoreError};
+#[cfg(unix)]
+use crate::grant::CoreDeny;
+use crate::grant::CoreError;
 
 /// Linux `O_NOFOLLOW` for x86 and x86_64.
 /// `include/uapi/asm-generic/fcntl.h` in Linux 6.12 sets `O_NOFOLLOW` to
@@ -154,9 +156,12 @@ fn open_granted_host_unix(approved: &str) -> Result<OpenedHost, CoreError> {
     if extra_link(&meta) {
         return Err(CoreError::HostHasHardLink);
     }
-    // The walk already refused every symlink. A no-symlink path has the same
-    // canonical form, so a compare here could not fail without a race.
-    fs::canonicalize(path).map_err(io_error)?;
+    let canonical = fs::canonicalize(path).map_err(io_error)?;
+    if !canonical_matches(&canonical, path, grant_root) {
+        return Err(CoreError::CanonicalPathOutside);
+    }
+    #[cfg(test)]
+    run_before_open(path);
     let file = open_read_only(path)?;
     let opened = file.metadata().map_err(io_error)?;
     if opened.is_dir() {
@@ -169,9 +174,6 @@ fn open_granted_host_unix(approved: &str) -> Result<OpenedHost, CoreError> {
         return Err(CoreError::HostHasHardLink);
     }
     use std::os::unix::fs::MetadataExt;
-    // `HostInodeChanged` needs the directory entry to change between this
-    // walk and the open. A test that swaps the file in that window is flaky.
-    // The check stays. The swap test is the openat2 follow-up.
     if opened.ino() != meta.ino() || opened.dev() != meta.dev() {
         return Err(CoreError::HostInodeChanged);
     }
@@ -208,6 +210,30 @@ fn walk_components(path: &Path) -> Result<Walked, CoreError> {
         meta,
         symlink: None,
     })
+}
+
+/// The canonical path stays inside the grant root and matches the walked path.
+#[cfg(unix)]
+fn canonical_matches(canonical: &Path, walked: &Path, grant_root: &Path) -> bool {
+    canonical.starts_with(grant_root) && canonical != grant_root && canonical == walked
+}
+
+#[cfg(all(test, unix))]
+thread_local! {
+    static BEFORE_OPEN: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Test seam. The hook runs after the walk and before the open.
+#[cfg(all(test, unix))]
+pub(crate) fn testing_set_before_open(hook: Option<fn(&Path)>) {
+    BEFORE_OPEN.with(|slot| slot.set(hook));
+}
+
+#[cfg(all(test, unix))]
+fn run_before_open(path: &Path) {
+    if let Some(hook) = BEFORE_OPEN.with(|slot| slot.get()) {
+        hook(path);
+    }
 }
 
 #[cfg(unix)]

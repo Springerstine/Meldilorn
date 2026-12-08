@@ -120,9 +120,16 @@ Supported platforms: Linux x86_64, x86, aarch64, arm, powerpc, and powerpc64 bui
 - WHEN `open_read_only` is called on a symlink at the last component
 - AND the target is a readable regular file
 - THEN `open_read_only_refuses_a_final_symlink` passes
-- AND the open returns an error
+- AND the error is `HostFileUnreadable`
 
-`HostInodeChanged` has no scenario in this slice. The inode from the walk matches the inode after the open unless the directory entry changes between those calls. A swap in that window is flaky. The check stays.
+#### Scenario: Inode change
+
+- WHEN the file is swapped after the walk and before the open
+- THEN `inode_change_does_not_call_port` passes
+- AND the error is `HostInodeChanged`
+- AND the apply count is 0
+
+WHEN the canonical path is outside the grant root OR the canonical path is not the walked path, THE SYSTEM SHALL return `CanonicalPathOutside` AND SHALL leave the apply count at 0. The post-open checks still read the file type, refuse `nlink` greater than 1, and compare dev and inode.
 
 #### Scenario: Linux open flag for this arch
 

@@ -40,9 +40,9 @@ A regular file whose canonical path is the approved path is opened read-only. Li
 
 The open cannot clear `O_NONBLOCK` after the checks. `fcntl` `F_SETFL` is unsafe. This crate forbids unsafe code. `libc` is not a direct dependency. The returned file stays non-blocking.
 
-`HostInodeChanged` compares the inode from the walk with the inode after the open. Those match unless the directory entry changes between the two calls. A test that swaps the file in that window is flaky. This slice does not add that test. The check stays. The swap test is the openat2 follow-up.
+After the walk, the core canonicalizes the path again. The canonical path must stay inside the grant root and must match the walked path. If it does not, the open returns `CanonicalPathOutside`. The post-open checks still read the file type, refuse `nlink` greater than 1, and compare dev and inode.
 
-The walk refuses every symlink. A path with no symlink has the same canonical form, so a later compare could not fail without that same race. That compare is gone. A parent symlink still returns `CanonicalPathOutside` after canonicalize. The old `SymlinkLeavesGrant` return on that path was unreachable.
+`HostInodeChanged` compares the inode from the walk with the inode after the open. A test seam swaps the file after that walk and before the open. The swap is one rename. It does not sleep. `inode_change_does_not_call_port` expects `HostInodeChanged` and zero port calls.
 
 Supported platforms: Linux x86_64, x86, aarch64, arm, powerpc, and powerpc64 build. macOS builds. Every other Linux arch and every other unix target fail at compile time. Those builds set `O_NOFOLLOW` and `O_NONBLOCK`, refuse a hard link, and compare dev and inode. On arm, arm64, and powerpc, `O_NOFOLLOW` is `0o100000`. On arm64, `0o400000` is `O_LARGEFILE`. A non-unix host returns `HostPlatformUnsupported`.
 
@@ -110,6 +110,7 @@ Plain summary: deny socket calls and allow every other call.
 | A canonical path that is not the granted file leaves the port uncalled | `canonical_path_outside_file_does_not_call_port` |
 | A symlink in a parent directory leaves the port uncalled | `symlink_in_parent_directory_does_not_call_port` |
 | `open_read_only` refuses a symlink at the last component | `open_read_only_refuses_a_final_symlink` |
+| A swapped inode leaves the port uncalled | `inode_change_does_not_call_port` |
 | A full grant id counter returns an error | `grant_id_space_returns_an_error` |
 | `record_read` is `pub(crate)`. The compiler is the control | no source-text test |
 | `O_NOFOLLOW` matches the build arch | `o_nofollow_matches_this_linux_arch` |
@@ -129,7 +130,7 @@ This slice stays in `meldi-core`. The shell and the page do not call it yet. Arc
 
 ## 8. Risks
 
-A check then an open can race. `O_NOFOLLOW` refuses a symlink that appears at the final component before the open. These follow-ups stay open. P3-1 / PR3-3 is a MUST for the first real-container slice: pass the checked fd or re-check the path in the same call. Until then that slice is not fit. P3-3 / PR3-1 is the parent-directory race (`openat2` / `RESOLVE_BENEATH` and a swap test). P3R2-2 / PR3R2-2: there is no owner-only approval path. The owner-prompt slice needs its own gate. `apply_write` still takes `Approval` (PR3-5). Seccomp and the loopback block stay open (PR2-4). A live container run stays open. `O_NONBLOCK` stays set on the returned fd because clearing it needs unsafe `fcntl`. `HostInodeChanged` has no direct test. A swap between the walk and the open is flaky.
+A check then an open can race. `O_NOFOLLOW` refuses a symlink that appears at the final component before the open. These follow-ups stay open. P3-1 / PR3-3 is a MUST for the first real-container slice: pass the checked fd or re-check the path in the same call. Until then that slice is not fit. P3-3 / PR3-1 is the parent-directory race (`openat2` / `RESOLVE_BENEATH` and a swap test). P3R2-2 / PR3R2-2: there is no owner-only approval path. The owner-prompt slice needs its own gate. `apply_write` still takes `Approval` (PR3-5). Seccomp and the loopback block stay open (PR2-4). A live container run stays open. `O_NONBLOCK` stays set on the returned fd because clearing it needs unsafe `fcntl`. Redact `CoreError::Adapter` before a real adapter exists. Do not log `FileRule`, `Manifest`, `PathHoldPlan`, or `OpenedGrant` with `Debug`. Those values hold host paths.
 
 ## 9. Architecture lesson
 
