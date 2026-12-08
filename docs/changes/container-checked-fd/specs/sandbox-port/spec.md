@@ -2,77 +2,53 @@
 
 ## Purpose
 
-The container volume source is the checked fd. The same call re-checks that path. The bare host path is not the volume argument.
+Container binding fails closed. The core emits no mount. No checked-fd handoff exists yet.
 
 ## ADDED Requirements
 
-### Requirement: The container volume uses the checked fd
+### Requirement: Container binding fails closed
 
-WHEN the core opens a granted file for a container hold, THE SYSTEM SHALL set the volume source to the checked fd path AND SHALL re-check that path in the same call. An example path is `/proc/self/fd/N`. THE SYSTEM SHALL NOT put the bare host path in the volume argument.
+WHEN the tier is the container AND the build target is Linux, THE SYSTEM SHALL return `NoHandoff` AND SHALL NOT emit a mount AND SHALL leave the apply count at 0. WHEN the build target is macOS, THE SYSTEM SHALL return `NoHandoff` on that explicit path AND SHALL NOT emit a mount.
 
-#### Scenario: Checked fd volume
+#### Scenario: Linux fails closed
 
-- WHEN the stored approval is allow
-- AND the tier is the container
+- WHEN the build target is Linux
+- AND the stored approval is allow
 - AND the host file is a regular file
-- THEN `container_volume_uses_checked_fd` passes
-- AND the volume source is a checked fd path
-- AND the volume argument is not the bare host path
-- AND the apply count is 1
-
-#### Scenario: Unbound plan has no host path
-
-- WHEN the container plan is built before the fd bind
-- THEN `unbound_container_plan_omits_the_host_path` passes
-- AND no argument contains the host path
-
-### Requirement: Adapter detail stays out of CoreError
-
-WHEN a sandbox adapter returns an error, THE SYSTEM SHALL return `CoreError::Adapter` AND SHALL NOT store that error string.
-
-#### Scenario: Redacted adapter error
-
-- WHEN the adapter returns text after the file check
-- THEN `adapter_error_follows_the_check` passes
-- AND the error is `Adapter`
-- AND the display text does not contain the adapter string
-- AND the display text does not contain the host path
-
-### Requirement: Path values are not Debug
-
-WHEN code in this crate formats a value, THE SYSTEM SHALL NOT format `FileRule`, `Manifest`, `PathHoldPlan`, or `OpenedGrant` with `Debug`. Those values hold host paths. The types SHALL NOT implement `Debug`.
-
-#### Scenario: No Debug log
-
-- WHEN the crate sources are scanned
-- THEN `sources_do_not_debug_log_path_holders` passes
-
-### Requirement: Canonical prefix, root, and case
-
-WHEN `canonical_matches` compares `/a/bc` with grant root `/a/b`, THE SYSTEM SHALL return false. WHEN the canonical path is the root, THE SYSTEM SHALL return false. WHEN the canonical path differs only by case, THE SYSTEM SHALL return false. A case-only mismatch on a case-insensitive file system fails closed.
-
-#### Scenario: Prefix, root, and case
-
-- WHEN the tests call `canonical_matches`
-- THEN `canonical_prefix_and_root_do_not_match` passes
-- AND `case_only_mismatch_fails_closed` passes
-- AND each compare returns false
-
-### Requirement: No ELOOP variant
-
-WHEN `canonicalize` fails because of a symlink loop, THE SYSTEM SHALL return `HostFileUnreadable` AND SHALL leave the apply count at 0. THE SYSTEM SHALL NOT map ELOOP to its own error.
-
-#### Scenario: Parent symlink loop
-
-- WHEN a parent directory is a symlink to itself
-- THEN `parent_symlink_loop_is_unreadable` passes
-- AND the error is `HostFileUnreadable`
+- THEN `container_bind_fails_closed_on_linux` passes
+- AND the error is `NoHandoff`
 - AND the apply count is 0
+
+#### Scenario: macOS fails closed
+
+- WHEN the build target is macOS
+- AND the stored approval is allow
+- AND the host file is a regular file
+- THEN `container_bind_fails_closed_on_macos` passes
+- AND the error is `NoHandoff`
+- AND the apply count is 0
+
+### Requirement: A cloned plan cannot keep an fd number
+
+WHEN the core opens a granted file, THE SYSTEM SHALL keep the fd in a non-`Clone` owner AND SHALL NOT store an fd number in `PathHoldPlan`. `PathHoldPlan` SHALL NOT implement `Clone`.
+
+#### Scenario: Stale or cloned plan
+
+- WHEN the open file is dropped
+- THEN `stale_or_cloned_plan_has_no_fd_number` passes
+- AND the plan arguments contain no fd path
+- AND `PathHoldPlan` does not implement `Clone`
 
 ## MODIFIED Requirements
 
-### Requirement: The canonical path matches the walked path
+### Requirement: Container holds the granted file read-only
 
-The parent-symlink branch compares the canonicalize result. It does not drop that result. The inode seam is test-only. A production build does not compile it.
+WHEN the tier is the container, THE SYSTEM SHALL NOT call `SandboxPort` with a mount AND SHALL return `NoHandoff`. Runtime argv construction SHALL stay in the adapter. The adapter SHALL NOT emit a mount until a spike proves a handoff.
+
+### Requirement: Open one regular file
+
+WHEN the tier is the container, THE SYSTEM SHALL NOT treat a previous "call the port once" row as the current rule.
+
+WHEN the approval is allow AND the tier is the container AND the host file is a regular file, THE SYSTEM SHALL return `NoHandoff` AND SHALL leave the apply count at 0 AND SHALL NOT emit a mount.
 
 ## REMOVED Requirements

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -107,29 +106,10 @@ fn apply(
     core.apply_read_to(grant_id, host_path, tier, port)
 }
 
-fn container_args(checked_fd: &str) -> Vec<String> {
-    vec![
-        "--network=none".to_string(),
-        "--user".to_string(),
-        "65534:65534".to_string(),
-        "--read-only".to_string(),
-        "--cap-drop=ALL".to_string(),
-        "--security-opt=no-new-privileges".to_string(),
-        "--pids-limit=32".to_string(),
-        "--memory=128m".to_string(),
-        "--volume".to_string(),
-        format!("{checked_fd}:/granted/ok.txt:ro"),
-    ]
-}
-
-fn assert_checked_fd_volume(args: &[String], host: &str) {
-    let source = crate::hold::volume_source(args).expect("volume source");
-    assert!(crate::hold::is_checked_fd_path(source), "{source}");
-    assert!(!source.contains(host));
-    assert_eq!(args, container_args(source).as_slice());
-    let volume = args.last().expect("volume");
-    assert_ne!(volume, &format!("{host}:/granted/ok.txt:ro"));
-    assert!(!volume.contains(host));
+fn assert_no_mount(args: &[String]) {
+    assert!(args.iter().all(|arg| arg != "--volume"));
+    assert!(args.iter().all(|arg| !arg.contains("/proc/self/fd/")));
+    assert!(args.iter().all(|arg| !arg.contains("/dev/fd/")));
 }
 
 #[test]
@@ -193,9 +173,10 @@ fn approvals_are_per_grant() {
     .err_only("deny");
     assert!(matches!(err, CoreError::Deny(CoreDeny::OwnerDenied)));
     assert_eq!(spy.apply_calls, 0);
-    let opened = apply(&core, allowed, &host, SandboxTier::Container, &mut spy).expect("allow");
-    assert_eq!(spy.apply_calls, 1);
-    assert!(opened.plan().holds_granted_path_read_only());
+    let err = apply(&core, allowed, &host, SandboxTier::Container, &mut spy).err_only("allow");
+    assert!(matches!(err, CoreError::Hold(HoldError::NoHandoff)));
+    assert!(!err.to_string().contains(&host));
+    assert_eq!(spy.apply_calls, 0);
 }
 
 #[test]
@@ -635,44 +616,39 @@ fn missing_host_file_does_not_call_port() {
 
 #[test]
 fn allowed_read_calls_container_once() {
+    assert_container_bind_fails_closed();
+}
+
+fn assert_container_bind_fails_closed() {
     let scratch = Scratch::new();
     scratch.write_host("granted-bytes");
     let host = scratch.host();
     let mut core = core();
     let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host);
     let mut spy = SpyPort::default();
-    let mut opened = apply(&core, id, &host, SandboxTier::Container, &mut spy).expect("allow");
-    assert_eq!(spy.apply_calls, 1);
-    assert_eq!(spy.last_hold, Some(PathHold::ReadOnly));
-    assert_eq!(opened.plan().host_file(), host);
-    assert_eq!(opened.plan().guest_file(), "/granted/ok.txt");
-    assert_checked_fd_volume(opened.plan().args(), &host);
-    assert!(opened
-        .plan()
-        .args()
-        .iter()
-        .all(|arg| !arg.contains("seccomp")));
-    assert_eq!(spy.last_args, opened.plan().args());
-    let mut body = String::new();
-    opened
-        .file_mut()
-        .read_to_string(&mut body)
-        .expect("read granted file");
-    assert_eq!(body, "granted-bytes");
-    assert!(opened.file_mut().write(b"x").is_err());
-    let mut public = core
-        .apply_read(id, &host, SandboxTier::Container)
-        .expect("public");
-    assert_checked_fd_volume(public.plan().args(), &host);
-    let opened_flags = &opened.plan().args()[..opened.plan().args().len() - 1];
-    let public_flags = &public.plan().args()[..public.plan().args().len() - 1];
-    assert_eq!(opened_flags, public_flags);
-    body.clear();
-    public
-        .file_mut()
-        .read_to_string(&mut body)
-        .expect("read again");
-    assert_eq!(body, "granted-bytes");
+    let err = apply(&core, id, &host, SandboxTier::Container, &mut spy).err_only("handoff");
+    assert!(matches!(err, CoreError::Hold(HoldError::NoHandoff)));
+    assert!(!err.to_string().contains(&host));
+    assert!(!err.to_string().contains("/proc/"));
+    assert!(!err.to_string().contains("/dev/"));
+    assert_eq!(spy.apply_calls, 0);
+    assert!(spy.last_args.is_empty());
+    let plan = plan_granted_path(SandboxTier::Container, &host, "/granted/ok.txt").expect("plan");
+    assert_eq!(plan.hold(), PathHold::ReadOnly);
+    assert_no_mount(plan.args());
+    assert!(plan.args().iter().all(|arg| !arg.contains(&host)));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn container_bind_fails_closed_on_linux() {
+    assert_container_bind_fails_closed();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn container_bind_fails_closed_on_macos() {
+    assert_container_bind_fails_closed();
 }
 
 #[test]
@@ -716,34 +692,16 @@ fn wasmtime_cli_hold_is_not_read_only() {
 
 #[test]
 fn container_plan_sets_network_none() {
-    let scratch = Scratch::new();
-    scratch.write_host("granted-bytes");
-    let host = scratch.host();
-    let mut core = core();
-    let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host);
-    let opened = core
-        .apply_read(id, &host, SandboxTier::Container)
-        .expect("plan");
-    let network: Vec<_> = opened
-        .plan()
-        .args()
-        .iter()
-        .filter(|arg| {
-            arg == &"-p"
-                || arg == &"--publish"
-                || arg.starts_with("--publish=")
-                || arg.starts_with("--network")
-                || arg.contains("0.0.0.0")
-        })
-        .cloned()
-        .collect();
-    assert_eq!(network, vec!["--network=none".to_string()]);
-    assert!(opened
-        .plan()
-        .args()
-        .iter()
-        .all(|arg| !arg.contains("seccomp")));
-    assert!(opened.plan().args().iter().all(|arg| !arg.contains(&host)));
+    let plan = plan_granted_path(
+        SandboxTier::Container,
+        "/var/grant/ok.txt",
+        "/granted/ok.txt",
+    )
+    .expect("plan");
+    assert!(plan.args().is_empty());
+    assert_no_mount(plan.args());
+    let err = crate::container::container_runtime_argv().err_only("argv");
+    assert_eq!(err, HoldError::NoHandoff);
 }
 
 #[test]
@@ -780,50 +738,39 @@ fn adapter_error_follows_the_check() {
     let err = core
         .apply_read_to(id, &host, SandboxTier::Container, &mut FailPort)
         .err_only("adapter");
-    assert!(matches!(err, CoreError::Adapter));
-    let shown = err.to_string();
-    assert!(!shown.contains("adapter refused"));
-    assert!(!shown.contains(&host));
-    let debug = format!("{err:?}");
-    assert!(!debug.contains("adapter refused"));
-    assert!(!debug.contains(&host));
+    assert!(matches!(err, CoreError::Hold(HoldError::NoHandoff)));
+    assert!(!err.to_string().contains("adapter refused"));
+    assert!(!err.to_string().contains(&host));
+    let adapter_err = CoreError::Adapter;
+    assert!(!adapter_err.to_string().contains(&host));
+    assert!(!format!("{adapter_err:?}").contains(&host));
+    let plan = plan_granted_path(SandboxTier::Container, &host, "/granted/ok.txt").expect("plan");
+    let mut adapter = crate::container::ContainerAdapter;
+    let refused = adapter.apply_granted_path(&plan).err_only("adapter call");
+    assert!(!refused.contains(&host));
+    assert!(!refused.contains("proc"));
+    assert!(!refused.contains("/dev/"));
 }
 
+#[cfg(unix)]
 #[test]
-fn container_volume_uses_checked_fd() {
+fn stale_or_cloned_plan_has_no_fd_number() {
     let scratch = Scratch::new();
     scratch.write_host("granted-bytes");
     let host = scratch.host();
-    let mut core = core();
-    let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host);
-    let mut spy = SpyPort::default();
-    let opened = apply(&core, id, &host, SandboxTier::Container, &mut spy).expect("fd");
-    assert_eq!(spy.apply_calls, 1);
-    assert_checked_fd_volume(opened.plan().args(), &host);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let source = crate::hold::volume_source(opened.plan().args()).expect("source");
-        let via_fd = std::fs::metadata(source).expect("fd path");
-        let via_file = opened.file().metadata().expect("open file");
-        assert_eq!(via_fd.dev(), via_file.dev());
-        assert_eq!(via_fd.ino(), via_file.ino());
-    }
-}
-
-#[test]
-fn unbound_container_plan_omits_the_host_path() {
-    let host = "/var/grant/ok.txt";
-    let plan = plan_granted_path(SandboxTier::Container, host, "/granted/ok.txt").expect("plan");
-    assert_eq!(plan.hold(), PathHold::ReadOnly);
-    assert!(plan.args().iter().all(|arg| !arg.contains(host)));
-    assert!(crate::hold::volume_source(plan.args()).is_none());
-    assert!(!crate::hold::is_checked_fd_path(host));
-    assert!(crate::hold::is_checked_fd_path("/proc/self/fd/4"));
-    assert!(crate::hold::is_checked_fd_path("/dev/fd/4"));
-    assert!(!crate::hold::is_checked_fd_path("/proc/self/fd/"));
-    assert!(!crate::hold::is_checked_fd_path("/proc/self/fd/4/extra"));
-    assert!(!crate::hold::is_checked_fd_path("/a/b"));
+    let opened = crate::host_file::open_granted_host(&host).expect("open");
+    use std::os::unix::io::AsRawFd;
+    let fd = opened.file.as_raw_fd();
+    let plan = plan_granted_path(SandboxTier::Container, &host, "/granted/ok.txt").expect("plan");
+    assert_no_mount(plan.args());
+    let err = crate::hold::bind_checked_fd(plan, &opened.file).err_only("bind");
+    assert_eq!(err, HoldError::NoHandoff);
+    drop(opened);
+    let again = plan_granted_path(SandboxTier::Container, &host, "/granted/ok.txt").expect("again");
+    let blob = again.args().join(" ");
+    assert!(!blob.contains(&format!("/proc/self/fd/{fd}")));
+    assert!(!blob.contains(&format!("/dev/fd/{fd}")));
+    assert_no_mount(again.args());
 }
 
 #[test]
@@ -941,6 +888,23 @@ fn manifest_rejects_dotdot() {
     }])
     .err_only("dotdot");
     assert_eq!(err, CoreDeny::BadPath);
+}
+
+#[test]
+fn core_does_not_build_container_runtime_argv() {
+    let sources = [include_str!("hold.rs"), include_str!("grant.rs")];
+    let banned = ["--volume", "--network=none", "/proc/self/fd/", "/dev/fd/"];
+    for source in sources {
+        for line in source.lines() {
+            let code = line.trim();
+            if code.starts_with("//") {
+                continue;
+            }
+            for word in banned {
+                assert!(!code.contains(word), "{word} in {code}");
+            }
+        }
+    }
 }
 
 #[test]

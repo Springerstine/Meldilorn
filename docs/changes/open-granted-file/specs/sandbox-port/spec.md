@@ -157,7 +157,7 @@ WHEN the canonical path is outside the grant root OR the canonical path is not t
 
 ### Requirement: Open one regular file
 
-WHEN the canonical path is the approved host file AND the file type is a regular file AND the hold is read-only, THE SYSTEM SHALL open that file read-only AND SHALL call `SandboxPort` once.
+WHEN the canonical path is the approved host file AND the file type is a regular file AND the hold is read-only, THE SYSTEM SHALL open that file read-only AND SHALL call `SandboxPort` once. The container-checked-fd delta supersedes the container row. Cite `docs/changes/container-checked-fd/specs/sandbox-port/spec.md:52`.
 
 #### Scenario: Allowed container read
 

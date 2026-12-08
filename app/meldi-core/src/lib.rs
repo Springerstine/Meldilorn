@@ -5,8 +5,7 @@
 //! `apply_read` takes a grant id.
 //! The core canonicalizes the host file and opens that regular file.
 //! A non-unix host returns `HostPlatformUnsupported`.
-//! Then it calls `SandboxPort` for a read-only hold.
-//! The container volume uses the checked fd. An example is `/proc/self/fd/N`.
+//! Container binding then fails closed. The core emits no mount.
 //! A Wasmtime CLI hold is `PathHold::NotReadOnly`. The core returns that error
 //! and leaves `SandboxPort` uncalled.
 //! This crate does not open a socket and does not spawn a runtime.

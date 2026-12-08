@@ -2,28 +2,29 @@
 
 ## Why
 
-The container plan passed the bare host path in the volume argument. A check and a later open can race. The first real container slice must use the checked fd, or re-check the path in the same call.
+`/proc/self/fd/N` and `/dev/fd/N` name an fd in this process. The Docker daemon, a macOS VM, and a spawned Podman do not see that fd. No checked-fd handoff exists yet. A mount string is not that handoff.
 
 ## What changes
 
-The core opens the granted file. The container volume source is that fd. An example is `/proc/self/fd/N`. The same call re-checks the fd path. The adapter does not receive the bare host path as the volume source. `CoreError::Adapter` does not store the adapter string. `FileRule`, `Manifest`, `PathHoldPlan`, and `OpenedGrant` do not implement `Debug`.
+Container binding fails closed on every platform. The core returns `NoHandoff`. It emits no mount. Runtime argv construction moves to the container adapter, and that function also returns `NoHandoff`. `PathHoldPlan` is not `Clone`. It stores no fd number. P3-1 / PR3-3 stays open until a spike proves the mount.
 
 ## Capabilities
 
-- Modified: `sandbox-port`: the container volume uses the checked fd.
+- Modified: `sandbox-port`: the container tier returns `NoHandoff` and emits no mount.
 - New: none. The living spec stays empty until a change is archived.
 
 ## Appetite
 
-One product slice. Tests land with the fd bind.
+One product slice. Tests land with the fail-closed bind.
 
 ## No-gos
 
 - No endpoint and no listener.
 - No runtime spawn. This slice does not claim a live container run.
-- No crypto. This slice has no TLS, no signature, no hash, and no cipher.
+- No crypto.
 - No new dependency. `libc` stays out.
-- No seccomp stand-in. The argv does not claim a loopback block.
+- No handoff. This slice does not build one.
+- No seccomp stand-in and no loopback-block claim.
 - No `openat2` and no `RESOLVE_BENEATH`.
 - No owner-only approval path.
 - No change to `apply_write`.
@@ -31,4 +32,4 @@ One product slice. Tests land with the fd bind.
 
 ## Impact
 
-Sandbox grants. The crate reads one host file. It stores no secret value. Dev Security reviews this sandbox change.
+Sandbox grants. The crate still opens one host file, then refuses the container mount. It stores no secret value. Dev Security reviews this sandbox change.

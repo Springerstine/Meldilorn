@@ -110,7 +110,7 @@ WHEN the manifest allows one file, THE SYSTEM SHALL mount `host_path` only when 
 
 ### Requirement: Container holds the granted file read-only
 
-WHEN the core allows a read of one file AND the tier is the container, THE SYSTEM SHALL call `SandboxPort` once with a read-only plan. The volume SHALL be `host_file:guest_file:ro`. The plan SHALL set `--read-only`, `--network=none`, `--user 65534:65534`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=32`, and `--memory=128m`.
+WHEN the core allows a read of one file AND the tier is the container, THE SYSTEM SHALL call `SandboxPort` once with a read-only plan. The volume SHALL be `host_file:guest_file:ro`. The plan SHALL set `--read-only`, `--network=none`, `--user 65534:65534`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=32`, and `--memory=128m`. The container-checked-fd delta supersedes this mount. Cite `docs/changes/container-checked-fd/specs/sandbox-port/spec.md:52`.
 
 #### Scenario: Allowed container read
 

@@ -9,14 +9,11 @@
 //!
 //! Path checks here are lexical. They do not resolve symbolic links.
 //! `host_file` canonicalizes the host file and opens it before `SandboxPort`.
-//! The container volume source is the checked fd, for example `/proc/self/fd/N`.
-//! This module does not put the bare host path in that volume argument.
+//! Container binding fails closed. This module does not emit a mount.
+//! Runtime argv for a container stays in the adapter. No handoff exists yet.
 
 use std::fmt;
 use std::fs::File;
-
-/// Same non-root user as the S3 container argv (`65534:65534`).
-const CONTAINER_USER: &str = "65534:65534";
 
 /// Tier that receives one granted file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,7 +42,16 @@ pub enum PathHold {
 ///     needs_debug::<meldi_core::PathHoldPlan>();
 /// }
 /// ```
-#[derive(Clone, PartialEq, Eq)]
+///
+/// The plan does not implement `Clone`. A clone must not outlive an fd.
+///
+/// ```compile_fail
+/// fn needs_clone<T: Clone>() {}
+/// fn check_plan_not_clone() {
+///     needs_clone::<meldi_core::PathHoldPlan>();
+/// }
+/// ```
+#[derive(PartialEq, Eq)]
 pub struct PathHoldPlan {
     tier: SandboxTier,
     hold: PathHold,
@@ -80,20 +86,20 @@ impl PathHoldPlan {
     }
 }
 
-/// The path is not a safe absolute path, or the checked fd does not match.
+/// The path is not a safe absolute path, or no checked-fd handoff exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HoldError {
     BadPath,
-    /// The fd path and the open file do not name the same inode.
-    /// The detail does not include a host path.
-    CheckedFd,
+    /// No proven handoff exists. The core emits no mount.
+    /// The text does not include a host path or an fd number.
+    NoHandoff,
 }
 
 impl fmt::Display for HoldError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             HoldError::BadPath => "bad granted path",
-            HoldError::CheckedFd => "the checked fd does not match the granted file",
+            HoldError::NoHandoff => "no checked-fd handoff exists. The core emits no mount",
         })
     }
 }
@@ -144,7 +150,7 @@ pub(crate) fn is_directory_form(path: &str) -> bool {
 
 fn plan_normalized(tier: SandboxTier, host: &str, guest: &str) -> Result<PathHoldPlan, HoldError> {
     let (hold, args) = match tier {
-        // The volume is bound from the open fd. This plan has no mount source.
+        // No mount and no runtime argv. The adapter owns argv and fails closed.
         SandboxTier::Container => (PathHold::ReadOnly, Vec::new()),
         SandboxTier::WasmtimeCli => (
             PathHold::NotReadOnly,
@@ -160,140 +166,36 @@ fn plan_normalized(tier: SandboxTier, host: &str, guest: &str) -> Result<PathHol
     })
 }
 
-/// Bind the container volume to the open file's fd.
-/// This call re-checks the fd path and the approved path, then builds the
-/// volume argument. It does not pass the bare host path.
+/// Refuse a container mount on every platform.
+/// macOS fails in its own branch. Linux fails in its own branch.
+/// This function does not read an fd number and does not build runtime argv.
 pub(crate) fn bind_checked_fd(plan: PathHoldPlan, file: &File) -> Result<PathHoldPlan, HoldError> {
+    let _ = file;
     if plan.tier != SandboxTier::Container {
-        return Err(HoldError::CheckedFd);
+        return Err(HoldError::NoHandoff);
     }
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
     {
-        bind_checked_fd_unix(plan, file)
+        macos_bind_fails_closed()
     }
-    #[cfg(not(unix))]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     {
-        let _ = (plan, file);
-        Err(HoldError::CheckedFd)
+        linux_bind_fails_closed()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+    {
+        Err(HoldError::NoHandoff)
     }
 }
 
-/// Isolation flags from the S3 EROFS argv, plus a read-only file mount.
-/// This plan does not set `seccomp=`.
-/// Spike S3 copies `/usr/share/containers/seccomp.json` and denies socket calls.
-/// That host base profile is not in this tree.
-/// A stand-in profile would replace the runtime default.
-/// `--network=none` stays. Spike S3 recorded that this flag still allowed a loopback bind.
-/// This plan does not claim a loopback block.
-/// This plan does not pass `--tmpfs`.
-/// Podman with `--read-only` still mounts a read-write tmpfs on `/dev`,
-/// `/dev/shm`, `/run`, `/tmp`, and `/var/tmp` when `--read-only-tmpfs` stays
-/// at its default (true).
-/// Source: https://docs.podman.io/en/latest/markdown/podman-run.1.html
-/// The S3 Docker argv did not set `--read-only-tmpfs=false`, so this shared
-/// plan does not set it either. Those Podman mounts are the remaining
-/// writable paths. They are not the granted file.
-fn container_args(checked_fd: &str, guest: &str) -> Vec<String> {
-    vec![
-        "--network=none".to_string(),
-        "--user".to_string(),
-        CONTAINER_USER.to_string(),
-        "--read-only".to_string(),
-        "--cap-drop=ALL".to_string(),
-        "--security-opt=no-new-privileges".to_string(),
-        "--pids-limit=32".to_string(),
-        "--memory=128m".to_string(),
-        "--volume".to_string(),
-        format!("{checked_fd}:{guest}:ro"),
-    ]
-}
-
-/// Linux and Android expose the open file at `/proc/self/fd/N`.
-#[cfg(any(target_os = "linux", target_os = "android"))]
-fn checked_fd_source(fd: i32) -> String {
-    format!("/proc/self/fd/{fd}")
-}
-
-/// macOS exposes the open file at `/dev/fd/N`.
+/// macOS has no checked-fd handoff. Binding fails closed.
 #[cfg(target_os = "macos")]
-fn checked_fd_source(fd: i32) -> String {
-    format!("/dev/fd/{fd}")
+fn macos_bind_fails_closed() -> Result<PathHoldPlan, HoldError> {
+    Err(HoldError::NoHandoff)
 }
 
-#[cfg(all(
-    unix,
-    not(any(target_os = "linux", target_os = "android", target_os = "macos"))
-))]
-compile_error!("checked fd path is not verified for this unix");
-
-#[cfg(unix)]
-fn bind_checked_fd_unix(mut plan: PathHoldPlan, file: &File) -> Result<PathHoldPlan, HoldError> {
-    use std::os::unix::io::AsRawFd;
-    let fd = file.as_raw_fd();
-    if fd < 0 {
-        return Err(HoldError::CheckedFd);
-    }
-    let source = checked_fd_source(fd);
-    same_file(file.metadata().map_err(|_| HoldError::CheckedFd)?, &source)?;
-    fd_path_matches_host(&source, &plan.host_file)?;
-    let guest = plan.guest_file.clone();
-    plan.args = container_args(&source, &guest);
-    Ok(plan)
-}
-
-#[cfg(unix)]
-fn same_file(opened: std::fs::Metadata, fd_path: &str) -> Result<(), HoldError> {
-    use std::os::unix::fs::MetadataExt;
-    let via_fd = std::fs::metadata(fd_path).map_err(|_| HoldError::CheckedFd)?;
-    if opened.dev() == via_fd.dev() && opened.ino() == via_fd.ino() {
-        Ok(())
-    } else {
-        Err(HoldError::CheckedFd)
-    }
-}
-
-/// The fd path and the approved host path name the same file.
-/// This check does not put the host path into a volume argument.
-pub(crate) fn fd_path_matches_host(fd_path: &str, host: &str) -> Result<(), HoldError> {
-    #[cfg(not(unix))]
-    {
-        let _ = (fd_path, host);
-        return Err(HoldError::CheckedFd);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let via_fd = std::fs::metadata(fd_path).map_err(|_| HoldError::CheckedFd)?;
-        let via_host = std::fs::metadata(host).map_err(|_| HoldError::CheckedFd)?;
-        if via_fd.dev() == via_host.dev() && via_fd.ino() == via_host.ino() {
-            Ok(())
-        } else {
-            Err(HoldError::CheckedFd)
-        }
-    }
-}
-
-/// True when `path` is `/proc/self/fd/N` or `/dev/fd/N`.
-pub(crate) fn is_checked_fd_path(path: &str) -> bool {
-    let rest = path
-        .strip_prefix("/proc/self/fd/")
-        .or_else(|| path.strip_prefix("/dev/fd/"));
-    match rest {
-        Some(digits) => !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()),
-        None => false,
-    }
-}
-
-/// Volume source from `--volume` `{source}:{guest}:ro`.
-/// The source is the checked fd path. It is not the bare host path.
-pub(crate) fn volume_source(args: &[String]) -> Option<&str> {
-    let index = args.iter().position(|arg| arg == "--volume")?;
-    let spec = args.get(index.checked_add(1)?)?;
-    let body = spec.strip_suffix(":ro")?;
-    let (source, _guest) = body.rsplit_once(':')?;
-    if source.is_empty() {
-        None
-    } else {
-        Some(source)
-    }
+/// Linux has no checked-fd handoff. Binding fails closed.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn linux_bind_fails_closed() -> Result<PathHoldPlan, HoldError> {
+    Err(HoldError::NoHandoff)
 }
