@@ -6,7 +6,7 @@ edition.workspace = true
 license = "Apache-2.0 OR MIT"
 publish.workspace = true
 rust-version.workspace = true
-description = "Meldilorn core grant check and granted-path hold."
+description = "Meldilorn core grant check. It opens one granted host file."
 
 [lints]
 workspace = true

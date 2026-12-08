@@ -8,8 +8,7 @@
 //! This module records that split. It does not spawn either runtime.
 //!
 //! Path checks here are lexical. They do not resolve symbolic links.
-//! The canonicalize check belongs in the later slice that opens the host file.
-//! That check runs before `SandboxPort`.
+//! `host_file` canonicalizes the host file and opens it before `SandboxPort`.
 
 use std::fmt;
 
@@ -144,6 +143,12 @@ fn plan_normalized(tier: SandboxTier, host: &str, guest: &str) -> Result<PathHol
 }
 
 /// Isolation flags from the S3 EROFS argv, plus a read-only file mount.
+/// This plan does not set `seccomp=`.
+/// Spike S3 copies `/usr/share/containers/seccomp.json` and denies socket calls.
+/// That host base profile is not in this tree.
+/// A stand-in profile would replace the runtime default.
+/// `--network=none` stays. Spike S3 recorded that this flag still allowed a loopback bind.
+/// This plan does not claim a loopback block.
 /// This plan does not pass `--tmpfs`.
 /// Podman with `--read-only` still mounts a read-write tmpfs on `/dev`,
 /// `/dev/shm`, `/run`, `/tmp`, and `/var/tmp` when `--read-only-tmpfs` stays

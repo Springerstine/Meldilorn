@@ -106,6 +106,8 @@ flowchart TD
   ADAPT --> LOG["Audit log"]
 ```
 
+The granted-path check stores the approval on the core. It canonicalizes the host file and opens that regular file before `SandboxPort`.
+
 ### 4.7 Prompt injection
 
 Tool output is data (PRD R-TOOL-3). The policy engine does not treat it as a new allow. A module cannot widen its own manifest by printing a request.
@@ -137,11 +139,11 @@ ADR-0005, ADR-0008, and ADR-0009 record the options. This doc does not reopen th
 | R-SAFE-2 | The ask fixture pauses and the action text equals the input fixture. |
 | R-SAFE-3 | A grant that is not in the manifest is blocked and logged. |
 | R-SAFE-4 | Allow, deny, and block each append an audit row. |
-| R-SAFE-6 | Partly met. This slice runs the container tier only. The PRD default tier is Wasmtime, and this slice does not run it. The container plan mounts the owner-approved host file when `host_path` is that exact file (`allowed_read_calls_container_once`). A same-name file in another directory is refused (`same_name_file_in_another_directory_does_not_call_port`). A same-name directory is refused (`same_name_directory_does_not_call_port`). An unapproved host path is refused (`unapproved_host_path_does_not_call_port`). |
+| R-SAFE-6 | Partly met. This slice runs the container tier only. The PRD default tier is Wasmtime, and this slice does not run it. The core stores the approval and `apply_read` takes a grant id (`approvals_are_per_grant`). The container plan mounts the owner-approved host file when `host_path` is that exact file, after canonicalize, and opens that regular file (`allowed_read_calls_container_once`). A same-name file in another directory is refused (`same_name_file_in_another_directory_does_not_call_port`). A directory form and a real directory are refused (`same_name_directory_does_not_call_port`, `real_directory_does_not_call_port`). An unapproved host path is refused (`unapproved_host_path_does_not_call_port`). The container argv has no `seccomp=` argument. The host base profile is absent. |
 | R-SAFE-10 | TODO. Not written in this draft. |
 | R-SAFE-13 | TODO. Not written in this draft. |
 | R-SAFE-5 | A profile save with a secret value fails. A name-only reference passes. |
-| R-SAFE-7 | The fake adapter is not called when the core check fails. The granted-path read checks meet this row (`owner_deny_does_not_call_port`, `wasmtime_cli_does_not_call_port`, `unapproved_host_path_does_not_call_port`). |
+| R-SAFE-7 | The fake adapter is not called when the core check fails. The granted-path read checks meet this row (`owner_deny_does_not_call_port`, `unknown_grant_does_not_call_port`, `wasmtime_cli_does_not_call_port`, `unapproved_host_path_does_not_call_port`, `symlink_outside_grant_does_not_call_port`, `symlink_inside_grant_does_not_call_port`, `canonical_path_outside_file_does_not_call_port`, `symlink_in_parent_directory_does_not_call_port`, `missing_host_file_does_not_call_port`, `real_directory_does_not_call_port`, `hard_link_does_not_call_port`, `fifo_socket_and_device_are_not_a_file`). |
 | R-SAFE-8 | An override to an adapter the manifest does not list fails. |
 | R-SAFE-9 | A sandbox adapter fixture below the top tier does not load. |
 | R-SAFE-11 | The warning string contains the extra path from the fixture. |

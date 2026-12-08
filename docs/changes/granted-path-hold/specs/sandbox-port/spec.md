@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The core checks a read grant before `SandboxPort`. Approval is on that grant. A container mounts only the granted file, read-only. A Wasmtime CLI hold is `PathHold::NotReadOnly`, and the port stays uncalled.
+The core checks a read grant before `SandboxPort`. Approval is on that grant in this slice. A container mounts only the granted file, read-only. A Wasmtime CLI hold is `PathHold::NotReadOnly`, and the port stays uncalled. The open-granted-file delta stores the approval on the core, canonicalizes the host file, and opens that regular file.
 
 ## ADDED Requirements
 
@@ -62,8 +62,8 @@ WHEN the approval on that grant is deny, OR the file path is outside the manifes
 
 - WHEN the path has a `.` segment or a `->` segment
 - THEN `symlink_looking_path_does_not_call_port` passes
-- AND the check stays lexical
-- AND the canonicalize check waits for the slice that opens the host file
+- AND the check in this slice stays lexical
+- AND the open-granted-file slice canonicalizes the host file before `SandboxPort`
 
 #### Scenario: Empty manifest
 
@@ -87,7 +87,7 @@ WHEN a file rule sets write to false AND the core is asked to apply a write, THE
 
 ### Requirement: The mount is the approved host file
 
-WHEN the manifest allows one file, THE SYSTEM SHALL mount `host_path` only when that path is exactly the owner-approved host file on the grant. THE SYSTEM SHALL refuse any other host path. THE SYSTEM SHALL refuse a directory form. THE SYSTEM SHALL leave the `SandboxPort` apply count at 0 for each refusal. The path check is lexical. This slice does not canonicalize.
+WHEN the manifest allows one file, THE SYSTEM SHALL mount `host_path` only when that path is exactly the owner-approved host file on the grant. THE SYSTEM SHALL refuse any other host path. THE SYSTEM SHALL refuse a directory form. THE SYSTEM SHALL leave the `SandboxPort` apply count at 0 for each refusal. The path check in this slice is lexical. The open-granted-file slice reads the file type and canonicalizes the host file.
 
 #### Scenario: Same-name file in another directory
 
