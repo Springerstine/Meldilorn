@@ -115,7 +115,9 @@ pub enum CoreError {
     HostIsDirectory,
     /// The host path is not a regular file. The port stays uncalled.
     HostNotAFile,
-    /// The host file has another hard link. The port stays uncalled.
+    /// The host file has another hard link. Another name can change the same bytes.
+    /// Remove the extra name, or copy the bytes to a new file that has one name.
+    /// The port stays uncalled.
     HostHasHardLink,
     /// No approval is stored for this id. The port stays uncalled.
     UnknownGrant,
@@ -125,6 +127,12 @@ pub enum CoreError {
     SymlinkInsideGrant,
     /// The canonical path is not the granted file. The port stays uncalled.
     CanonicalPathOutside,
+    /// The opened file is not the file that was checked. The dev or inode changed.
+    /// The port stays uncalled.
+    HostInodeChanged,
+    /// This host is not unix. The open does not run the unix checks.
+    /// The port stays uncalled.
+    HostPlatformUnsupported,
     /// The grant id counter cannot advance. The port stays uncalled.
     GrantIdsExhausted,
     /// The host file is missing. The port stays uncalled.

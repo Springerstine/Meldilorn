@@ -410,11 +410,73 @@ fn symlink_inside_grant_does_not_call_port() {
     assert_eq!(spy.apply_calls, 0);
 }
 
+#[cfg(unix)]
 #[test]
-fn only_the_crate_can_store_an_allow_record() {
-    let source = include_str!("grant.rs");
-    assert!(source.contains("pub(crate) fn record_read("));
-    assert!(!source.contains("pub fn record_read("));
+fn canonical_path_outside_file_does_not_call_port() {
+    let scratch = Scratch::new();
+    let real = scratch.path("real");
+    write_file(&real.join("ok.txt"), "other-bytes");
+    let grant = scratch.path("grant");
+    std::os::unix::fs::symlink(&real, &grant).expect("parent symlink");
+    let host_text = path_text(&scratch.host_path());
+    let mut core = core();
+    let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host_text);
+    let mut spy = SpyPort::default();
+    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).expect_err("canon");
+    assert!(matches!(err, CoreError::CanonicalPathOutside));
+    assert_eq!(spy.apply_calls, 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_in_parent_directory_does_not_call_port() {
+    let scratch = Scratch::new();
+    write_file(&scratch.path("real/grant/ok.txt"), "bytes");
+    let top = scratch.path("top");
+    std::os::unix::fs::symlink(scratch.path("real"), &top).expect("ancestor symlink");
+    let host = top.join("grant/ok.txt");
+    let host_text = path_text(&host);
+    let mut core = core();
+    let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host_text);
+    let mut spy = SpyPort::default();
+    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).expect_err("parent");
+    assert!(matches!(err, CoreError::CanonicalPathOutside));
+    assert_eq!(spy.apply_calls, 0);
+}
+
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    any(target_arch = "x86_64", target_arch = "x86")
+))]
+#[test]
+fn o_nofollow_matches_this_linux_arch() {
+    // asm-generic fcntl.h at Linux 6.12: O_NOFOLLOW is 00400000 octal.
+    assert_eq!(crate::host_file::O_NOFOLLOW, 0o400000);
+}
+
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    any(
+        target_arch = "aarch64",
+        target_arch = "arm",
+        target_arch = "powerpc",
+        target_arch = "powerpc64"
+    )
+))]
+#[test]
+fn o_nofollow_matches_this_linux_arch() {
+    // arm64 fcntl.h at Linux 6.12: O_NOFOLLOW is 0100000 octal.
+    // 0o400000 is O_LARGEFILE on that arch.
+    assert_eq!(crate::host_file::O_NOFOLLOW, 0o100000);
+}
+
+#[cfg(not(unix))]
+#[test]
+fn non_unix_host_open_is_unsupported() {
+    let err = crate::host_file::open_granted_host("/var/grant/ok.txt").expect_err("platform");
+    assert!(matches!(err, CoreError::HostPlatformUnsupported));
+    let err = crate::host_file::open_read_only(Path::new("/var/grant/ok.txt")).expect_err("open");
+    assert!(matches!(err, CoreError::HostPlatformUnsupported));
 }
 
 #[test]
@@ -475,10 +537,12 @@ fn fifo_socket_and_device_are_not_a_file() {
         "fifo open blocked"
     );
 
-    std::fs::create_dir_all(scratch.path("grant")).expect("grant dir");
-    let socket = scratch.path("grant/sock");
-    let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("socket");
+    let socket = short_socket_path();
+    let _ = std::fs::remove_file(&socket);
+    let listener = std::os::unix::net::UnixListener::bind(&socket).expect("socket");
     assert_host_not_a_file(&socket);
+    drop(listener);
+    let _ = std::fs::remove_file(&socket);
 
     assert_host_not_a_file(Path::new("/dev/null"));
 }
@@ -749,6 +813,26 @@ fn lexical_miss_is_hold_bad_path() {
     let err = plan_granted_path(SandboxTier::Container, "relative", "/granted/ok.txt")
         .expect_err("relative");
     assert_eq!(err, HoldError::BadPath);
+}
+
+#[cfg(unix)]
+fn short_socket_path() -> PathBuf {
+    let n = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = if dir_is_not_a_symlink("/tmp") {
+        "/tmp"
+    } else if dir_is_not_a_symlink("/private/tmp") {
+        "/private/tmp"
+    } else {
+        "/tmp"
+    };
+    PathBuf::from(dir).join(format!("m{n}"))
+}
+
+#[cfg(unix)]
+fn dir_is_not_a_symlink(path: &str) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|meta| meta.is_dir() && !meta.file_type().is_symlink())
+        .unwrap_or(false)
 }
 
 #[cfg(unix)]

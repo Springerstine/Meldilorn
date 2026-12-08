@@ -12,9 +12,10 @@ WHEN the owner records a read decision, THE SYSTEM SHALL store that decision on 
 
 #### Scenario: Crate-private record
 
-- WHEN the source of `record_read` is read
-- THEN `only_the_crate_can_store_an_allow_record` passes
+- WHEN another crate names `record_read`
+- THEN the compiler rejects the call
 - AND the function is `pub(crate)`
+- AND this crate does not search the source text for that keyword
 
 #### Scenario: Grant id space is full
 
@@ -63,6 +64,22 @@ WHEN the hold is read-only, THE SYSTEM SHALL canonicalize the approved host file
 - AND the error is `SymlinkInsideGrant`
 - AND the apply count is 0
 
+#### Scenario: Canonical path is not the granted file
+
+- WHEN a parent directory is a symlink
+- AND the canonical path is not the approved host file
+- THEN `canonical_path_outside_file_does_not_call_port` passes
+- AND the error is `CanonicalPathOutside`
+- AND the apply count is 0
+
+#### Scenario: Symlink in a parent directory
+
+- WHEN a directory above the granted file is a symlink
+- AND the leaf is a regular file in the target directory
+- THEN `symlink_in_parent_directory_does_not_call_port` passes
+- AND the error is `CanonicalPathOutside`
+- AND the apply count is 0
+
 #### Scenario: Missing host file
 
 - WHEN the approved host file is missing
@@ -84,7 +101,7 @@ WHEN the approved host path is a directory, THE SYSTEM SHALL refuse it AND SHALL
 
 ### Requirement: Refuse a hard link and a non-regular file
 
-WHEN the host path is a FIFO, a socket, or a device, THE SYSTEM SHALL return `HostNotAFile` AND SHALL leave the apply count at 0. WHEN a regular file has more than one name, THE SYSTEM SHALL return `HostHasHardLink` AND SHALL leave the apply count at 0. On Linux the open SHALL set `O_NONBLOCK` so a FIFO open returns at once.
+WHEN the host path is a FIFO, a socket, or a device, THE SYSTEM SHALL return `HostNotAFile` AND SHALL leave the apply count at 0. WHEN a regular file has more than one name, THE SYSTEM SHALL return `HostHasHardLink` AND SHALL leave the apply count at 0. The owner removes the extra name, or copies the bytes to a new file that has one name. On every verified unix host the open SHALL set `O_NONBLOCK` so a FIFO open returns at once. WHEN the opened dev or inode differs from the check, THE SYSTEM SHALL return `HostInodeChanged`. WHEN the host is not unix, THE SYSTEM SHALL return `HostPlatformUnsupported` AND SHALL NOT open the path.
 
 #### Scenario: FIFO, socket, device, and hard link
 
@@ -96,7 +113,13 @@ WHEN the host path is a FIFO, a socket, or a device, THE SYSTEM SHALL return `Ho
 - THEN `hard_link_does_not_call_port` passes
 - AND the error is `HostHasHardLink`
 
-Supported platforms: Linux full (`O_NOFOLLOW` plus dev and inode). macOS: inode check only, no `O_NOFOLLOW`. Windows: not supported or verified.
+Supported platforms: Linux sets per-arch `O_NOFOLLOW` (arm, arm64, and powerpc use `0o100000`; on arm64 `0o400000` is `O_LARGEFILE`) and `O_NONBLOCK`, refuses a hard link, and compares dev and inode. macOS sets `O_NONBLOCK`, refuses a hard link, compares dev and inode, and does not set `O_NOFOLLOW`. A non-unix host returns `HostPlatformUnsupported`.
+
+#### Scenario: Linux open flag for this arch
+
+- WHEN the build target is Linux
+- THEN `o_nofollow_matches_this_linux_arch` passes
+- AND `O_NOFOLLOW` is the kernel value for that arch
 
 ### Requirement: Open one regular file
 

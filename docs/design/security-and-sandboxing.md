@@ -143,7 +143,7 @@ ADR-0005, ADR-0008, and ADR-0009 record the options. This doc does not reopen th
 | R-SAFE-10 | TODO. Not written in this draft. |
 | R-SAFE-13 | TODO. Not written in this draft. |
 | R-SAFE-5 | A profile save with a secret value fails. A name-only reference passes. |
-| R-SAFE-7 | The fake adapter is not called when the core check fails. The granted-path read checks meet this row (`owner_deny_does_not_call_port`, `unknown_grant_does_not_call_port`, `wasmtime_cli_does_not_call_port`, `unapproved_host_path_does_not_call_port`, `symlink_outside_grant_does_not_call_port`, `symlink_inside_grant_does_not_call_port`, `missing_host_file_does_not_call_port`, `real_directory_does_not_call_port`, `hard_link_does_not_call_port`, `fifo_socket_and_device_are_not_a_file`). |
+| R-SAFE-7 | The fake adapter is not called when the core check fails. The granted-path read checks meet this row (`owner_deny_does_not_call_port`, `unknown_grant_does_not_call_port`, `wasmtime_cli_does_not_call_port`, `unapproved_host_path_does_not_call_port`, `symlink_outside_grant_does_not_call_port`, `symlink_inside_grant_does_not_call_port`, `canonical_path_outside_file_does_not_call_port`, `symlink_in_parent_directory_does_not_call_port`, `missing_host_file_does_not_call_port`, `real_directory_does_not_call_port`, `hard_link_does_not_call_port`, `fifo_socket_and_device_are_not_a_file`). |
 | R-SAFE-8 | An override to an adapter the manifest does not list fails. |
 | R-SAFE-9 | A sandbox adapter fixture below the top tier does not load. |
 | R-SAFE-11 | The warning string contains the extra path from the fixture. |
