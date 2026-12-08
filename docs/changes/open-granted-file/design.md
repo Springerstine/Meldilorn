@@ -36,11 +36,15 @@ When the hold is read-only, the core reads the file type. A directory is refused
 
 A symlink whose target is outside that directory returns `SymlinkLeavesGrant`. A symlink whose target stays in that directory and is not the granted file returns `SymlinkInsideGrant`. A symlink in a parent directory makes the canonical path differ from the approved path. That returns `CanonicalPathOutside`. A missing file returns `HostFileMissing`. A FIFO, a socket, and a device return `HostNotAFile`. A regular file with `nlink` greater than 1 returns `HostHasHardLink`. Another name can change the same bytes. The owner removes the extra name, or copies the bytes to a new file that has one name. An open whose dev or inode differs from the check returns `HostInodeChanged`. Each of those leaves the port uncalled.
 
-A regular file whose canonical path is the approved path is opened read-only. Linux sets per-arch `O_NOFOLLOW` and `O_NONBLOCK`. arm, arm64, and powerpc use `O_NOFOLLOW` `0o100000`. On arm64, `0o400000` is `O_LARGEFILE`. The values come from Linux 6.12 uapi headers, not from one glibc constant. Every verified unix host sets `O_NONBLOCK`, so a FIFO open returns at once. macOS uses `0x4` for that flag. The core then calls `SandboxPort` once.
+A regular file whose canonical path is the approved path is opened read-only. Linux sets per-arch `O_NOFOLLOW` and `O_NONBLOCK`. arm, arm64, and powerpc use `O_NOFOLLOW` `0o100000`. On arm64, `0o400000` is `O_LARGEFILE`. The values come from Linux 6.12 uapi headers, not from one glibc constant. macOS sets `O_NOFOLLOW` to `0x100` and `O_NONBLOCK` to `0x4` (XNU `bsd/sys/fcntl.h`). Every verified unix host sets both flags, so a FIFO open returns at once and a final symlink fails the open. The core then calls `SandboxPort` once.
 
 The open cannot clear `O_NONBLOCK` after the checks. `fcntl` `F_SETFL` is unsafe. This crate forbids unsafe code. `libc` is not a direct dependency. The returned file stays non-blocking.
 
-Supported platforms: Linux sets per-arch `O_NOFOLLOW` (arm, arm64, and powerpc use `0o100000`; on arm64 `0o400000` is `O_LARGEFILE`) and `O_NONBLOCK`, refuses a hard link, and compares dev and inode. macOS sets `O_NONBLOCK`, refuses a hard link, compares dev and inode, and does not set `O_NOFOLLOW`. A non-unix host returns `HostPlatformUnsupported`.
+`HostInodeChanged` compares the inode from the walk with the inode after the open. Those match unless the directory entry changes between the two calls. A test that swaps the file in that window is flaky. This slice does not add that test. The check stays. The swap test is the openat2 follow-up.
+
+The walk refuses every symlink. A path with no symlink has the same canonical form, so a later compare could not fail without that same race. That compare is gone. A parent symlink still returns `CanonicalPathOutside` after canonicalize. The old `SymlinkLeavesGrant` return on that path was unreachable.
+
+Supported platforms: Linux x86_64, x86, aarch64, arm, powerpc, and powerpc64 build. macOS builds. Every other Linux arch and every other unix target fail at compile time. Those builds set `O_NOFOLLOW` and `O_NONBLOCK`, refuse a hard link, and compare dev and inode. On arm, arm64, and powerpc, `O_NOFOLLOW` is `0o100000`. On arm64, `0o400000` is `O_LARGEFILE`. A non-unix host returns `HostPlatformUnsupported`.
 
 A Wasmtime CLI hold still returns `HoldNotReadOnly` before the file check. The port stays uncalled. This slice does not run Wasmtime.
 
@@ -105,6 +109,7 @@ Plain summary: deny socket calls and allow every other call.
 | A symlink inside the grant leaves the port uncalled | `symlink_inside_grant_does_not_call_port` |
 | A canonical path that is not the granted file leaves the port uncalled | `canonical_path_outside_file_does_not_call_port` |
 | A symlink in a parent directory leaves the port uncalled | `symlink_in_parent_directory_does_not_call_port` |
+| `open_read_only` refuses a symlink at the last component | `open_read_only_refuses_a_final_symlink` |
 | A full grant id counter returns an error | `grant_id_space_returns_an_error` |
 | `record_read` is `pub(crate)`. The compiler is the control | no source-text test |
 | `O_NOFOLLOW` matches the build arch | `o_nofollow_matches_this_linux_arch` |
@@ -124,7 +129,7 @@ This slice stays in `meldi-core`. The shell and the page do not call it yet. Arc
 
 ## 8. Risks
 
-A check then an open can race. `O_NOFOLLOW` refuses a symlink that appears at the final component before the open. These follow-ups stay open. P3-1 / PR3-3 is a MUST for the first real-container slice: pass the checked fd or re-check the path in the same call. Until then that slice is not fit. P3-3 / PR3-1 is the parent-directory race (`openat2` / `RESOLVE_BENEATH` and a swap test). P3R2-2 / PR3R2-2: there is no owner-only approval path. The owner-prompt slice needs its own gate. `apply_write` still takes `Approval` (PR3-5). Seccomp and the loopback block stay open (PR2-4). A live container run stays open. The returned file stays `O_NONBLOCK` because clearing it needs unsafe `fcntl`.
+A check then an open can race. `O_NOFOLLOW` refuses a symlink that appears at the final component before the open. These follow-ups stay open. P3-1 / PR3-3 is a MUST for the first real-container slice: pass the checked fd or re-check the path in the same call. Until then that slice is not fit. P3-3 / PR3-1 is the parent-directory race (`openat2` / `RESOLVE_BENEATH` and a swap test). P3R2-2 / PR3R2-2: there is no owner-only approval path. The owner-prompt slice needs its own gate. `apply_write` still takes `Approval` (PR3-5). Seccomp and the loopback block stay open (PR2-4). A live container run stays open. `O_NONBLOCK` stays set on the returned fd because clearing it needs unsafe `fcntl`. `HostInodeChanged` has no direct test. A swap between the walk and the open is flaky.
 
 ## 9. Architecture lesson
 

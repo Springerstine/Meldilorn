@@ -11,7 +11,7 @@
 ```mermaid
 flowchart TD
   ASK["Read grant"] --> CORE{"Core check"}
-  CORE -->|Deny or wider path| STOP["SandboxPort stays uncalled"]
+  CORE -->|Deny, or a host path that is not the approved file| STOP["SandboxPort stays uncalled"]
   CORE -->|Allow| TIER{"Tier hold"}
   TIER -->|ReadOnly| PORT["SandboxPort"]
   TIER -->|NotReadOnly| STOP

@@ -444,6 +444,21 @@ fn symlink_in_parent_directory_does_not_call_port() {
     assert_eq!(spy.apply_calls, 0);
 }
 
+#[cfg(unix)]
+#[test]
+fn open_read_only_refuses_a_final_symlink() {
+    let scratch = Scratch::new();
+    let real = scratch.path("grant/data.txt");
+    write_file(&real, "bytes");
+    let link = scratch.host_path();
+    std::os::unix::fs::symlink(&real, &link).expect("symlink");
+    let opened = crate::host_file::open_read_only(&link);
+    assert!(
+        opened.is_err(),
+        "O_NOFOLLOW did not refuse the last component"
+    );
+}
+
 #[cfg(all(
     any(target_os = "linux", target_os = "android"),
     any(target_arch = "x86_64", target_arch = "x86")
@@ -514,6 +529,8 @@ fn hard_link_does_not_call_port() {
     let mut spy = SpyPort::default();
     let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).expect_err("nlink");
     assert!(matches!(err, CoreError::HostHasHardLink));
+    assert!(err.to_string().contains("Remove the extra name"));
+    assert!(err.to_string().contains("one name"));
     assert_eq!(spy.apply_calls, 0);
 }
 
@@ -825,7 +842,7 @@ fn short_socket_path() -> PathBuf {
     } else {
         "/tmp"
     };
-    PathBuf::from(dir).join(format!("m{n}"))
+    PathBuf::from(dir).join(format!("m{}-{n}", std::process::id()))
 }
 
 #[cfg(unix)]

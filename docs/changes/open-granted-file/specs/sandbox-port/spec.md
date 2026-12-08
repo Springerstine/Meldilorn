@@ -113,7 +113,16 @@ WHEN the host path is a FIFO, a socket, or a device, THE SYSTEM SHALL return `Ho
 - THEN `hard_link_does_not_call_port` passes
 - AND the error is `HostHasHardLink`
 
-Supported platforms: Linux sets per-arch `O_NOFOLLOW` (arm, arm64, and powerpc use `0o100000`; on arm64 `0o400000` is `O_LARGEFILE`) and `O_NONBLOCK`, refuses a hard link, and compares dev and inode. macOS sets `O_NONBLOCK`, refuses a hard link, compares dev and inode, and does not set `O_NOFOLLOW`. A non-unix host returns `HostPlatformUnsupported`.
+Supported platforms: Linux x86_64, x86, aarch64, arm, powerpc, and powerpc64 build. macOS builds. Every other Linux arch and every other unix target fail at compile time. Those builds set `O_NOFOLLOW` and `O_NONBLOCK`, refuse a hard link, and compare dev and inode. On arm, arm64, and powerpc, `O_NOFOLLOW` is `0o100000`. On arm64, `0o400000` is `O_LARGEFILE`. macOS `O_NOFOLLOW` is `0x100`. A non-unix host returns `HostPlatformUnsupported`.
+
+#### Scenario: Final symlink fails the open
+
+- WHEN `open_read_only` is called on a symlink at the last component
+- AND the target is a readable regular file
+- THEN `open_read_only_refuses_a_final_symlink` passes
+- AND the open returns an error
+
+`HostInodeChanged` has no scenario in this slice. The inode from the walk matches the inode after the open unless the directory entry changes between those calls. A swap in that window is flaky. The check stays.
 
 #### Scenario: Linux open flag for this arch
 

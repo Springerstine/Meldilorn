@@ -6,11 +6,11 @@
 //! a parent directory, a missing file, a directory, a hard link, and a
 //! non-regular file all refuse the open.
 //!
-//! Linux sets per-arch `O_NOFOLLOW` and `O_NONBLOCK`, refuses `nlink` greater
-//! than 1, and compares dev and inode. On arm, arm64, and powerpc,
-//! `O_NOFOLLOW` is `0o100000`. On arm64, `0o400000` is `O_LARGEFILE`.
-//! macOS sets `O_NONBLOCK`, refuses a hard link, and compares dev and inode.
-//! macOS does not set `O_NOFOLLOW`.
+//! Linux x86_64, x86, aarch64, arm, powerpc, and powerpc64 build. macOS
+//! builds. Every other Linux arch and every other unix target fail at compile
+//! time. On arm, arm64, and powerpc, `O_NOFOLLOW` is `0o100000`. On arm64,
+//! `0o400000` is `O_LARGEFILE`. macOS sets `O_NOFOLLOW` (`0x100`) and
+//! `O_NONBLOCK` (`0x4`).
 //! `cfg(not(unix))` returns `HostPlatformUnsupported`. It does not open the
 //! file with the unix checks compiled out.
 //!
@@ -75,6 +75,11 @@ pub(crate) const O_NOFOLLOW: i32 = 0o100000;
 ))]
 pub(crate) const O_NONBLOCK: i32 = 0o4000;
 
+/// macOS `O_NOFOLLOW` from XNU `bsd/sys/fcntl.h` (`0x00000100`).
+/// https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.81.4/bsd/sys/fcntl.h
+#[cfg(target_os = "macos")]
+pub(crate) const O_NOFOLLOW: i32 = 0x100;
+
 /// macOS `O_NONBLOCK` from XNU `bsd/sys/fcntl.h` (`0x00000004`).
 /// https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.81.4/bsd/sys/fcntl.h
 #[cfg(target_os = "macos")]
@@ -134,11 +139,10 @@ fn open_granted_host_unix(approved: &str) -> Result<OpenedHost, CoreError> {
         if link.as_path() == path {
             return Err(symlink_error(&link, grant_root));
         }
-        let canonical = fs::canonicalize(path).map_err(io_error)?;
-        if canonical.as_path() != path {
-            return Err(CoreError::CanonicalPathOutside);
-        }
-        return Err(CoreError::SymlinkLeavesGrant);
+        // A parent symlink resolves to a different path. `SymlinkLeavesGrant`
+        // here was unreachable: canonicalize does not return this same path.
+        fs::canonicalize(path).map_err(io_error)?;
+        return Err(CoreError::CanonicalPathOutside);
     }
     let meta = walked.meta;
     if meta.file_type().is_dir() {
@@ -150,10 +154,9 @@ fn open_granted_host_unix(approved: &str) -> Result<OpenedHost, CoreError> {
     if extra_link(&meta) {
         return Err(CoreError::HostHasHardLink);
     }
-    let canonical = fs::canonicalize(path).map_err(io_error)?;
-    if canonical.as_path() != path {
-        return Err(CoreError::CanonicalPathOutside);
-    }
+    // The walk already refused every symlink. A no-symlink path has the same
+    // canonical form, so a compare here could not fail without a race.
+    fs::canonicalize(path).map_err(io_error)?;
     let file = open_read_only(path)?;
     let opened = file.metadata().map_err(io_error)?;
     if opened.is_dir() {
@@ -166,6 +169,9 @@ fn open_granted_host_unix(approved: &str) -> Result<OpenedHost, CoreError> {
         return Err(CoreError::HostHasHardLink);
     }
     use std::os::unix::fs::MetadataExt;
+    // `HostInodeChanged` needs the directory entry to change between this
+    // walk and the open. A test that swaps the file in that window is flaky.
+    // The check stays. The swap test is the openat2 follow-up.
     if opened.ino() != meta.ino() || opened.dev() != meta.dev() {
         return Err(CoreError::HostInodeChanged);
     }
@@ -237,12 +243,7 @@ pub(crate) fn open_read_only(path: &Path) -> Result<File, CoreError> {
 
 #[cfg(unix)]
 fn open_flags() -> i32 {
-    let mut flags = O_NONBLOCK;
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        flags |= O_NOFOLLOW;
-    }
-    flags
+    O_NONBLOCK | O_NOFOLLOW
 }
 
 #[cfg(unix)]

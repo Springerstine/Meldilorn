@@ -5,6 +5,7 @@
 //! The mount source is the granted host file.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs::File;
 
 use crate::hold::{self, HoldError, PathHold, PathHoldPlan, SandboxTier};
@@ -141,6 +142,59 @@ pub enum CoreError {
     HostFileUnreadable,
     /// A write grant has no mount in this slice. The port stays uncalled.
     WritableMountNotInThisSlice,
+}
+
+impl fmt::Display for CoreDeny {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            CoreDeny::OwnerDenied => "the owner denied this grant",
+            CoreDeny::NotInManifest => "the path is not in the manifest",
+            CoreDeny::BadPath => "bad granted path",
+            CoreDeny::DuplicatePath => "the manifest repeats a path",
+            CoreDeny::EmptyManifest => "the manifest is empty",
+        })
+    }
+}
+
+impl fmt::Display for CoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CoreError::Deny(reason) => write!(f, "{reason}"),
+            CoreError::Hold(err) => write!(f, "{err}"),
+            CoreError::Adapter(text) => write!(f, "the sandbox adapter failed: {text}"),
+            CoreError::HoldNotReadOnly => f.write_str("the hold is not read-only"),
+            CoreError::HostPathNotApproved => {
+                f.write_str("the host path is not the approved file")
+            }
+            CoreError::HostIsDirectory => f.write_str("the host path is a directory"),
+            CoreError::HostNotAFile => f.write_str("the host path is not a regular file"),
+            CoreError::HostHasHardLink => f.write_str(
+                "the host file has another hard link. Another name can change the same bytes. Remove the extra name, or copy the bytes to a new file that has one name.",
+            ),
+            CoreError::UnknownGrant => f.write_str("no approval is stored for this grant id"),
+            CoreError::SymlinkLeavesGrant => {
+                f.write_str("a symlink resolves outside the grant directory")
+            }
+            CoreError::SymlinkInsideGrant => {
+                f.write_str("a symlink stays in the grant and is not the granted file")
+            }
+            CoreError::CanonicalPathOutside => {
+                f.write_str("the canonical path is not the granted file")
+            }
+            CoreError::HostInodeChanged => {
+                f.write_str("the opened file is not the file that was checked")
+            }
+            CoreError::HostPlatformUnsupported => {
+                f.write_str("this host is not unix. The open does not run")
+            }
+            CoreError::GrantIdsExhausted => f.write_str("the grant id counter cannot advance"),
+            CoreError::HostFileMissing => f.write_str("the host file is missing"),
+            CoreError::HostFileUnreadable => f.write_str("the host file could not be opened"),
+            CoreError::WritableMountNotInThisSlice => {
+                f.write_str("a write grant has no mount in this slice")
+            }
+        }
+    }
 }
 
 pub struct Core {
