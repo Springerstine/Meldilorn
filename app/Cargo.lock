@@ -2299,6 +2299,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "meldi-core"
+version = "0.0.0"
+
+[[package]]
 name = "meldi-shell"
 version = "0.0.0"
 dependencies = [
