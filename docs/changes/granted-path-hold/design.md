@@ -27,7 +27,7 @@ The core owns the grant check. In this slice, approval sits on the grant value t
 
 The mount source is the owner-approved host file stored on the grant. `host_path` must equal that path. A same-name file in another directory is not that path. A trailing slash is a directory form. The core refuses both and leaves the port uncalled. The check in this slice is lexical. The open-granted-file slice canonicalizes the host file and reads the file type.
 
-A container plan mounts `host_file:guest_file:ro`. It also sets `--network=none`, `--user 65534:65534`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=32`, and `--memory=128m`. Those values match the S3 EROFS argv. Spike S3 recorded the read-only volume. Podman and Docker then failed the write with `Read-only file system (os error 30)`. Linux documents EROFS as "Read-only filesystem" (https://man7.org/linux/man-pages/man3/errno.3.html).
+A container plan in this slice recorded `host_file:guest_file:ro`. The later slice returns `NoHandoff`. The adapter does not emit that mount. The recorded plan set these flags. It also sets `--network=none`, `--user 65534:65534`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=32`, and `--memory=128m`. Those values match the S3 EROFS argv. Spike S3 recorded the read-only volume. Podman and Docker then failed the write with `Read-only file system (os error 30)`. Linux documents EROFS as "Read-only filesystem" (https://man7.org/linux/man-pages/man3/errno.3.html).
 
 A Wasmtime CLI plan would set `--dir` to `host::guest`. The hold is `PathHold::NotReadOnly`. Spike S3 recorded that `wasmtime run --help` shows `--dir` and no read-only switch. The preopen accepted the write. The core returns `HoldNotReadOnly` and does not call the port.
 
@@ -93,7 +93,7 @@ Plain summary: mount `host_dir` at a guest directory.
 | A same-name file in another directory leaves the port uncalled | `same_name_file_in_another_directory_does_not_call_port` |
 | A same-name directory leaves the port uncalled | `same_name_directory_does_not_call_port` |
 | An unapproved host path leaves the port uncalled | `unapproved_host_path_does_not_call_port` |
-| An allowed read calls the container port once with a read-only file plan | `allowed_read_calls_container_once` |
+| An allowed read returns `NoHandoff`. The adapter does not emit the mount | `allowed_read_calls_container_once` |
 | The adapter error follows a passed check | `adapter_error_follows_the_check` |
 | A manifest path with `..` is refused | `manifest_rejects_dotdot` |
 | A relative path passed to the planner is a bad path | `lexical_miss_is_hold_bad_path` |

@@ -1,4 +1,4 @@
-# Proposal: Container checked fd
+# Proposal: Container binding fails closed
 
 ## Why
 

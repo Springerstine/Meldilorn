@@ -41,7 +41,8 @@ WHEN the owner records a read decision, THE SYSTEM SHALL store that decision on 
 - WHEN one stored grant is deny and a later stored grant on the same core is allow
 - THEN `approvals_are_per_grant` passes
 - AND the deny leaves the apply count at 0
-- AND the allow calls the port once
+- AND the allow returns `NoHandoff`
+- AND the apply count stays 0
 
 ### Requirement: Canonicalize before the port
 
@@ -157,7 +158,7 @@ WHEN the canonical path is outside the grant root OR the canonical path is not t
 
 ### Requirement: Open one regular file
 
-WHEN the canonical path is the approved host file AND the file type is a regular file AND the hold is read-only, THE SYSTEM SHALL open that file read-only AND SHALL call `SandboxPort` once. The container-checked-fd delta supersedes the container row. Cite `docs/changes/container-checked-fd/specs/sandbox-port/spec.md:52`.
+WHEN the canonical path is the approved host file AND the file type is a regular file AND the tier is the container, THE SYSTEM SHALL return `NoHandoff` AND SHALL leave the apply count at 0 AND SHALL NOT emit a mount.
 
 #### Scenario: Allowed container read
 
@@ -165,9 +166,8 @@ WHEN the canonical path is the approved host file AND the file type is a regular
 - AND the tier is the container
 - AND the host file is a regular file
 - THEN `allowed_read_calls_container_once` passes
-- AND the apply count is 1
-- AND the opened file reads the bytes that were written
-- AND a write on that file fails
+- AND the error is `NoHandoff`
+- AND the apply count is 0
 
 ### Requirement: No seccomp stand-in
 

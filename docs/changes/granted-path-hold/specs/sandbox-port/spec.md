@@ -22,7 +22,8 @@ WHEN the approval on that grant is deny, OR the file path is outside the manifes
 - WHEN one grant is deny and a later grant on the same core is allow
 - THEN `approvals_are_per_grant` passes
 - AND the deny leaves the apply count at 0
-- AND the allow calls the port once
+- AND the allow returns `NoHandoff`
+- AND the apply count stays 0
 
 #### Scenario: Path outside the manifest
 
@@ -110,24 +111,25 @@ WHEN the manifest allows one file, THE SYSTEM SHALL mount `host_path` only when 
 
 ### Requirement: Container holds the granted file read-only
 
-WHEN the core allows a read of one file AND the tier is the container, THE SYSTEM SHALL call `SandboxPort` once with a read-only plan. The volume SHALL be `host_file:guest_file:ro`. The plan SHALL set `--read-only`, `--network=none`, `--user 65534:65534`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=32`, and `--memory=128m`. The container-checked-fd delta supersedes this mount. Cite `docs/changes/container-checked-fd/specs/sandbox-port/spec.md:52`.
+WHEN the core allows a read of one file AND the tier is the container, THE SYSTEM SHALL return `NoHandoff` AND SHALL leave the apply count at 0. THE SYSTEM SHALL NOT emit a mount. The adapter SHALL NOT emit `host_file:guest_file:ro`.
 
 #### Scenario: Allowed container read
 
 - WHEN the approval is allow
 - AND the file path is `/granted/ok.txt`
-- AND the host file is `/var/grant/ok.txt`
+- AND the host file is a regular file
 - AND the tier is the container
 - THEN `allowed_read_calls_container_once` passes
-- AND the apply count is 1
-- AND the hold is `ReadOnly`
-- AND the volume is `/var/grant/ok.txt:/granted/ok.txt:ro`
+- AND the error is `NoHandoff`
+- AND the apply count is 0
+- AND the adapter does not emit `host_file:guest_file:ro`
 
 #### Scenario: Network none
 
 - WHEN the tier is the container
 - THEN `container_plan_sets_network_none` passes
-- AND the only network argument is `--network=none`
+- AND the core plan has no network argument
+- AND the adapter returns `NoHandoff`
 
 ### Requirement: Wasmtime CLI does not call SandboxPort
 

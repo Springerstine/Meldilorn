@@ -194,7 +194,7 @@ fn macos_bind_fails_closed() -> Result<PathHoldPlan, HoldError> {
     Err(HoldError::NoHandoff)
 }
 
-/// Linux has no checked-fd handoff. Binding fails closed.
+/// Linux and Android have no checked-fd handoff. Binding fails closed.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn linux_bind_fails_closed() -> Result<PathHoldPlan, HoldError> {
     Err(HoldError::NoHandoff)

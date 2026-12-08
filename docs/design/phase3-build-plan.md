@@ -108,10 +108,10 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 - Open follow-ups: P3-1 / PR3-3 stays open until a spike proves a checked-fd handoff. P3-3 / PR3-1 is the parent-directory race (`openat2` / `RESOLVE_BENEATH`). P3R2-2 / PR3R2-2: there is no owner-only approval path. The owner-prompt slice needs its own gate. `apply_write` still takes `Approval` (PR3-5). Seccomp and the loopback block (PR2-4). A live container run. `O_NONBLOCK` stays set on the returned fd.
 - Carries closed in P3-1c: `CoreError::Adapter` does not store the adapter string. `FileRule`, `Manifest`, `PathHoldPlan`, and `OpenedGrant` do not implement `Debug`.
 
-### P3-1c. Container checked fd
+### P3-1c. Container binding fails closed
 
 - Scope: `app/meldi-core`. Container binding fails closed on every platform, including an explicit macOS path. The core returns `NoHandoff`. It emits no mount. `/proc/self/fd/N` and `/dev/fd/N` name an fd in this process. The Docker daemon resolves its own fd table. A macOS VM cannot see `/dev/fd`. The standard library opens with `O_CLOEXEC`, so a spawned Podman does not inherit the fd. No handoff exists. This slice does not build one. Runtime argv stays in the adapter, and that function also returns `NoHandoff`. This slice does not spawn Podman or Docker. It does not claim a live container run. It does not add an endpoint, a listener, or crypto. Seccomp, the loopback block, `openat2` / `RESOLVE_BENEATH`, the owner-only approval path, and `apply_write` stay carries.
-- Exit test: the rows in `../changes/container-checked-fd/specs/sandbox-port/spec.md`. The requirement to cite is line 52 of that file. This slice meets R-SAFE-7. It does not meet the container half of R-SAFE-6 until a spike proves the mount.
+- Exit test: the rows in `../changes/container-checked-fd/specs/sandbox-port/spec.md`. The requirement to cite is line 109 of that file. This slice meets R-SAFE-7. It does not meet the container half of R-SAFE-6 until a spike proves the mount. P3-1 / PR3-3 stays open.
 - Carries closed: none of P3-1 / PR3-3.
 - Carries still open: P3-1 / PR3-3 until a spike proves the mount. P3-3 / PR3-1 (`openat2` / `RESOLVE_BENEATH`). P3R2-2 / PR3R2-2 (no owner-only approval path). `apply_write` still takes `Approval` (PR3-5). Seccomp and the loopback block (PR2-4). A live container run. `O_NONBLOCK` stays set.
 

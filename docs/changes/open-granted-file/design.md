@@ -36,7 +36,7 @@ When the hold is read-only, the core reads the file type. A directory is refused
 
 A symlink whose target is outside that directory returns `SymlinkLeavesGrant`. A symlink whose target stays in that directory and is not the granted file returns `SymlinkInsideGrant`. A symlink in a parent directory makes the canonical path differ from the approved path. The parent-symlink branch compares the canonicalize result. It does not drop that result. A mismatch returns `CanonicalPathOutside`. A symlink loop makes canonicalize fail. This crate does not map ELOOP to its own error. The I/O map returns `HostFileUnreadable`. A missing file returns `HostFileMissing`. A FIFO, a socket, and a device return `HostNotAFile`. A regular file with `nlink` greater than 1 returns `HostHasHardLink`. Another name can change the same bytes. The owner removes the extra name, or copies the bytes to a new file that has one name. An open whose dev or inode differs from the check returns `HostInodeChanged`. Each of those leaves the port uncalled.
 
-A regular file whose canonical path is the approved path is opened read-only. Linux sets per-arch `O_NOFOLLOW` and `O_NONBLOCK`. arm, arm64, and powerpc use `O_NOFOLLOW` `0o100000`. On arm64, `0o400000` is `O_LARGEFILE`. The values come from Linux 6.12 uapi headers, not from one glibc constant. macOS sets `O_NOFOLLOW` to `0x100` and `O_NONBLOCK` to `0x4` (XNU `bsd/sys/fcntl.h`). Every verified unix host sets both flags, so a FIFO open returns at once and a final symlink fails the open. The core then calls `SandboxPort` once.
+A regular file whose canonical path is the approved path is opened read-only. Linux sets per-arch `O_NOFOLLOW` and `O_NONBLOCK`. arm, arm64, and powerpc use `O_NOFOLLOW` `0o100000`. On arm64, `0o400000` is `O_LARGEFILE`. The values come from Linux 6.12 uapi headers, not from one glibc constant. macOS sets `O_NOFOLLOW` to `0x100` and `O_NONBLOCK` to `0x4` (XNU `bsd/sys/fcntl.h`). Every verified unix host sets both flags, so a FIFO open returns at once and a final symlink fails the open. A container read returns `NoHandoff`. The port stays uncalled.
 
 The open cannot clear `O_NONBLOCK` after the checks. `fcntl` `F_SETFL` is unsafe. This crate forbids unsafe code. `libc` is not a direct dependency. The returned file stays non-blocking.
 
@@ -118,7 +118,7 @@ Plain summary: deny socket calls and allow every other call.
 | A FIFO, a socket, and a device leave the port uncalled | `fifo_socket_and_device_are_not_a_file` |
 | A missing host file leaves the port uncalled | `missing_host_file_does_not_call_port` |
 | A real directory leaves the port uncalled | `real_directory_does_not_call_port` |
-| An allowed read opens the file and calls the port once | `allowed_read_calls_container_once` |
+| An allowed container read returns `NoHandoff` and the apply count is 0 | `allowed_read_calls_container_once` |
 | The Wasmtime CLI hold leaves the port uncalled | `wasmtime_cli_does_not_call_port` |
 | The container argv has `--network=none` and no `seccomp=` argument | `container_plan_sets_network_none` |
 
