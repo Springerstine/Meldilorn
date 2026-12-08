@@ -1,5 +1,5 @@
 clean_tree=1
-head_sha=52102553a856361dbc196f0e8c8579c790aeccac
+head_sha=archived history, not public
 date_utc=2026-12-04T16:34:43Z
 rustc 1.100.1 (20ddd0171 2026-11-25)
 binary: rustc

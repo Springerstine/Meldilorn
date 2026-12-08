@@ -1,6 +1,6 @@
-head_sha=5d534019478ad7b025a31adf780d7e7e95962114
+head_sha=archived history, not public
 date_utc=2026-12-04T16:47:41Z
-COMMAND: /tmp/gitleaks detect --source . --redact --log-opts=320341dcb2de72648b22e0c017bf525c38a1888f..HEAD
+COMMAND: gitleaks detect --source . --redact --log-opts=archived history, not public..HEAD
 
     ○
     │╲

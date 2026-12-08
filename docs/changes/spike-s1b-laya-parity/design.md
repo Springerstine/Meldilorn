@@ -12,7 +12,7 @@ The resolver ran inside `python:3.12-slim` with `pip install laya==0.5.7 --dry-r
 
 The base image is `docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`.
 
-The package table `PINNED_REVISIONS` names commit `55cf4c4ebb4ebe31b2550e8bdf3bd21b99753851` for `convaiinnovations/laya` (sdist `laya/revisions.py`). This spike does not use that commit. It loads the local S1 directory.
+The package table `PINNED_REVISIONS` names commit `55cf4c4ebb4ebe31b2550e8bdf3bd21b99753851` for `convaiinnovations/laya` (sdist `laya/revisions.py`). That id is an upstream package revision. It is not a commit in this repo. This spike does not use that commit. It loads the local S1 directory.
 
 ## Question set
 
@@ -52,7 +52,7 @@ The sdist `laya/agent.py` rounds published probabilities, `noul`, `score`, `conf
 
 The sdist uses two confidence formulas. `confidence_from_probs` is 1 minus the normalized entropy. The clamp before the log is `1e-12`. Choice and score publish that value in `confidence`. Noul publishes `max(P(true), 1 - P(true))` in `confidence`. The rust measure is `confidence_entropy_v1`. It is `1 - H(p) / ln(k)` for every question type. The clamp before the log is `1e-12`. Its thresholds are not the same as Laya's. Confidence is not in the parity gate. The compare record names the column `confidence_entropy_v1` and carries the note "intentional difference, owner decision B".
 
-**Selected option (not the team pick).** Zachary selected the card outcome 'keep the Rust entropy formula, gate parity on probabilities only'. Source: Dev Tech Lead transcript 65e1fda1-282c-424b-9652-cf5208c17f83, card at 5:02:49 PM CST (options listed at 5:02:46 PM CST). The team pick was option A, 'Match Python exactly'. Zachary typed no words about this decision.
+**Selected option (not the team pick).** Zachary selected the card outcome 'keep the Rust entropy formula, gate parity on probabilities only'. The card was at 5:02:49 PM CT (options listed at 5:02:46 PM CT). The team pick was option A, 'Match Python exactly'. Zachary typed no words about this decision.
 
 ## Team detail
 

@@ -1,4 +1,4 @@
-head_sha=3c64d08691f559d840acec00266693e982089ceb
+head_sha=archived history, not public
 date_utc=2026-12-01T00:42:18Z
 ===== cargo-audit-workspace =====
 COMMAND: /tmp/tmp.lmzPqPeFCA/cargo-audit audit
@@ -15,6 +15,6 @@ COMMAND: /tmp/tmp.lmzPqPeFCA/cargo-deny check advisories licenses sources
 cwd: spikes/s2b
 EXIT:0
 ===== gitleaks-range =====
-COMMAND: /tmp/tmp.lmzPqPeFCA/gitleaks detect --source . --redact --log-opts=04e721b019e15a687e065684d43cef7433250415..HEAD
+COMMAND: gitleaks detect --source . --redact --log-opts=archived-history..HEAD
 EXIT:0
 supply-check done

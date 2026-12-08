@@ -1,41 +1,41 @@
 {
-  "origin": "http://127.0.0.1:40415",
+  "origin": "http://127.0.0.1:33347",
   "chrome": "/usr/bin/google-chrome",
-  "dist": "spikes/s2b/leptos-app/dist",
-  "headSha": "52102553a856361dbc196f0e8c8579c790aeccac",
+  "dist": "spikes/s2b/dioxus-app/dist",
+  "headSha": "archived history, not public",
   "sandbox": "Chrome --no-sandbox is for these local headless pages only.",
   "gpuFrameTime": "not measured. Chrome launched with --disable-gpu. No GPU frame timer ran.",
   "screenReader": "not measured. This script does not drive a screen reader.",
   "measure": {
-    "first_render_ms": 54.1,
+    "first_render_ms": 20.3,
     "pan_frame_ms": [
-      16.6,
-      16.7,
-      16.7,
-      16.7,
-      16.6,
-      16.7,
       16.7,
       16.7,
       16.6,
       16.6,
       16.8,
-      16.5,
-      16.8,
-      16.6,
-      16.6,
-      16.8,
-      16.6,
       16.6,
       16.7,
       16.7,
       16.6,
       16.7,
       16.7,
+      16.6,
+      16.7,
+      16.7,
+      16.6,
+      16.7,
+      16.6,
       16.7,
       16.6,
       16.7,
       16.7,
+      16.6,
+      16.7,
+      16.7,
+      16.7,
+      16.7,
+      16.6,
       16.6,
       16.7,
       16.7
@@ -44,7 +44,7 @@
   },
   "panFrameMs": {
     "count": 30,
-    "min": 16.5,
+    "min": 16.6,
     "median": 16.7,
     "max": 16.8
   },
@@ -75,19 +75,19 @@
     }
   },
   "jsHeap": {
-    "usedJsHeapSize": 3372278,
-    "totalJsHeapSize": 7441634
+    "usedJsHeapSize": 1990907,
+    "totalJsHeapSize": 4836711
   },
   "console": [
-    "log: {\"first_render_ms\":54.100,\"pan_frame_ms\":[16.600,16.700,16.700,16.700,16.600,16.700,16.700,16.700,16.600,16.600,16.800,16.500,16.800,16.600,16.600,16.800,16.600,16.600,16.700,16.700,16.600,16.700,16.700,16.700,16.600,16.700,16.700,16.600,16.700,16.700],\"diff_render_ms\":116.700}"
+    "log: {\"first_render_ms\":20.300,\"pan_frame_ms\":[16.700,16.700,16.600,16.600,16.800,16.600,16.700,16.700,16.600,16.700,16.700,16.600,16.700,16.700,16.600,16.700,16.600,16.700,16.600,16.700,16.700,16.600,16.700,16.700,16.700,16.700,16.600,16.600,16.700,16.700],\"diff_render_ms\":116.700}"
   ],
   "memory": {
     "note": "VmHWM is the peak resident set of one Chrome process, in KiB, from /proc/PID/status. It is not a GPU counter and it is not the wasm heap alone.",
     "largestProcess": {
-      "pid": 10923,
-      "ppid": 10848,
-      "hwmKb": 487336,
-      "rssKb": 487336
+      "pid": 11088,
+      "ppid": 11014,
+      "hwmKb": 498604,
+      "rssKb": 498604
     },
     "sampleCount": 17
   },
@@ -98,27 +98,31 @@
     },
     {
       "name": "index.html",
-      "bytes": 387
+      "bytes": 415
     },
     {
-      "name": "spike-s2b-leptos.d.ts",
-      "bytes": 4859
+      "name": "snippets",
+      "bytes": 4096
     },
     {
-      "name": "spike-s2b-leptos.js",
-      "bytes": 35919
+      "name": "spike-s2b-dioxus.d.ts",
+      "bytes": 2625
     },
     {
-      "name": "spike-s2b-leptos_bg.raw.wasm",
-      "bytes": 735625
+      "name": "spike-s2b-dioxus.js",
+      "bytes": 59199
     },
     {
-      "name": "spike-s2b-leptos_bg.wasm",
-      "bytes": 735625
+      "name": "spike-s2b-dioxus_bg.raw.wasm",
+      "bytes": 863588
     },
     {
-      "name": "spike-s2b-leptos_bg.wasm.d.ts",
-      "bytes": 2933
+      "name": "spike-s2b-dioxus_bg.wasm",
+      "bytes": 863588
+    },
+    {
+      "name": "spike-s2b-dioxus_bg.wasm.d.ts",
+      "bytes": 1640
     }
   ]
 }

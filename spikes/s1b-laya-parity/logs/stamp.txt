@@ -1,4 +1,4 @@
-git_sha=942c382cd0ad5ede92d4de8c123cb47900f90452
+git_sha=archived history, not public
 binary_path=/agent/repos/meldilorn/spikes/s1b-laya-parity/../../target/release/spike-s1-laya
 binary_sha256=a45bd2b4c97aa7e46e624e4de1e05ce3cafb16a95ae6f839929b1702cdf5f203
 image_name=localhost/s1b-parity:local

@@ -1,8 +1,8 @@
 # Result: Spike S3 sandbox sketch
 
 - The valid log is `spikes/s3-sandbox/logs/tier-results.json`.
-- That log starts with a stamp. The code sha is `ff4969a3cddcd776b2e4807d21ce4984da7c60b8`. The UTC time is `2026-12-05T22:42:48Z`.
-- The log in commit `268c9a3e7f8e9b781114762f1fcb98163338c1ba` has no stamp. That run was before this code commit. It is not a valid measurement.
+- That log starts with a stamp. The code sha is `archived history, not public`. The UTC time is `2026-12-05T22:42:48Z`.
+- The log in commit `archived history, not public` has no stamp. That run was before this code commit. It is not a valid measurement.
 - This spike does not ship a product adapter.
 - `pass` in the log is only the conjunction in `TierReport::judge`. It is not a claim that the whole manifest is enforced.
 
@@ -12,7 +12,7 @@ The fixture grants read of `/granted/ok.txt` and sets write to false. Network is
 
 | Item | Value |
 |---|---|
-| Code sha | `ff4969a3cddcd776b2e4807d21ce4984da7c60b8` |
+| Code sha | `archived history, not public` |
 | UTC | `2026-12-05T22:42:48Z` |
 | rustc | `rustc 1.100.1 (20ddd0171 2026-11-25)` |
 | Wasmtime | `wasmtime 48.0.11 (4a166e807 2026-12-04)` |
@@ -92,7 +92,7 @@ This spike does not close these items. The PR thread has no review text for some
 
 ## Commands for this log
 
-- Code commit `ff4969a3cddcd776b2e4807d21ce4984da7c60b8` was already committed.
+- Code commit `archived history, not public` was already committed.
 - `cargo test -p spike-s3-sandbox --test tiers -- --ignored --nocapture` exited 0. 1 passed.
 - The test wrote the log. The worktree was clean except that log file.
 

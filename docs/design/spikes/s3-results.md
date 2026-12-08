@@ -2,7 +2,7 @@
 
 - Status: Measured. This note does not add a decision.
 - The valid log is `../../../spikes/s3-sandbox/logs/tier-results.json`.
-- Stamp code sha `ff4969a3cddcd776b2e4807d21ce4984da7c60b8`. UTC `2026-12-05T22:42:48Z`.
+- Stamp code sha `archived history, not public`. UTC `2026-12-05T22:42:48Z`.
 - The full write-up is `../../changes/spike-s3-sandbox/result.md`.
 - The log does not say the whole manifest is enforced.
 

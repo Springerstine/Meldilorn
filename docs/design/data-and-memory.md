@@ -25,7 +25,7 @@ PRD R-MEM-1 lets a profile choose none, session only, or long-term. Q5 says memo
 | Mode | What is stored | Lifetime |
 |---|---|---|
 | None | Nothing beyond the run record | The run record stays in the audit and profile history. It is not memory. |
-| Session | Notes for the open run | The run deletes them when the run stops. Phase 3 Q24 is a selected option (team pick): "session notes are not saved". Dev Tech Lead logged the batch 1 card at 1:11 PM CST on 2026-12-05. |
+| Session | Notes for the open run | The run deletes them when the run stops. Phase 3 Q24 is a selected option (team pick): "session notes are not saved". Dev Tech Lead logged the batch 1 card at 1:11 PM CT on 2026-12-05. |
 | Long-term | Notes the profile can read on a later run | Until the owner deletes them. |
 
 Phase 3 Q16 (Zachary, 2026-12-05): knowledge-base retrieval is in the first release. The PRD has no requirement id for it. This doc does not invent one. The store sits behind `MemoryPort`. The core does not ship industry documents. "First release" does not say P0 or P1. That gap stays open.
@@ -152,17 +152,17 @@ The gate files are kept off-repo, on the reviewer box only.
 - ADR-0012 accepts SQLite. One file per profile. The one-file-per-install proposal is not the pick.
 - Embedding candidates are in ADR-0017. No weight file is named. No size is claimed. The `bge-small` Hub id is not in the decision.
 - On Delete, the system purges the hidden snapshot and ends the share. The other profile then has no kept row from that share. The source profile's own rows stay unchanged.
-- R-ML2-11: A kept row must carry the receiving profile's owner id (R-AUTH-2), so that R-MEM-3 isolation applies to it. Turn-off and Keep write an audit row. Phase 3 Q7 (Zachary, 2026-12-05) says where the owner id comes from and how a read checks it. See section 4.2. The gate files stay the source of the original open point: Dev Security gate GATE-meldilorn-pr2-fee6b4d.md, sha256 9e93d60a3b3f296b8aab7b5715f6c16e9ceb0a906028bd6aea81a88be805137c. Source: Dev Security gate GATE-meldilorn-PR2-c5cd8c0.md, sha256 59f00c333b5ff659a98525988783adaf78d373a546601bf3df46abfcab9ab285.
-- R-ML2-15: Keep leaves out rows the owner deleted during Pending, and the held state stays owner-only. Source: Dev Security gate GATE-meldilorn-pr2-03ce3e6.md, sha256 486235edb6c3046aa7248bee3f302f78a96e0e8ca44ef4d9b360c660af632e84.
-- R-ML2-16: A dialog close or Esc counts as No answer, never as Cancel. Only an explicit Cancel control restores sharing. Source: Dev Security gate GATE-meldilorn-pr2-03ce3e6.md, sha256 486235edb6c3046aa7248bee3f302f78a96e0e8ca44ef4d9b360c660af632e84.
-- R-ML2-17: A read that is running at the turn-off instant ends or is refused. Each read checks the share state. The state change is atomic, and there is only one terminal answer. Source: Dev Security gate GATE-meldilorn-pr2-03ce3e6.md, sha256 486235edb6c3046aa7248bee3f302f78a96e0e8ca44ef4d9b360c660af632e84.
-- R-ML2-19: Delete names exactly what it purges and never removes source rows. A test asserts that the source rows are unchanged. Source: Dev Security gate GATE-meldilorn-pr2-fee6b4d.md, sha256 9e93d60a3b3f296b8aab7b5715f6c16e9ceb0a906028bd6aea81a88be805137c.
-- R-ML2-20: Exclude the snapshot from every non-owner path (queries, export, diff, search and embedding indexes, backups). Mark it at the storage layer and fail closed. Source: Dev Security gate GATE-meldilorn-pr2-fee6b4d.md, sha256 9e93d60a3b3f296b8aab7b5715f6c16e9ceb0a906028bd6aea81a88be805137c.
-- R-ML2-21: A purge or discard removes the bytes from the live store and every index. Record what stays in SQLite free pages, the WAL and backups. Do not claim a secure erase. Source: Dev Security gate GATE-meldilorn-pr2-fee6b4d.md, sha256 9e93d60a3b3f296b8aab7b5715f6c16e9ceb0a906028bd6aea81a88be805137c.
-- R-ML2-22: Escape the user-controlled profile name in confirm text. Render it as text, not markup. Source: Dev Security gate GATE-meldilorn-pr2-fee6b4d.md, sha256 9e93d60a3b3f296b8aab7b5715f6c16e9ceb0a906028bd6aea81a88be805137c.
-- R-ML2-23: The audit row holds only state, ids and time, never snapshot content. Source: Dev Security gate GATE-meldilorn-pr2-fee6b4d.md, sha256 9e93d60a3b3f296b8aab7b5715f6c16e9ceb0a906028bd6aea81a88be805137c.
-- R-ML2-24: An edit during Pending does not change the snapshot, so on Keep a redacting edit still hands over the old text. The UI says this, and a test covers it. Source: Dev Security gate GATE-meldilorn-pr2-9104366.md, sha256 2cad453e142cd33f9c7c888b01e886a5ac95ea0d0f889ab6da83bd37c7a0c85e.
-- R-ML2-25: If the no-answer audit row is missing, the next open writes it, idempotent by pending id. Source: Dev Security gate GATE-meldilorn-pr2-9104366.md, sha256 2cad453e142cd33f9c7c888b01e886a5ac95ea0d0f889ab6da83bd37c7a0c85e.
+- R-ML2-11: A kept row must carry the receiving profile's owner id (R-AUTH-2), so that R-MEM-3 isolation applies to it. Turn-off and Keep write an audit row. Phase 3 Q7 (Zachary, 2026-12-05) says where the owner id comes from and how a read checks it. See section 4.2. The original open point is internal review, not public.
+- R-ML2-15: Keep leaves out rows the owner deleted during Pending, and the held state stays owner-only. Source: internal review, not public.
+- R-ML2-16: A dialog close or Esc counts as No answer, never as Cancel. Only an explicit Cancel control restores sharing. Source: internal review, not public.
+- R-ML2-17: A read that is running at the turn-off instant ends or is refused. Each read checks the share state. The state change is atomic, and there is only one terminal answer. Source: internal review, not public.
+- R-ML2-19: Delete names exactly what it purges and never removes source rows. A test asserts that the source rows are unchanged. Source: internal review, not public.
+- R-ML2-20: Exclude the snapshot from every non-owner path (queries, export, diff, search and embedding indexes, backups). Mark it at the storage layer and fail closed. Source: internal review, not public.
+- R-ML2-21: A purge or discard removes the bytes from the live store and every index. Record what stays in SQLite free pages, the WAL and backups. Do not claim a secure erase. Source: internal review, not public.
+- R-ML2-22: Escape the user-controlled profile name in confirm text. Render it as text, not markup. Source: internal review, not public.
+- R-ML2-23: The audit row holds only state, ids and time, never snapshot content. Source: internal review, not public.
+- R-ML2-24: An edit during Pending does not change the snapshot, so on Keep a redacting edit still hands over the old text. The UI says this, and a test covers it. Source: internal review, not public.
+- R-ML2-25: If the no-answer audit row is missing, the next open writes it, idempotent by pending id. Source: internal review, not public.
 
 ## 9. Architecture lesson
 

@@ -2,7 +2,7 @@
 
 ## Why
 
-Spike S2 compared a tiny screen. It did not build the graph or the diff. ADR-0007 names that harder screen. **Selected option (not the team pick).** The card text is "Decide after the graph test". The card was answered at 5:22:55 PM CST on Nov 29, 2026. Team detail (Dev Tech Lead summary): "Decide after the graph and diff screen test in both."
+Spike S2 compared a tiny screen. It did not build the graph or the diff. ADR-0007 names that harder screen. **Selected option (not the team pick).** The card text is "Decide after the graph test". The card was answered at 5:22:55 PM CT on Nov 29, 2026. Team detail (Dev Tech Lead summary): "Decide after the graph and diff screen test in both."
 
 ## Where the spike lives
 
@@ -10,7 +10,7 @@ The code is `../../../spikes/s2b/`. The measured result is `../../design/spikes/
 
 ## What changes
 
-This folder does not change the product. The spike in `../../../spikes/s2b/` builds the same graph view, the same diff view, and a basic accessibility check in both frameworks. **Selected option (team-pick status not recorded).** The card text is "Keep the accessibility check in the graph and diff test." The card was answered at 5:33:09 PM CST on Nov 29, 2026. The check stays in that test. It is not a separate spike. The later spike records repeated cold builds and warm builds. It keeps the logs. It records optimized wasm sizes so the numbers can be compared.
+This folder does not change the product. The spike in `../../../spikes/s2b/` builds the same graph view, the same diff view, and a basic accessibility check in both frameworks. **Selected option (team-pick status not recorded).** The card text is "Keep the accessibility check in the graph and diff test." The card was answered at 5:33:09 PM CT on Nov 29, 2026. The check stays in that test. It is not a separate spike. The later spike records repeated cold builds and warm builds. It keeps the logs. It records optimized wasm sizes so the numbers can be compared.
 
 ## Capabilities
 

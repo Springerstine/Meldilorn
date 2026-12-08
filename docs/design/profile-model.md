@@ -95,7 +95,7 @@ The resolver reads ranges and writes pins. It refuses a pin it cannot hash. A la
 ### 4.8 Errors
 
 - A schema error names the field.
-- Phase 3 Q23 is a selected option (team pick). An outside edit stops at save. The choices are "Keep mine", "Keep theirs", and "Save as copy". There is no auto-merge yet. Dev Tech Lead logged this batch 1 card at 1:11 PM CST on 2026-12-05. The same log note covers phase 3 Q24. The simple UI does not say "merge conflict" without those labels. These labels are not the sharing-dialog labels in phase 3 Q9.
+- Phase 3 Q23 is a selected option (team pick). An outside edit stops at save. The choices are "Keep mine", "Keep theirs", and "Save as copy". There is no auto-merge yet. Dev Tech Lead logged this batch 1 card at 1:11 PM CT on 2026-12-05. The same log note covers phase 3 Q24. The simple UI does not say "merge conflict" without those labels. These labels are not the sharing-dialog labels in phase 3 Q9.
 - A missing lock pin blocks a run that asks for reproducibility. The UI offers a resolve action.
 
 ## 5. Alternatives considered

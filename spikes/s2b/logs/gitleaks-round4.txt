@@ -1,6 +1,6 @@
-head_sha=9eb2c9f829a1a65df98c75e5dc65558a8d0e5f37
+head_sha=archived history, not public
 date_utc=2026-12-01T01:11:16Z
-COMMAND: /tmp/s2b-bin/gitleaks detect --source . --redact --log-opts=04e721b019e15a687e065684d43cef7433250415..HEAD
+COMMAND: gitleaks detect --source . --redact --log-opts=archived-history..HEAD
 
     ○
     │╲

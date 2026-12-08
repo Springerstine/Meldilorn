@@ -117,7 +117,7 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 ### P3-5. Local model clients
 
 - Scope: Ollama and llama.cpp (R-MDL-1). Sources: https://ollama.com/ and https://github.com/ggml-org/llama.cpp. A profile that uses only local models starts with no network (R-OFF-1, R-NFR-1). The listen address stays localhost (R-NFR-2).
-- ADR-0017 records two roles only. Choose the LLM after the 16 GB test. This slice does not name a weight file and does not set a size. Named models in that ADR are team candidates, not decided.
+- The selected option in ADR-0017 is "Record roles only, pick model after test". Team detail, Dev Tech Lead wording, not the card answer: a Laya-type classifier and orchestrator, and a lightweight open-source LLM. Choose that LLM after the 16 GB CPU-only test. This slice does not name a weight file and does not set a size. Named models in that ADR are Team detail.
 - Exit test: a fake local server answers one request with the network to other hosts blocked. A missing fallback follows R-MDL-6.
 - Carries closed: none of the sharing gate.
 
@@ -130,7 +130,7 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 ### P3-7. Built-in trust verifier
 
 - Scope: `TrustPort` before a plug-in load. The built-in verifier. Offline checks. Revoke. A verifier switch asks the owner (R-SAFE-15 through R-SAFE-21, R-SAFE-9).
-- ADR-0015 stays ACCEPTED. The selected option (card t916s4947, 3:16 PM CST) is "Hybrid Ed25519 + ML-DSA-65, both required". The envelope design is OPEN. Owner: Dev Security. That open item blocks any signing code. The ML-DSA crate vet is team detail and also blocks that code. Phase 3 Q12 is a selected option (team pick): revoke at once.
+- ADR-0015 stays ACCEPTED. The selected option (card t916s4947, 3:16 PM CT) is "Hybrid Ed25519 + ML-DSA-65, both required". The envelope design is OPEN. Owner: Dev Security. That open item blocks any signing code. The ML-DSA crate vet is team detail and also blocks that code. Phase 3 Q12 is a selected option (team pick): revoke at once.
 - Exit test: the matching rows in `security-and-sandboxing.md` section 6, after the ADR.
 - Carries closed: none of the sharing gate.
 
@@ -172,7 +172,7 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 
 - Scope: the PRD P2 list. Contributor docs, the module test kit (R-MOD-5), the license files, a Dev Security pass, and Zachary's explicit OK.
 - Checklist additions (Zachary, 2026-12-05):
-  - Phase 3 Q1 is a selected option. At 9:40 AM CST he selected card t903s4851. At 9:41 AM CST he selected card t904s4860. The 9:41 AM selected option is "Publish when the repo goes public". That answer wins. Reserve `meldi` and `meldilorn` when the repo goes public. Do not reserve them before that. The crates.io policy forbids a package that exists only to reserve a name (https://crates.io/policies). This plan reads the launch step as publishing the real crates. An empty placeholder would still conflict with that policy.
+  - Phase 3 Q1 is a selected option. On 2026-12-05 he answered two cards. One card was at 9:39:53 AM CT. One card was at 9:40:44 AM CT. The 9:40:44 AM CT card wins. Its quote is "Publish when the repo goes public". team-pick status is not recorded in this repo. Reserve `meldi` and `meldilorn` when the repo goes public. Do not reserve them before that. The crates.io policy forbids a package that exists only to reserve a name (https://crates.io/policies). This plan reads the launch step as publishing the real crates. An empty placeholder would still conflict with that policy.
   - Phase 3 Q2: team knockout search only. Search USPTO and the web for "Meldilorn" and "meldi" in software. No lawyer clearance.
 - This slice is not blocked on whether to reserve the names. This plan does not publish crates. The license legal-review line in `../README.md` is a different topic from Q2. It stays.
 - Exit test: the P2 list in PRD section 7 is checked off only after those gates.
@@ -195,7 +195,7 @@ Rows Q2, Q3, Q4, Q6, Q8, Q10, Q12, Q13, Q14, Q16, Q17, Q18, Q19, Q20, Q22, Q25, 
 
 | # | Label | Answer | Record |
 |---|---|---|---|
-| Q1 | Selected option | At 9:40 AM CST on 2026-12-05 he selected card t903s4851. At 9:41 AM CST he selected card t904s4860. The 9:41 AM selected option is "Publish when the repo goes public". That answer wins. team-pick status not recorded in this repo. | P3-13 |
+| Q1 | Selected option | On 2026-12-05 he answered two cards. One card was at 9:39:53 AM CT. One card was at 9:40:44 AM CT. The 9:40:44 AM CT card wins. Its quote is "Publish when the repo goes public". team-pick status is not recorded in this repo. | P3-13 |
 | Q2 | Selected option (team pick) | Knockout search only (USPTO and the web) for "Meldilorn" and "meldi" in software. No lawyer clearance. | P3-13 |
 | Q3 | Selected option (team pick) | Strict JSON. Codec behind a port. | ADR-0012. Unblocks P3-2. |
 | Q4 | Selected option (team pick) | Grow `app/` into the one product workspace. One lock. `meldi-core` first. No Tauri dependency in kernel crates. Spikes stay apart. This is not November Q4. | ADR-0013. Crates are not added here. |
@@ -207,16 +207,16 @@ Rows Q2, Q3, Q4, Q6, Q8, Q10, Q12, Q13, Q14, Q16, Q17, Q18, Q19, Q20, Q22, Q25, 
 | Q8 | Team detail, OPEN | The allow-list and the bidi list. Owner: Dev Security. | Not written. |
 | Q9 | Selected option (team pick) | Labels "Give a copy", "End with no copy", "Turn sharing back on", "Decide later". No second confirm. | Test 8. |
 | Q10 | Selected option (team pick) | Accept the ADR-0011 agent design list. | Unblocks P3-9. |
-| Q11 | Own words | 2026-12-05, 1:20:14 PM CST: "Pick the X25519MLKEM768 hybrid post quantum algorithm for signing". `X25519MLKEM768` is a key exchange. It cannot sign. | Not a signature algorithm. |
-| Q11 | Selected option (not the team pick) | Card t916s4947, "Confirm two Meldilorn records". Shown at 1:58:13 PM CST on 2026-12-05. Answered at 3:16 PM CST. "Hybrid Ed25519 + ML-DSA-65, both required". The team pick was Ed25519 minisign only. | ADR-0015. Stays ACCEPTED. |
+| Q11 | Own words | 2026-12-05, 1:20:14 PM CT: "Pick the X25519MLKEM768 hybrid post quantum algorithm for signing". `X25519MLKEM768` is a key exchange. It cannot sign. | Not a signature algorithm. |
+| Q11 | Selected option (not the team pick) | Card t916s4947, "Confirm two Meldilorn records". Shown at 1:58:13 PM CT on 2026-12-05. Answered at 3:16 PM CT. "Hybrid Ed25519 + ML-DSA-65, both required". The team pick was Ed25519 minisign only. | ADR-0015. Stays ACCEPTED. |
 | Q11 | Team detail | Key-set, encrypted backup, key ids, and crate vet. `X25519MLKEM768` is a key exchange. It cannot sign. The team applies it to TLS only. | ADR-0015 |
 | Q11 | Team detail, OPEN | The envelope design. Owner: Dev Security. It blocks any signing code. | ADR-0015 |
 | Q12 | Selected option (team pick) | Revoke at once. One audit row. | Security design. |
 | Q13 | Selected option (team pick) | MCP for tools. JSON-RPC 2.0 over stdio for other types. No protocol code in phase 3. | ADR-0016. P3-11 does not add that code. |
 | Q14 | Selected option (team pick) | `schemars` 1.x at build and test time on a local machine. Committed schemas. Drift test. Pinned version. | ADR-0016. Fit is [UNVERIFIED]. |
-| Q15 | Own words | 2026-12-05, 1:23:59 PM CST: "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm" | ADR-0017 |
-| Q15 | Selected option (not the team pick) | Card t916s4947, "Confirm two Meldilorn records". Shown at 1:58:13 PM CST on 2026-12-05. Answered at 3:16 PM CST. "Record roles only, pick model after test". The team pick was Qwen3-4B as the default model. The team text says "default candidate". | ADR-0017 |
-| Q15 | Team detail | Qwen3-4B, Qwen2.5-1.5B, Q4_K_M, and Apache-2.0. Not decided. | ADR-0017 section "Team candidates, not decided" |
+| Q15 | Own words | 2026-12-05, 1:23:59 PM CT: "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm" | ADR-0017 |
+| Q15 | Selected option (not the team pick) | "Record roles only, pick model after test". | ADR-0017 |
+| Q15 | Team detail | Dev Tech Lead wording, not the card answer: a Laya-type classifier and orchestrator, and a lightweight open-source LLM. Choose that LLM after the 16 GB CPU-only test. Qwen3-4B, Qwen2.5-1.5B, Qwen3-8B, Q4_K_M, and Apache-2.0. He did not choose these names. | ADR-0017 section "Team detail" |
 | Q16 | Selected option (team pick) | Retrieval is in the first release. | No requirement id. P0 versus P1 is not said. |
 | Q17 | Selected option (team pick) | `nomic-embed-text-v1.5` candidate. `bge-small` fallback. Store the model id. | ADR-0017. Hub id for the fallback is not named. |
 | Q18 | Selected option (team pick) | Manifest amendments. A manifest is a request, not a grant. | Security design. |
@@ -224,10 +224,10 @@ Rows Q2, Q3, Q4, Q6, Q8, Q10, Q12, Q13, Q14, Q16, Q17, Q18, Q19, Q20, Q22, Q25, 
 | Q19 | Selected option (team pick) | Run `cargo-cyclonedx`, `cargo audit`, and `cargo deny` on a local machine. Syft later if images ship. GitHub Actions is not a gate. | Security design. |
 | Q20 | Selected option (team pick) | Self-host command is the core binary on loopback. | P3-12. The exit test includes the listen gate. |
 | Q21 | Selected option (not the team pick) | "write an ADR now for one owner-set private address" | ADR-0014 |
-| Q21 | Team detail | Refuse `0.0.0.0`, `::`, and empty. Auth is required. TLS uses `X25519MLKEM768`. No vendor overlay. IP literal only. No hostname. No DNS lookup. Normalize `::ffff:a.b.c.d` to IPv4 before the range check. Allow loopback, RFC 1918, 169.254.0.0/16, `fc00::/7`, and `fe80::/10` with a scope id. Refuse 100.64.0.0/10, multicast, unspecified, and every public address. A port-forward can expose a private address. Dev Security covers that in the auth design. | ADR-0014. Build later. |
+| Q21 | Team detail | Refuse `0.0.0.0`, `::`, and empty. Auth is required. TLS is 1.3 only. `X25519MLKEM768` (IANA `0x11EC`) is required on endpoints we control. Clients offer it first. There is no silent classical-only fallback. A third-party fallback is logged and flagged to Zachary. The AEAD is AES-256-GCM or ChaCha20-Poly1305. The hash is SHA-384, SHA-512, or SHA-3. `X25519MLKEM768` is a key exchange. It cannot sign (RFC 10024). These TLS sentences are Team detail. No vendor overlay. IP literal only. No hostname. No DNS lookup. Normalize `::ffff:a.b.c.d` to IPv4 before the range check. Allow loopback, RFC 1918, 169.254.0.0/16, `fc00::/7`, and `fe80::/10` with a scope id. Refuse 100.64.0.0/10, multicast, unspecified, and every public address. A port-forward can expose a private address. Dev Security covers that in the auth design. | ADR-0014. Build later. |
 | Q22 | Selected option (team pick) | Closed versioned plain-language dictionary. "Show the text change" in advanced mode. | Word list is not written. |
-| Q23 | Selected option (team pick) | Keep mine / Keep theirs / Save as copy. No auto-merge. Batch 1 card answer. Dev Tech Lead logged it at 1:11 PM CST on 2026-12-05. Same log note as Q24. | Profile model. Not the November shell question. |
-| Q24 | Selected option (team pick) | "session notes are not saved". Batch 1 card answer. Dev Tech Lead logged it at 1:11 PM CST on 2026-12-05. | Data and memory. |
+| Q23 | Selected option (team pick) | Keep mine / Keep theirs / Save as copy. No auto-merge. Batch 1 card answer. Dev Tech Lead logged it at 1:11 PM CT on 2026-12-05. Same log note as Q24. | Profile model. Not the November shell question. |
+| Q24 | Selected option (team pick) | "session notes are not saved". Batch 1 card answer. Dev Tech Lead logged it at 1:11 PM CT on 2026-12-05. | Data and memory. |
 | Q25 | Selected option (team pick) | Updates are optional and manual. No startup check. No Tauri updater. | Deployment. |
 | Q26 | Selected option (team pick) | Replay is test-only with fake models. | Product replay waits for an ADR. |
 | Q27 | Selected option (team pick) | S1b is next. Do not start it in this change. | Separate PR later. |

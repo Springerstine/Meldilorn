@@ -59,5 +59,6 @@ run_to cargo-deny-workspace "$DENY" check advisories licenses sources
   echo "EXIT:$code" | tee -a "$ROOT/$LOG/cargo-deny-s2b.txt" "$ROOT/$OUT"
   exit "$code"
 )
-run_to gitleaks-range "$LEAKS" detect --source . --redact --log-opts="04e721b019e15a687e065684d43cef7433250415..HEAD"
+# The old range base is archived history, not public.
+run_to gitleaks-range "$LEAKS" detect --source . --redact --log-opts="f86f94202be4fdf4d6ef1f6b6e100532a2c79f90..HEAD"
 echo "supply-check done" | tee -a "$OUT"

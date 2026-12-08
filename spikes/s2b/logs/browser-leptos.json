@@ -2,7 +2,7 @@
   "origin": "http://127.0.0.1:34219",
   "chrome": "/usr/bin/google-chrome",
   "dist": "spikes/s2b/leptos-app/dist",
-  "headSha": "2f48ab83ff0c2c7ddde1b20aa24d43de8c709387",
+  "headSha": "archived history, not public",
   "sandbox": "Chrome --no-sandbox is for these local headless pages only.",
   "gpuFrameTime": "not measured. Chrome launched with --disable-gpu. No GPU frame timer ran.",
   "screenReader": "not measured. This script does not drive a screen reader.",
