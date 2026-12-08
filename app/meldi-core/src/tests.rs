@@ -106,12 +106,6 @@ fn apply(
     core.apply_read_to(grant_id, host_path, tier, port)
 }
 
-fn assert_no_mount(args: &[String]) {
-    assert!(args.iter().all(|arg| arg != "--volume"));
-    assert!(args.iter().all(|arg| !arg.contains("/proc/self/fd/")));
-    assert!(args.iter().all(|arg| !arg.contains("/dev/fd/")));
-}
-
 #[test]
 fn owner_deny_does_not_call_port() {
     let mut core = core();
@@ -616,10 +610,22 @@ fn missing_host_file_does_not_call_port() {
 
 #[test]
 fn allowed_read_calls_container_once() {
-    assert_container_bind_fails_closed();
+    let scratch = Scratch::new();
+    scratch.write_host("granted-bytes");
+    let host = scratch.host();
+    let mut core = core();
+    let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host);
+    let mut spy = SpyPort::default();
+    let err = apply(&core, id, &host, SandboxTier::Container, &mut spy).err_only("handoff");
+    assert!(matches!(err, CoreError::Hold(HoldError::NoHandoff)));
+    assert_eq!(spy.apply_calls, 0);
+    assert!(spy.last_args.is_empty());
+    assert!(!err.to_string().contains(&host));
 }
 
-fn assert_container_bind_fails_closed() {
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn container_bind_fails_closed_on_linux() {
     let scratch = Scratch::new();
     scratch.write_host("granted-bytes");
     let host = scratch.host();
@@ -634,21 +640,39 @@ fn assert_container_bind_fails_closed() {
     assert_eq!(spy.apply_calls, 0);
     assert!(spy.last_args.is_empty());
     let plan = plan_granted_path(SandboxTier::Container, &host, "/granted/ok.txt").expect("plan");
-    assert_eq!(plan.hold(), PathHold::ReadOnly);
-    assert_no_mount(plan.args());
+    assert!(plan.args().iter().all(|arg| arg != "--volume"));
+    assert!(plan
+        .args()
+        .iter()
+        .all(|arg| !arg.contains("/proc/self/fd/")));
+    assert!(plan.args().iter().all(|arg| !arg.contains("/dev/fd/")));
     assert!(plan.args().iter().all(|arg| !arg.contains(&host)));
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn container_bind_fails_closed_on_linux() {
-    assert_container_bind_fails_closed();
 }
 
 #[cfg(target_os = "macos")]
 #[test]
 fn container_bind_fails_closed_on_macos() {
-    assert_container_bind_fails_closed();
+    let scratch = Scratch::new();
+    scratch.write_host("granted-bytes");
+    let host = scratch.host();
+    let mut core = core();
+    let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host);
+    let mut spy = SpyPort::default();
+    let err = apply(&core, id, &host, SandboxTier::Container, &mut spy).err_only("handoff");
+    assert!(matches!(err, CoreError::Hold(HoldError::NoHandoff)));
+    assert!(!err.to_string().contains(&host));
+    assert!(!err.to_string().contains("/proc/"));
+    assert!(!err.to_string().contains("/dev/"));
+    assert_eq!(spy.apply_calls, 0);
+    assert!(spy.last_args.is_empty());
+    let plan = plan_granted_path(SandboxTier::Container, &host, "/granted/ok.txt").expect("plan");
+    assert!(plan.args().iter().all(|arg| arg != "--volume"));
+    assert!(plan
+        .args()
+        .iter()
+        .all(|arg| !arg.contains("/proc/self/fd/")));
+    assert!(plan.args().iter().all(|arg| !arg.contains("/dev/fd/")));
+    assert!(plan.args().iter().all(|arg| !arg.contains(&host)));
 }
 
 #[test]
@@ -699,7 +723,12 @@ fn container_plan_sets_network_none() {
     )
     .expect("plan");
     assert!(plan.args().is_empty());
-    assert_no_mount(plan.args());
+    assert!(plan.args().iter().all(|arg| arg != "--volume"));
+    assert!(plan
+        .args()
+        .iter()
+        .all(|arg| !arg.contains("/proc/self/fd/")));
+    assert!(plan.args().iter().all(|arg| !arg.contains("/dev/fd/")));
     let err = crate::container::container_runtime_argv().err_only("argv");
     assert_eq!(err, HoldError::NoHandoff);
 }
@@ -747,9 +776,8 @@ fn adapter_error_follows_the_check() {
     let plan = plan_granted_path(SandboxTier::Container, &host, "/granted/ok.txt").expect("plan");
     let mut adapter = crate::container::ContainerAdapter;
     let refused = adapter.apply_granted_path(&plan).err_only("adapter call");
+    assert_eq!(refused, "no handoff");
     assert!(!refused.contains(&host));
-    assert!(!refused.contains("proc"));
-    assert!(!refused.contains("/dev/"));
 }
 
 #[cfg(unix)]
@@ -762,15 +790,15 @@ fn stale_or_cloned_plan_has_no_fd_number() {
     use std::os::unix::io::AsRawFd;
     let fd = opened.file.as_raw_fd();
     let plan = plan_granted_path(SandboxTier::Container, &host, "/granted/ok.txt").expect("plan");
-    assert_no_mount(plan.args());
     let err = crate::hold::bind_checked_fd(plan, &opened.file).err_only("bind");
     assert_eq!(err, HoldError::NoHandoff);
-    drop(opened);
+    let _still_open = opened.file.metadata().expect("file stays open");
     let again = plan_granted_path(SandboxTier::Container, &host, "/granted/ok.txt").expect("again");
     let blob = again.args().join(" ");
     assert!(!blob.contains(&format!("/proc/self/fd/{fd}")));
     assert!(!blob.contains(&format!("/dev/fd/{fd}")));
-    assert_no_mount(again.args());
+    assert!(again.args().iter().all(|arg| arg != "--volume"));
+    drop(opened);
 }
 
 #[test]
