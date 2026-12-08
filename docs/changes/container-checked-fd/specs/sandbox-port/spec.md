@@ -79,13 +79,13 @@ WHEN the tier is the container, THE SYSTEM SHALL NOT call `SandboxPort` with a m
 
 ### Requirement: The canonical path matches the walked path
 
-WHEN the canonical path is outside the grant root OR the canonical path is not the walked path, THE SYSTEM SHALL return `CanonicalPathOutside` AND SHALL leave the apply count at 0. The post-open checks still read the file type, refuse `nlink` greater than 1, and compare dev and inode. A case-only mismatch on a case-insensitive file system fails closed. A symlink loop is not this result. `canonicalize` fails. The I/O map returns `HostFileUnreadable`. This crate does not map ELOOP to its own error. The parent-symlink branch compares the canonicalize result. It does not drop that result. The inode seam is test-only.
+WHEN the canonical path is outside the grant root OR the canonical path is not the walked path, THE SYSTEM SHALL return `CanonicalPathOutside` AND SHALL leave the apply count at 0. The post-open checks still read the file type, refuse `nlink` greater than 1, and compare dev and inode. A case-only mismatch on a case-insensitive file system fails closed. A symlink loop is not this result. `canonicalize` fails. The I/O map returns `HostFileUnreadable`. This crate does not map ELOOP to its own error. The parent-symlink branch SHALL compare the canonicalize result. It SHALL NOT drop that result. The inode seam SHALL stay test-only.
 
-#### Scenario: Canonical compare
+#### Scenario: Prefix, root, and case
 
 - WHEN `canonical_matches` compares `/a/bc` with grant root `/a/b`
 - AND WHEN it compares the root with the root
-- AND WHEN the path differs only by case
+- AND WHEN the canonical path differs only by case
 - THEN `canonical_prefix_and_root_do_not_match` passes
 - AND `case_only_mismatch_fails_closed` passes
 - AND each compare returns false
@@ -122,3 +122,11 @@ WHEN the approval is allow AND the tier is the container AND the host file is a 
 ### Requirement: The container volume uses the checked fd
 
 The round-1 text said the volume source is the checked fd and the apply count is 1. Binding fails closed until a proven handoff exists.
+
+### Requirement: Canonical prefix, root, and case
+
+This ADDED row was folded into the MODIFIED requirement "The canonical path matches the walked path". That MODIFIED block keeps the full text. This row is not a mount.
+
+### Requirement: No ELOOP variant
+
+This ADDED row was folded into the MODIFIED requirement "The canonical path matches the walked path". That MODIFIED block keeps the ELOOP sentences. This row is not a mount.

@@ -83,6 +83,7 @@ Dev Tech Lead wording, not the card answer: a Laya-type classifier and orchestra
 - Qwen3-4B. Quantization label Q4_K_M. https://huggingface.co/Qwen/Qwen3-4B. The Hub card checked for the first draft reported Apache-2.0. That license note is Team detail.
 - Qwen2.5-1.5B. https://huggingface.co/Qwen/Qwen2.5-1.5B. The same draft reported Apache-2.0. That license note is Team detail.
 - Qwen3-8B was on the same draft list. https://huggingface.co/Qwen/Qwen3-8B. He did not choose that name.
+- Qwen4: named by Zachary. Verified 2026-12-08: the only open model is Qwen/Qwen4-35B-A3B (35B total, 3B active, Apache-2.0, 1,048,576-token context, HF createdAt 2026-12-03). Smallest quant found is third-party unsloth UD-IQ1_S at 21.3 GB. Does not fit the 16 GB CPU-only target, so it is not a test candidate. Sources: https://github.com/QwenLM/Qwen4, https://huggingface.co/Qwen/Qwen4-35B-A3B.
 
 Q4_K_M is a quantization label. It is not a file name. He did not choose it.
 
@@ -92,7 +93,7 @@ Q4_K_M is a quantization label. It is not a file name. He did not choose it.
 
 **Selected option (not the team pick), Q15:** "Record roles only, pick model after test".
 
-**Team detail, Q15:** Dev Tech Lead wording, not the card answer: a Laya-type classifier and orchestrator, and a lightweight open-source LLM. Choose that LLM after the 16 GB CPU-only test. Qwen3-4B, Qwen2.5-1.5B, Qwen3-8B, Q4_K_M, and Apache-2.0. He did not choose these names.
+**Team detail, Q15:** Dev Tech Lead wording, not the card answer: a Laya-type classifier and orchestrator, and a lightweight open-source LLM. Choose that LLM after the 16 GB CPU-only test. Qwen3-4B, Qwen2.5-1.5B, Qwen3-8B, Q4_K_M, and Apache-2.0. He did not choose these names. Qwen4: named by Zachary. Verified 2026-12-08: the only open model is Qwen/Qwen4-35B-A3B (35B total, 3B active, Apache-2.0, 1,048,576-token context, HF createdAt 2026-12-03). Smallest quant found is third-party unsloth UD-IQ1_S at 21.3 GB. Does not fit the 16 GB CPU-only target, so it is not a test candidate. Sources: https://github.com/QwenLM/Qwen4, https://huggingface.co/Qwen/Qwen4-35B-A3B. Names stay team detail. They are not the default pick.
 
 **Selected option (team pick), Q17:** `nomic-embed-text-v1.5` is the default candidate. `bge-small` is the fallback. Run a network-off bake-off on the owner's docs. Store the model id with the vectors.
 
