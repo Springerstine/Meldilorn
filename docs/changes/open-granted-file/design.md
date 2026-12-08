@@ -22,7 +22,7 @@ flowchart TD
 
 ### 4.2 Components and responsibilities
 
-`meldi-core` keeps the grant check. The core stores each read approval. `apply_read` takes the grant id, the host path, and the tier. The caller does not pass the approval into `apply_read`.
+`meldi-core` keeps the grant check. The core stores each read approval. `record_read` is `pub(crate)`. Only this crate can store an Allow record. `apply_read` takes the grant id, the host path, and the tier. The caller does not pass the approval into `apply_read`.
 
 `apply_write` still takes `Approval`. This slice has no writable mount. That call still leaves the port uncalled.
 
@@ -34,25 +34,27 @@ The stored host file is the only approved mount source. `host_path` must equal t
 
 When the hold is read-only, the core reads the file type. A directory is refused. The core canonicalizes the path. The grant directory is the parent of the approved host file.
 
-A symlink whose target is outside that directory returns `SymlinkLeavesGrant`. A symlink whose target stays in that directory and is not the granted file returns `CanonicalPathOutside`. A missing file returns `HostFileMissing`. Each of those leaves the port uncalled.
+A symlink whose target is outside that directory returns `SymlinkLeavesGrant`. A symlink whose target stays in that directory and is not the granted file returns `SymlinkInsideGrant`. A missing file returns `HostFileMissing`. A FIFO, a socket, and a device return `HostNotAFile`. A regular file with `nlink` greater than 1 returns `HostHasHardLink`, because another name can change the same bytes. Each of those leaves the port uncalled.
 
-A regular file whose canonical path is the approved path is opened read-only. On Linux the open sets `O_NOFOLLOW` (`0400000` octal in glibc `bits/fcntl-linux.h`). The core then calls `SandboxPort` once.
+A regular file whose canonical path is the approved path is opened read-only. On Linux the open sets `O_NOFOLLOW` (`0400000` octal) and `O_NONBLOCK` (`04000` octal) from glibc `bits/fcntl-linux.h`. `O_NONBLOCK` makes a FIFO open return at once. The core then calls `SandboxPort` once.
+
+Supported platforms: Linux full (`O_NOFOLLOW` plus dev and inode). macOS: inode check only, no `O_NOFOLLOW`. Windows: not supported or verified.
 
 A Wasmtime CLI hold still returns `HoldNotReadOnly` before the file check. The port stays uncalled. This slice does not run Wasmtime.
 
 ### 4.4 Data and state
 
-The core keeps a map from `GrantId` to the approval, the manifest file path, and the host file. Ids start at 1. An unknown id returns `UnknownGrant`.
+The core keeps a map from `GrantId` to the approval, the manifest file path, and the host file. Ids start at 1. An unknown id returns `UnknownGrant`. A full id counter returns `GrantIdsExhausted`. The core does not panic.
 
 The open returns `OpenedGrant`. It holds the plan and the file. The file is open for read. It is not open for write.
 
 ### 4.5 Error handling
 
-A deny returns `CoreError::Deny`. A bad path returns `BadPath`. A different host path returns `HostPathNotApproved`. A directory returns `HostIsDirectory`. A missing file returns `HostFileMissing`. A symlink that leaves the grant returns `SymlinkLeavesGrant`. Any other canonical mismatch returns `CanonicalPathOutside`. A Wasmtime CLI hold returns `HoldNotReadOnly`. Each of those paths leaves the port uncalled.
+A deny returns `CoreError::Deny`. A bad path returns `BadPath`. A different host path returns `HostPathNotApproved`. A directory returns `HostIsDirectory`. A missing file returns `HostFileMissing`. A symlink that leaves the grant returns `SymlinkLeavesGrant`. A symlink inside the grant returns `SymlinkInsideGrant`. A non-regular file returns `HostNotAFile`. An extra hard link returns `HostHasHardLink`. A full id counter returns `GrantIdsExhausted`. A canonical path that is not the granted file, and is not one of those symlink results, returns `CanonicalPathOutside`. A Wasmtime CLI hold returns `HoldNotReadOnly`. Each of those paths leaves the port uncalled.
 
 ### 4.6 Security and privacy
 
-The approval record lives on the core. A caller of `apply_read` cannot flip a stored deny.
+The approval record lives on the core. `record_read` is crate-private, so an outside caller cannot store Allow. A caller of `apply_read` cannot flip a stored deny.
 
 The file check runs before `SandboxPort`. The container hold stays read-only. The mount is one file.
 
@@ -98,7 +100,11 @@ Plain summary: deny socket calls and allow every other call.
 | A stored deny leaves the port uncalled | `owner_deny_does_not_call_port` |
 | Approval is per grant id | `approvals_are_per_grant` |
 | A symlink that leaves the grant leaves the port uncalled | `symlink_outside_grant_does_not_call_port` |
-| A canonical path outside the granted file leaves the port uncalled | `canonical_path_outside_file_does_not_call_port` |
+| A symlink inside the grant leaves the port uncalled | `symlink_inside_grant_does_not_call_port` |
+| A full grant id counter returns an error | `grant_id_space_returns_an_error` |
+| Only this crate can store an Allow record | `only_the_crate_can_store_an_allow_record` |
+| A hard link leaves the port uncalled | `hard_link_does_not_call_port` |
+| A FIFO, a socket, and a device leave the port uncalled | `fifo_socket_and_device_are_not_a_file` |
 | A missing host file leaves the port uncalled | `missing_host_file_does_not_call_port` |
 | A real directory leaves the port uncalled | `real_directory_does_not_call_port` |
 | An allowed read opens the file and calls the port once | `allowed_read_calls_container_once` |
@@ -113,7 +119,7 @@ This slice stays in `meldi-core`. The shell and the page do not call it yet. Arc
 
 ## 8. Risks
 
-A check then an open can race. `O_NOFOLLOW` refuses a symlink that appears at the final component before the open. The core does not claim that race is closed for a parent directory. The seccomp loopback block waits for the host base profile.
+A check then an open can race. `O_NOFOLLOW` refuses a symlink that appears at the final component before the open. The parent-directory race stays open. These follow-ups stay open: P3-1 / PR3-3 (the first slice that starts a real container must pass the checked fd or re-check the path in the same call; until then that slice is not fit), the parent-directory race (`openat2` / `RESOLVE_BENEATH` and a swap test), `apply_write` Approval (PR3-5), seccomp and the loopback block (PR2-4), and a live container run.
 
 ## 9. Architecture lesson
 

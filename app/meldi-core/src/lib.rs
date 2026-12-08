@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Core grant check and granted-path hold.
-//! The core stores the read approval. `apply_read` takes a grant id.
+//! The core stores the read approval. `record_read` is crate-private.
+//! `apply_read` takes a grant id.
 //! The core canonicalizes the host file and opens that regular file.
 //! Then it calls `SandboxPort` for a read-only hold.
 //! A Wasmtime CLI hold is `PathHold::NotReadOnly`. The core returns that error

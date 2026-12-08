@@ -80,6 +80,7 @@ fn core() -> Core {
 
 fn record(core: &mut Core, approval: Approval, file_path: &str, host_path: &str) -> GrantId {
     core.record_read(approval, file_path, host_path)
+        .expect("grant id")
 }
 
 fn apply(
@@ -394,7 +395,7 @@ fn symlink_outside_grant_does_not_call_port() {
 
 #[cfg(unix)]
 #[test]
-fn canonical_path_outside_file_does_not_call_port() {
+fn symlink_inside_grant_does_not_call_port() {
     let scratch = Scratch::new();
     let sibling = scratch.path("grant/other.txt");
     write_file(&sibling, "other");
@@ -404,9 +405,82 @@ fn canonical_path_outside_file_does_not_call_port() {
     let mut core = core();
     let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host_text);
     let mut spy = SpyPort::default();
-    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).expect_err("canon");
-    assert!(matches!(err, CoreError::CanonicalPathOutside));
+    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).expect_err("inside");
+    assert!(matches!(err, CoreError::SymlinkInsideGrant));
     assert_eq!(spy.apply_calls, 0);
+}
+
+#[test]
+fn only_the_crate_can_store_an_allow_record() {
+    let source = include_str!("grant.rs");
+    assert!(source.contains("pub(crate) fn record_read("));
+    assert!(!source.contains("pub fn record_read("));
+}
+
+#[test]
+fn grant_id_space_returns_an_error() {
+    let mut core = core();
+    core.testing_set_next_grant(u64::MAX);
+    let err = core
+        .record_read(Approval::Allow, "/granted/ok.txt", "/var/grant/ok.txt")
+        .expect_err("full");
+    assert!(matches!(err, CoreError::GrantIdsExhausted));
+    let mut spy = SpyPort::default();
+    let err = apply(
+        &core,
+        GrantId::from_raw(u64::MAX),
+        "/var/grant/ok.txt",
+        SandboxTier::Container,
+        &mut spy,
+    )
+    .expect_err("missing id");
+    assert!(matches!(err, CoreError::UnknownGrant));
+    assert_eq!(spy.apply_calls, 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn hard_link_does_not_call_port() {
+    let scratch = Scratch::new();
+    let first = scratch.path("grant/data.txt");
+    write_file(&first, "same-bytes");
+    let host = scratch.host_path();
+    std::fs::hard_link(&first, &host).expect("hard link");
+    let host_text = path_text(&host);
+    let mut core = core();
+    let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host_text);
+    let mut spy = SpyPort::default();
+    let err = apply(&core, id, &host_text, SandboxTier::Container, &mut spy).expect_err("nlink");
+    assert!(matches!(err, CoreError::HostHasHardLink));
+    assert_eq!(spy.apply_calls, 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn fifo_socket_and_device_are_not_a_file() {
+    let scratch = Scratch::new();
+    let fifo = scratch.host_path();
+    make_fifo(&fifo);
+    assert_host_not_a_file(&fifo);
+
+    let fifo_for_open = fifo.clone();
+    let (send, recv) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let opened = crate::host_file::open_read_only(&fifo_for_open);
+        drop(opened);
+        let _ = send.send(());
+    });
+    assert!(
+        recv.recv_timeout(std::time::Duration::from_secs(2)).is_ok(),
+        "fifo open blocked"
+    );
+
+    std::fs::create_dir_all(scratch.path("grant")).expect("grant dir");
+    let socket = scratch.path("grant/sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("socket");
+    assert_host_not_a_file(&socket);
+
+    assert_host_not_a_file(Path::new("/dev/null"));
 }
 
 #[test]
@@ -675,6 +749,29 @@ fn lexical_miss_is_hold_bad_path() {
     let err = plan_granted_path(SandboxTier::Container, "relative", "/granted/ok.txt")
         .expect_err("relative");
     assert_eq!(err, HoldError::BadPath);
+}
+
+#[cfg(unix)]
+fn make_fifo(path: &Path) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("parent");
+    }
+    let status = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .expect("mkfifo");
+    assert!(status.success());
+}
+
+#[cfg(unix)]
+fn assert_host_not_a_file(path: &Path) {
+    let host = path_text(path);
+    let mut core = core();
+    let id = record(&mut core, Approval::Allow, "/granted/ok.txt", &host);
+    let mut spy = SpyPort::default();
+    let err = apply(&core, id, &host, SandboxTier::Container, &mut spy).expect_err("type");
+    assert!(matches!(err, CoreError::HostNotAFile), "{host}: {err:?}");
+    assert_eq!(spy.apply_calls, 0);
 }
 
 fn assert_bad_path(file_path: &str) {

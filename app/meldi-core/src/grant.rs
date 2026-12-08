@@ -115,12 +115,18 @@ pub enum CoreError {
     HostIsDirectory,
     /// The host path is not a regular file. The port stays uncalled.
     HostNotAFile,
+    /// The host file has another hard link. The port stays uncalled.
+    HostHasHardLink,
     /// No approval is stored for this id. The port stays uncalled.
     UnknownGrant,
     /// A symlink resolves outside the grant directory. The port stays uncalled.
     SymlinkLeavesGrant,
+    /// A symlink stays in the grant and is not the granted file. The port stays uncalled.
+    SymlinkInsideGrant,
     /// The canonical path is not the granted file. The port stays uncalled.
     CanonicalPathOutside,
+    /// The grant id counter cannot advance. The port stays uncalled.
+    GrantIdsExhausted,
     /// The host file is missing. The port stays uncalled.
     HostFileMissing,
     /// The host file could not be opened. The port stays uncalled.
@@ -132,6 +138,8 @@ pub enum CoreError {
 pub struct Core {
     manifest: Manifest,
     reads: BTreeMap<GrantId, ReadRecord>,
+    /// Used by `record_read`. A non-test build has no other caller yet.
+    #[cfg_attr(not(test), allow(dead_code))]
     next_grant: u64,
 }
 
@@ -148,10 +156,21 @@ impl Core {
         &self.manifest
     }
 
-    /// Store one read approval. The caller cannot pass this decision to `apply_read`.
-    pub fn record_read(&mut self, approval: Approval, file_path: &str, host_file: &str) -> GrantId {
+    /// Store one read approval. Only this crate can store an Allow record.
+    /// A non-test build has no other caller yet.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn record_read(
+        &mut self,
+        approval: Approval,
+        file_path: &str,
+        host_file: &str,
+    ) -> Result<GrantId, CoreError> {
+        let next = self
+            .next_grant
+            .checked_add(1)
+            .ok_or(CoreError::GrantIdsExhausted)?;
         let id = GrantId(self.next_grant);
-        self.next_grant = self.next_grant.checked_add(1).expect("grant id space");
+        self.next_grant = next;
         self.reads.insert(
             id,
             ReadRecord {
@@ -160,7 +179,12 @@ impl Core {
                 host_file: host_file.to_string(),
             },
         );
-        id
+        Ok(id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn testing_set_next_grant(&mut self, next: u64) {
+        self.next_grant = next;
     }
 
     /// Check one stored read grant. Open the host file only for a read-only hold.
