@@ -9,8 +9,11 @@
 //!
 //! Path checks here are lexical. They do not resolve symbolic links.
 //! `host_file` canonicalizes the host file and opens it before `SandboxPort`.
+//! The container volume source is the checked fd, for example `/proc/self/fd/N`.
+//! This module does not put the bare host path in that volume argument.
 
 use std::fmt;
+use std::fs::File;
 
 /// Same non-root user as the S3 container argv (`65534:65534`).
 const CONTAINER_USER: &str = "65534:65534";
@@ -34,7 +37,15 @@ pub enum PathHold {
 }
 
 /// Mount plan for one granted file. The tier chooses the hold.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `host_file` is a host path. This type does not implement `Debug`.
+///
+/// ```compile_fail
+/// fn needs_debug<T: std::fmt::Debug>() {}
+/// fn check_path_hold_plan() {
+///     needs_debug::<meldi_core::PathHoldPlan>();
+/// }
+/// ```
+#[derive(Clone, PartialEq, Eq)]
 pub struct PathHoldPlan {
     tier: SandboxTier,
     hold: PathHold,
@@ -69,15 +80,21 @@ impl PathHoldPlan {
     }
 }
 
-/// The path is not a safe absolute path for this slice.
+/// The path is not a safe absolute path, or the checked fd does not match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HoldError {
     BadPath,
+    /// The fd path and the open file do not name the same inode.
+    /// The detail does not include a host path.
+    CheckedFd,
 }
 
 impl fmt::Display for HoldError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("bad granted path")
+        f.write_str(match self {
+            HoldError::BadPath => "bad granted path",
+            HoldError::CheckedFd => "the checked fd does not match the granted file",
+        })
     }
 }
 
@@ -127,7 +144,8 @@ pub(crate) fn is_directory_form(path: &str) -> bool {
 
 fn plan_normalized(tier: SandboxTier, host: &str, guest: &str) -> Result<PathHoldPlan, HoldError> {
     let (hold, args) = match tier {
-        SandboxTier::Container => (PathHold::ReadOnly, container_args(host, guest)),
+        // The volume is bound from the open fd. This plan has no mount source.
+        SandboxTier::Container => (PathHold::ReadOnly, Vec::new()),
         SandboxTier::WasmtimeCli => (
             PathHold::NotReadOnly,
             vec!["--dir".to_string(), format!("{host}::{guest}")],
@@ -140,6 +158,24 @@ fn plan_normalized(tier: SandboxTier, host: &str, guest: &str) -> Result<PathHol
         guest_file: guest.to_string(),
         args,
     })
+}
+
+/// Bind the container volume to the open file's fd.
+/// This call re-checks the fd path and the approved path, then builds the
+/// volume argument. It does not pass the bare host path.
+pub(crate) fn bind_checked_fd(plan: PathHoldPlan, file: &File) -> Result<PathHoldPlan, HoldError> {
+    if plan.tier != SandboxTier::Container {
+        return Err(HoldError::CheckedFd);
+    }
+    #[cfg(unix)]
+    {
+        bind_checked_fd_unix(plan, file)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (plan, file);
+        Err(HoldError::CheckedFd)
+    }
 }
 
 /// Isolation flags from the S3 EROFS argv, plus a read-only file mount.
@@ -157,7 +193,7 @@ fn plan_normalized(tier: SandboxTier, host: &str, guest: &str) -> Result<PathHol
 /// The S3 Docker argv did not set `--read-only-tmpfs=false`, so this shared
 /// plan does not set it either. Those Podman mounts are the remaining
 /// writable paths. They are not the granted file.
-fn container_args(host: &str, guest: &str) -> Vec<String> {
+fn container_args(checked_fd: &str, guest: &str) -> Vec<String> {
     vec![
         "--network=none".to_string(),
         "--user".to_string(),
@@ -168,6 +204,96 @@ fn container_args(host: &str, guest: &str) -> Vec<String> {
         "--pids-limit=32".to_string(),
         "--memory=128m".to_string(),
         "--volume".to_string(),
-        format!("{host}:{guest}:ro"),
+        format!("{checked_fd}:{guest}:ro"),
     ]
+}
+
+/// Linux and Android expose the open file at `/proc/self/fd/N`.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn checked_fd_source(fd: i32) -> String {
+    format!("/proc/self/fd/{fd}")
+}
+
+/// macOS exposes the open file at `/dev/fd/N`.
+#[cfg(target_os = "macos")]
+fn checked_fd_source(fd: i32) -> String {
+    format!("/dev/fd/{fd}")
+}
+
+#[cfg(all(
+    unix,
+    not(any(target_os = "linux", target_os = "android", target_os = "macos"))
+))]
+compile_error!("checked fd path is not verified for this unix");
+
+#[cfg(unix)]
+fn bind_checked_fd_unix(mut plan: PathHoldPlan, file: &File) -> Result<PathHoldPlan, HoldError> {
+    use std::os::unix::io::AsRawFd;
+    let fd = file.as_raw_fd();
+    if fd < 0 {
+        return Err(HoldError::CheckedFd);
+    }
+    let source = checked_fd_source(fd);
+    same_file(file.metadata().map_err(|_| HoldError::CheckedFd)?, &source)?;
+    fd_path_matches_host(&source, &plan.host_file)?;
+    let guest = plan.guest_file.clone();
+    plan.args = container_args(&source, &guest);
+    Ok(plan)
+}
+
+#[cfg(unix)]
+fn same_file(opened: std::fs::Metadata, fd_path: &str) -> Result<(), HoldError> {
+    use std::os::unix::fs::MetadataExt;
+    let via_fd = std::fs::metadata(fd_path).map_err(|_| HoldError::CheckedFd)?;
+    if opened.dev() == via_fd.dev() && opened.ino() == via_fd.ino() {
+        Ok(())
+    } else {
+        Err(HoldError::CheckedFd)
+    }
+}
+
+/// The fd path and the approved host path name the same file.
+/// This check does not put the host path into a volume argument.
+pub(crate) fn fd_path_matches_host(fd_path: &str, host: &str) -> Result<(), HoldError> {
+    #[cfg(not(unix))]
+    {
+        let _ = (fd_path, host);
+        return Err(HoldError::CheckedFd);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let via_fd = std::fs::metadata(fd_path).map_err(|_| HoldError::CheckedFd)?;
+        let via_host = std::fs::metadata(host).map_err(|_| HoldError::CheckedFd)?;
+        if via_fd.dev() == via_host.dev() && via_fd.ino() == via_host.ino() {
+            Ok(())
+        } else {
+            Err(HoldError::CheckedFd)
+        }
+    }
+}
+
+/// True when `path` is `/proc/self/fd/N` or `/dev/fd/N`.
+pub(crate) fn is_checked_fd_path(path: &str) -> bool {
+    let rest = path
+        .strip_prefix("/proc/self/fd/")
+        .or_else(|| path.strip_prefix("/dev/fd/"));
+    match rest {
+        Some(digits) => !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()),
+        None => false,
+    }
+}
+
+/// Volume source from `--volume` `{source}:{guest}:ro`.
+/// The source is the checked fd path. It is not the bare host path.
+pub(crate) fn volume_source(args: &[String]) -> Option<&str> {
+    let index = args.iter().position(|arg| arg == "--volume")?;
+    let spec = args.get(index.checked_add(1)?)?;
+    let body = spec.strip_suffix(":ro")?;
+    let (source, _guest) = body.rsplit_once(':')?;
+    if source.is_empty() {
+        None
+    } else {
+        Some(source)
+    }
 }

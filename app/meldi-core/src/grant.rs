@@ -12,14 +12,30 @@ use crate::hold::{self, HoldError, PathHold, PathHoldPlan, SandboxTier};
 use crate::host_file;
 use crate::port::{NopPort, SandboxPort};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One file rule. `path` is a host path. This type does not implement `Debug`.
+///
+/// ```compile_fail
+/// fn needs_debug<T: std::fmt::Debug>() {}
+/// fn check_file_rule() {
+///     needs_debug::<meldi_core::FileRule>();
+/// }
+/// ```
+#[derive(Clone, PartialEq, Eq)]
 pub struct FileRule {
     pub path: String,
     pub read: bool,
     pub write: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The manifest. Each rule holds a host path. This type does not implement `Debug`.
+///
+/// ```compile_fail
+/// fn needs_debug<T: std::fmt::Debug>() {}
+/// fn check_manifest() {
+///     needs_debug::<meldi_core::Manifest>();
+/// }
+/// ```
+#[derive(Clone, PartialEq, Eq)]
 pub struct Manifest {
     files: Vec<FileRule>,
 }
@@ -68,7 +84,14 @@ struct ReadRecord {
 }
 
 /// The core opened the granted host file. The plan is read-only.
-#[derive(Debug)]
+/// The plan holds a host path. This type does not implement `Debug`.
+///
+/// ```compile_fail
+/// fn needs_debug<T: std::fmt::Debug>() {}
+/// fn check_opened_grant() {
+///     needs_debug::<meldi_core::OpenedGrant>();
+/// }
+/// ```
 pub struct OpenedGrant {
     plan: PathHoldPlan,
     file: File,
@@ -107,7 +130,8 @@ pub enum CoreDeny {
 pub enum CoreError {
     Deny(CoreDeny),
     Hold(HoldError),
-    Adapter(String),
+    /// The adapter failed. The adapter string is dropped. It can hold a host path.
+    Adapter,
     /// The tier does not hold the granted file read-only. The port stays uncalled.
     HoldNotReadOnly,
     /// `host_path` is not the owner-approved host file. The port stays uncalled.
@@ -161,7 +185,7 @@ impl fmt::Display for CoreError {
         match self {
             CoreError::Deny(reason) => write!(f, "{reason}"),
             CoreError::Hold(err) => write!(f, "{err}"),
-            CoreError::Adapter(text) => write!(f, "the sandbox adapter failed: {text}"),
+            CoreError::Adapter => f.write_str("the sandbox adapter failed"),
             CoreError::HoldNotReadOnly => f.write_str("the hold is not read-only"),
             CoreError::HostPathNotApproved => {
                 f.write_str("the host path is not the approved file")
@@ -256,7 +280,8 @@ impl Core {
         host_path: &str,
         tier: SandboxTier,
     ) -> Result<OpenedGrant, CoreError> {
-        self.apply_read_to(grant_id, host_path, tier, &mut NopPort)
+        let mut adapter = crate::container::ContainerAdapter;
+        self.apply_read_to(grant_id, host_path, tier, &mut adapter)
     }
 
     pub(crate) fn apply_read_to(
@@ -298,7 +323,9 @@ impl Core {
             return Err(CoreError::HoldNotReadOnly);
         }
         let opened = host_file::open_granted_host(&host)?;
-        port.apply_granted_path(&plan).map_err(CoreError::Adapter)?;
+        let plan = hold::bind_checked_fd(plan, &opened.file).map_err(CoreError::Hold)?;
+        port.apply_granted_path(&plan)
+            .map_err(|_| CoreError::Adapter)?;
         Ok(OpenedGrant {
             plan,
             file: opened.file,
