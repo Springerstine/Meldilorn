@@ -123,9 +123,13 @@ impl ProfileStore {
             }
             Some(SaveChoice::KeepTheirs) => {
                 let (profile_bytes, lock_bytes) = self.head_bytes(profile.id())?;
-                self.codec
+                let decoded = self
+                    .codec
                     .decode_profile(&profile_bytes)
                     .map_err(|_| StoreError::Codec)?;
+                if decoded.id() != profile.id() {
+                    return Err(StoreError::Codec);
+                }
                 self.codec
                     .accept_strict(&lock_bytes)
                     .map_err(|_| StoreError::Codec)?;
