@@ -48,6 +48,7 @@ pub(crate) trait StageFs {
     fn remove(&self, path: &Path) -> Result<(), StageError>;
     fn ensure_dir(&self, dir: &Path) -> Result<(), StageError>;
     fn tighten_dir(&self, dir: &Path) -> Result<(), StageError>;
+    fn tighten_file(&self, path: &Path) -> Result<(), StageError>;
     fn fsync_dir(&self, dir: &Path) -> Result<(), StageError>;
     fn create_private(&self, path: &Path) -> Result<File, StageError>;
     fn sync_file(&self, file: &File) -> Result<(), StageError>;
@@ -93,6 +94,52 @@ fn is_live(path: &Path) -> Result<bool, StageError> {
     Ok(live.contains(path))
 }
 
+/// The owner data directory. Profile files and memory files use this same root.
+/// The path comes from `XDG_DATA_HOME` or the home data directory.
+/// A relative path is an error. This function does not use a source-tree path.
+pub fn owner_data_dir() -> Result<PathBuf, StageError> {
+    owner_data_dir_from(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))
+}
+
+fn owner_data_dir_from(
+    xdg: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> Result<PathBuf, StageError> {
+    if let Some(xdg) = xdg {
+        let path = PathBuf::from(xdg);
+        if !path.is_absolute() {
+            return Err(StageError::Failed);
+        }
+        return Ok(path.join("meldilorn"));
+    }
+    let Some(home) = home else {
+        return Err(StageError::Failed);
+    };
+    let home = PathBuf::from(home);
+    if !home.is_absolute() {
+        return Err(StageError::Failed);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return Ok(home
+            .join("Library")
+            .join("Application Support")
+            .join("meldilorn"));
+    }
+    #[cfg(not(target_os = "macos"))]
+    Ok(home.join(".local").join("share").join("meldilorn"))
+}
+
+/// Create the owner data directory and the staging directory at mode `0o700`.
+/// Then sweep stale staged files. A symlink on that path is an error.
+pub fn init_staging(root: &Path) -> Result<(), StageError> {
+    let fs = StdStageFs;
+    fs.ensure_dir(root)?;
+    let staging = root.join("staging");
+    fs.ensure_dir(&staging)?;
+    startup_sweep(&staging)
+}
+
 /// App startup calls this once. It sweeps one staging directory.
 pub fn app_init(staging_dir: &Path) -> Result<(), StageError> {
     startup_sweep(staging_dir)
@@ -128,7 +175,9 @@ fn sweep_with(fs: &dyn StageFs, dir: &Path) -> Result<(), StageError> {
     for path in entries {
         match fs.kind(&path)? {
             NodeKind::File { single_link: true } => {
-                if !is_live(&path)? {
+                if is_live(&path)? {
+                    fs.tighten_file(&path)?;
+                } else {
                     stale.push(path);
                 }
             }
@@ -340,6 +389,41 @@ mod tests {
         assert!(!stale.exists());
         #[cfg(unix)]
         assert_eq!(perm_bits(&dir), 0o700);
+    }
+
+    #[test]
+    fn owner_data_dir_is_under_the_home_data_root() {
+        let home = std::ffi::OsString::from("/home/owner");
+        let dir = super::owner_data_dir_from(None, Some(home)).expect("home");
+        #[cfg(target_os = "macos")]
+        let expected =
+            std::path::PathBuf::from("/home/owner/Library/Application Support/meldilorn");
+        #[cfg(not(target_os = "macos"))]
+        let expected = std::path::PathBuf::from("/home/owner/.local/share/meldilorn");
+        assert_eq!(dir, expected);
+        let relative = std::ffi::OsString::from("relative");
+        assert!(super::owner_data_dir_from(Some(relative), None).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn loose_staging_modes_are_tightened() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = Scratch::new();
+        let dir = scratch.dir();
+        std::fs::create_dir(&dir).expect("dir");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("loose dir");
+        let source_path = scratch.root.join("source.txt");
+        std::fs::write(&source_path, b"mode").expect("source");
+        let source = grant(&source_path);
+        let staged = stage_checked_fd(&source, &dir, 64).expect("stage");
+        assert_eq!(perm_bits(&dir), 0o700);
+        assert_eq!(perm_bits(staged.path()), 0o600);
+        std::fs::set_permissions(staged.path(), std::fs::Permissions::from_mode(0o644))
+            .expect("loose file");
+        startup_sweep(&dir).expect("sweep");
+        assert_eq!(perm_bits(&dir), 0o700);
+        assert_eq!(perm_bits(staged.path()), 0o600);
     }
 
     #[test]

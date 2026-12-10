@@ -51,6 +51,10 @@ impl StageFs for StdStageFs {
         crate::owner_fs::tighten_dir(dir).map_err(|_| StageError::Failed)
     }
 
+    fn tighten_file(&self, path: &Path) -> Result<(), StageError> {
+        crate::owner_fs::tighten_file(path).map_err(|_| StageError::Failed)
+    }
+
     fn fsync_dir(&self, dir: &Path) -> Result<(), StageError> {
         crate::owner_fs::fsync_dir(dir).map_err(|_| StageError::Failed)
     }

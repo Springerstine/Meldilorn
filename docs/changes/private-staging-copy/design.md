@@ -22,7 +22,9 @@ flowchart TD
 
 `stage.rs` is the domain. It calls the `StageFs` port. `stage_fs.rs` is the std adapter. The domain does not call `std::fs`.
 
-`stage_checked_fd` reads the open grant. It writes a new file under the staging directory. It does not sweep. `app_init` calls `startup_sweep` once. The shell `main` is that call. A live `StagedCopy` stays in the sweep. A stale regular file is deleted.
+`stage_checked_fd` reads the open grant. It writes a new file under the staging directory. It does not sweep. A live `StagedCopy` stays in the sweep. A stale regular file is deleted.
+
+The owner data directory is the store root for profiles and for memory. On Linux it is `$XDG_DATA_HOME/meldilorn` when that variable is an absolute path. Otherwise it is `$HOME/.local/share/meldilorn` (https://specifications.freedesktop.org/basedir-spec/latest/). The shell does not use a source-tree path. `init_staging` creates that root and `staging` under it at mode `0o700`. The helper lstats each component. A symlink is an error. The shell then sweeps `staging`. A sweep error prints `meldi:` plus the opaque error and the process exits with status 1. The shell does not continue.
 
 The directory walk uses the owner-directory helper. That helper lstats each path component. It creates one missing level at a time. A symlink on that path is an error.
 

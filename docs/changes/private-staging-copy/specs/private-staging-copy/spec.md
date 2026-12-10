@@ -17,6 +17,14 @@ WHEN the core stages a checked fd, THE SYSTEM SHALL create the staging directory
 - AND the directory mode is `0o700`
 - AND the staged file mode is `0o600`
 
+#### Scenario: Loose modes
+
+- WHEN the staging directory mode is `0o755`
+- AND a live staged file mode is `0o644`
+- THEN `loose_staging_modes_are_tightened` passes
+- AND the directory mode is `0o700`
+- AND the staged file mode is `0o600`
+
 ### Requirement: The copy comes from the checked fd
 
 WHEN the core stages an opened grant, THE SYSTEM SHALL read that fd from the start. WHEN the source has more than one link, THE SYSTEM SHALL fail closed. WHEN the source file changes after the copy, THE SYSTEM SHALL keep the staged bytes unchanged.
@@ -63,6 +71,13 @@ WHEN the staged copy is dropped, THE SYSTEM SHALL delete that file. WHEN a check
 ### Requirement: Startup removes stale staged files
 
 WHEN the core sweeps the staging directory, THE SYSTEM SHALL delete a regular file that has one link. WHEN an entry is a symlink, a directory, or a file with more than one link, THE SYSTEM SHALL fail closed AND SHALL delete nothing.
+
+#### Scenario: Sweep error
+
+- WHEN the staging path is a symlink
+- THEN `sweep_error_stops_startup` passes
+- AND the printed reason has no path
+- AND startup stops
 
 #### Scenario: Stale file
 
