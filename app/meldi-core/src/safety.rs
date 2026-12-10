@@ -13,6 +13,9 @@ const LABEL_MAX: usize = 256;
 /// A secret name is at most this many bytes.
 const SECRET_NAME_MAX: usize = 64;
 
+/// Stored when the caller label fails the filter. This string is a name, not the raw label.
+const REJECTED_LABEL: &str = "rejected-label";
+
 /// One decision name. `Rule`, `Decision`, and `Outcome` use these names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rule {
@@ -21,7 +24,8 @@ pub enum Rule {
     Deny,
 }
 
-/// A secret name. The pattern is `[A-Za-z0-9_.-]{1,64}`.
+/// A secret name. This type holds names only. It does not hold a secret value.
+/// The pattern is `[A-Za-z0-9_.-]{1,64}`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SecretName(String);
 
@@ -63,15 +67,13 @@ pub struct AuditRow {
 }
 
 impl AuditRow {
-    pub fn try_new(owner_id: &str, outcome: Outcome, label: &str) -> Result<Self, SafetyError> {
-        if !short_label(label) {
-            return Err(SafetyError::BadLabel);
-        }
-        Ok(Self {
+    /// The owner id comes from the profile. Callers do not pass it in.
+    fn from_profile(owner_id: &str, outcome: Outcome, label: &str) -> Self {
+        Self {
             owner_id: owner_id.to_string(),
             outcome,
             action: label.to_string(),
-        })
+        }
     }
 
     pub fn owner_id(&self) -> &str {
@@ -88,12 +90,29 @@ impl AuditRow {
 }
 
 fn short_label(label: &str) -> bool {
-    let bytes = label.as_bytes();
-    bytes.len() <= LABEL_MAX && bytes.iter().all(|byte| !is_control(*byte))
+    let mut bytes = 0;
+    for ch in label.chars() {
+        bytes += ch.len_utf8();
+        if bytes > LABEL_MAX || !char_allowed(ch) {
+            return false;
+        }
+    }
+    true
 }
 
-fn is_control(byte: u8) -> bool {
-    byte < 0x20 || byte == 0x7f
+fn char_allowed(ch: char) -> bool {
+    if matches!(
+        ch,
+        '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{200B}'
+            | '\u{0085}'
+            | '\u{2028}'
+            | '\u{2029}'
+    ) {
+        return false;
+    }
+    !ch.is_control()
 }
 
 /// The decision for one action. The names match `Rule`.
@@ -296,7 +315,14 @@ impl SafetyProfile {
         outcome: Outcome,
         label: &str,
     ) -> Result<(), SafetyError> {
-        let row = AuditRow::try_new(&self.owner_id, outcome, label)?;
+        let stored = if short_label(label) {
+            label
+        } else {
+            let row = AuditRow::from_profile(&self.owner_id, Outcome::Deny, REJECTED_LABEL);
+            audit.append(row).map_err(|_| SafetyError::AuditFailed)?;
+            return Err(SafetyError::BadLabel);
+        };
+        let row = AuditRow::from_profile(&self.owner_id, outcome, stored);
         audit.append(row).map_err(|_| SafetyError::AuditFailed)
     }
 }
@@ -463,40 +489,111 @@ mod tests {
         assert_eq!(profile.runs(), 0);
     }
 
-    #[test]
-    fn a_label_stores_the_short_name_and_rejects_a_long_or_control_label() {
-        let long = "a".repeat(256);
-        let row = AuditRow::try_new("owner-1", Outcome::Allow, &long).expect("cap");
-        assert_eq!(row.action(), long);
-        let too_long = "a".repeat(257);
-        assert_eq!(
-            err_of(AuditRow::try_new("owner-1", Outcome::Allow, &too_long)),
-            SafetyError::BadLabel
-        );
-        assert_eq!(
-            err_of(AuditRow::try_new("owner-1", Outcome::Deny, "read\n")),
-            SafetyError::BadLabel
-        );
-        assert_eq!(
-            err_of(AuditRow::try_new("owner-1", Outcome::Deny, "/tmp/a\u{7f}b")),
-            SafetyError::BadLabel
-        );
+    fn rejected_label(label: &str) {
         let (mut profile, mut policy) = fixture();
+        profile.declare(label);
+        policy.set_rule(label, Rule::Allow);
         let mut audit = MemoryAudit::new();
+        assert_eq!(
+            err_of(profile.check(&policy, &mut audit, label, "read")),
+            SafetyError::BadLabel
+        );
+        assert_eq!(profile.runs(), 0);
+        assert_eq!(audit.rows().len(), 1);
+        assert_eq!(audit.rows()[0].outcome(), Outcome::Deny);
+        assert_eq!(audit.rows()[0].action(), "rejected-label");
+        assert_eq!(audit.rows()[0].owner_id(), "owner-1");
+        assert!(!audit.rows()[0].action().contains(label));
+    }
+
+    #[test]
+    fn a_label_stores_256_bytes_and_rejects_hidden_characters() {
+        let long = "a".repeat(256);
+        let (mut profile, mut policy) = fixture();
+        profile.declare(&long);
+        policy.set_rule(&long, Rule::Allow);
+        let mut audit = MemoryAudit::new();
+        profile
+            .check(&policy, &mut audit, &long, "read")
+            .expect("allow");
+        assert_eq!(audit.rows()[0].action(), long);
+        assert_eq!(profile.runs(), 1);
+        for label in [
+            "read\n",
+            "/tmp/a\u{7f}b",
+            "a\u{0085}b",
+            "a\u{009F}b",
+            "a\u{200B}b",
+            "a\u{2028}b",
+            "a\u{2029}b",
+            "a\u{202A}b",
+            "a\u{202E}b",
+            "a\u{2066}b",
+            "a\u{2069}b",
+        ] {
+            rejected_label(label);
+        }
+    }
+
+    #[test]
+    fn a_long_label_still_writes_a_deny_row() {
+        let too_long = "a".repeat(257);
+        let (mut profile, mut policy) = fixture();
         profile.declare(&too_long);
         policy.set_rule(&too_long, Rule::Allow);
+        let mut audit = MemoryAudit::new();
         assert_eq!(
             err_of(profile.check(&policy, &mut audit, &too_long, "read")),
             SafetyError::BadLabel
         );
         assert_eq!(profile.runs(), 0);
-        assert!(audit.rows().is_empty());
+        assert_eq!(audit.rows().len(), 1);
+        assert_eq!(audit.rows()[0].outcome(), Outcome::Deny);
+        assert_eq!(audit.rows()[0].action(), "rejected-label");
+        assert_ne!(audit.rows()[0].action(), too_long);
+    }
+
+    #[test]
+    fn a_control_label_still_writes_a_deny_row() {
+        let (mut profile, _) = fixture();
+        let mut audit = MemoryAudit::new();
         profile.declare_file("/tmp/a\nb");
         assert_eq!(
             err_of(profile.check_file(&mut audit, "/tmp/a\nb")),
             SafetyError::BadLabel
         );
-        assert!(audit.rows().is_empty());
+        assert_eq!(audit.rows().len(), 1);
+        assert_eq!(audit.rows()[0].outcome(), Outcome::Deny);
+        assert_eq!(audit.rows()[0].action(), "rejected-label");
+        assert!(!audit.rows()[0].action().contains('\n'));
+    }
+
+    #[test]
+    fn the_audit_row_uses_the_profile_owner_id() {
+        for owner in ["owner-1", "owner-9"] {
+            let mut profile = SafetyProfile::new(owner);
+            profile.declare("read");
+            let mut policy = MemoryPolicy::new();
+            policy.set_rule("read", Rule::Allow);
+            let mut audit = MemoryAudit::new();
+            profile
+                .check(&policy, &mut audit, "read", "read")
+                .expect("allow");
+            assert_eq!(audit.rows()[0].owner_id(), owner);
+        }
+        let source = include_str!("safety.rs");
+        let public_ctor = format!("{} fn try_new", "pub");
+        let crate_ctor = format!("{} fn try_new", "pub(crate)");
+        assert!(!source.contains(&public_ctor));
+        assert!(!source.contains(&crate_ctor));
+    }
+
+    #[test]
+    fn secret_name_docs_say_names_only() {
+        let design = include_str!("../../../docs/changes/safety-rules/design.md");
+        let spec = include_str!("../../../docs/changes/safety-rules/specs/safety-rules/spec.md");
+        assert!(design.contains("SecretName holds names only"));
+        assert!(spec.contains("SecretName holds names only"));
     }
 
     #[test]
