@@ -18,7 +18,7 @@ One product slice. Tests land with the rules.
 
 ## No-gos
 
-- No signing and no envelope.
+- Audit signing is hybrid Ed25519+ML-DSA-65 (ADR-0015). This change does not sign. No envelope.
 - No phase 3 Q18 field grammars.
 - No at-rest encryption and no zeroize pass.
 - No new crate.

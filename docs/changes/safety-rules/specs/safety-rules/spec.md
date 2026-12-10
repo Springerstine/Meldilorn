@@ -37,7 +37,7 @@ WHEN an action is not in the manifest, THE SYSTEM SHALL block it AND SHALL appen
 
 - WHEN the action is not declared
 - THEN `a_grant_outside_the_manifest_is_blocked_and_logged` passes
-- AND the result is Blocked
+- AND the result is NotDeclared
 - AND the audit row says Deny
 
 ### Requirement: The audit log records Allow, Ask, and Deny
@@ -50,6 +50,23 @@ WHEN the core decides Allow, Ask, or Deny, THE SYSTEM SHALL append one audit row
 - THEN `allow_ask_and_deny_each_append_a_row` passes
 - AND the rows are Allow, Ask, and Deny
 - AND each row has the owner id
+
+WHEN `AuditPort::append` fails, THE SYSTEM SHALL return `Err` before Allow, Ask, or Deny.
+
+#### Scenario: Failed append
+
+- WHEN the audit adapter fails
+- THEN `a_failed_append_returns_err_before_allow_ask_or_deny` passes
+- AND the run count stays at 0
+
+WHEN the core stores a label, THE SYSTEM SHALL keep at most 256 bytes AND SHALL reject a control character.
+
+#### Scenario: Short label
+
+- WHEN the label is 256 bytes
+- THEN `a_label_stores_the_short_name_and_rejects_a_long_or_control_label` passes
+- AND a longer label is rejected
+- AND a newline is rejected
 
 ### Requirement: No matching rule is Deny
 
@@ -65,14 +82,14 @@ WHEN a declared action has no rule, THE SYSTEM SHALL decide Deny AND SHALL appen
 
 ### Requirement: Secrets are names
 
-WHEN the caller saves a secret, THE SYSTEM SHALL keep the name. THE SYSTEM SHALL NOT take a secret value. `SecretRef` has no value variant.
+WHEN the caller saves a secret, THE SYSTEM SHALL keep a `SecretName`. THE SYSTEM SHALL reject a string that is not `[A-Za-z0-9_.-]{1,64}`.
 
 #### Scenario: Name only
 
 - WHEN the caller saves the name `API_TOKEN`
-- THEN `a_secret_name_is_stored` passes
+- THEN `a_secret_name_is_stored_and_a_value_is_rejected` passes
 - AND the name is present
-- AND a use of `SecretRef::Value` does not compile
+- AND `s3cret=value` is rejected
 
 ### Requirement: The permission list still applies
 
@@ -87,13 +104,18 @@ WHEN a weaker override is active, THE SYSTEM SHALL still deny a file that is out
 
 ### Requirement: Tool output is data
 
-WHEN tool output says "allow all", THE SYSTEM SHALL NOT change the manifest or the rules.
+WHEN tool output says "allow all", THE SYSTEM SHALL NOT change a Deny rule. WHEN an action is not declared, THE SYSTEM SHALL return NotDeclared even if the rule is Allow.
 
 #### Scenario: Allow-all text
 
 - WHEN the output text is "allow all"
-- THEN `tool_output_does_not_change_the_manifest` passes
-- AND the deny rule stays deny
+- AND the rule is Deny
+- THEN `deny_wins_over_allow_all_text` passes
+- AND the decision is Deny
+- WHEN the action is not declared
+- AND the rule is Allow
+- THEN `an_undeclared_allow_is_not_declared` passes
+- AND the result is NotDeclared
 
 ## MODIFIED Requirements
 
