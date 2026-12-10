@@ -58,9 +58,9 @@ WHEN the source is larger than the caller limit, THE SYSTEM SHALL return an erro
 - THEN `size_limit_deletes_the_partial_file` passes
 - AND the staging directory has no file
 
-### Requirement: Every exit deletes the staged file
+### Requirement: Drop deletes the staged file
 
-WHEN the staged copy is dropped, THE SYSTEM SHALL delete that file. WHEN a check fails after the file is created, THE SYSTEM SHALL delete that file.
+WHEN the staged copy is dropped on a normal return or on unwind, THE SYSTEM SHALL delete that file. WHEN the process ends by SIGTERM, SIGKILL, abort, or `process::exit`, THE SYSTEM SHALL leave the file. The next startup sweep deletes that file. WHEN a check fails after the file is created, THE SYSTEM SHALL delete that file. The core does not fsync the staged copy.
 
 #### Scenario: Drop
 
@@ -70,7 +70,7 @@ WHEN the staged copy is dropped, THE SYSTEM SHALL delete that file. WHEN a check
 
 ### Requirement: Startup removes stale staged files
 
-WHEN the core sweeps the staging directory, THE SYSTEM SHALL delete a regular file that has one link. WHEN an entry is a symlink, a directory, or a file with more than one link, THE SYSTEM SHALL fail closed AND SHALL delete nothing.
+WHEN the core sweeps the staging directory, THE SYSTEM SHALL delete a `staged-` file with 32 hex digits in an instance directory whose lock the sweep can take. WHEN that lock is held by another process, THE SYSTEM SHALL leave that copy. WHEN an entry is a symlink, or a staged file has more than one link, THE SYSTEM SHALL fail closed AND SHALL delete nothing.
 
 #### Scenario: Sweep error
 
@@ -101,11 +101,24 @@ WHEN the core sweeps the staging directory, THE SYSTEM SHALL delete a regular fi
 - THEN `symlinked_staging_dir_is_an_error` passes
 - AND the real directory gains no file
 
-#### Scenario: Nested directory
+#### Scenario: Held lock
 
-- WHEN the staging directory contains a directory
-- THEN `directory_in_the_staging_dir_fails_the_sweep` passes
-- AND the sweep deletes nothing
+- WHEN another process holds the instance lock
+- THEN `parent_sweep_leaves_a_child_live_copy` passes
+- AND `held_instance_keeps_its_staged_file` passes
+- AND the sweep leaves that staged file
+
+#### Scenario: Empty data home
+
+- WHEN `XDG_DATA_HOME` is empty
+- THEN `owner_data_dir_is_under_the_home_data_root` passes
+- AND the path uses the home data directory
+
+#### Scenario: Symlink component
+
+- WHEN a directory component before the leaf is a symlink
+- THEN `symlink_before_the_leaf_is_an_error` passes
+- AND the leaf is not created
 
 #### Scenario: Symlink
 

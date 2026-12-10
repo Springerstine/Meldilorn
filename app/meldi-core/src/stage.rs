@@ -4,14 +4,13 @@
 //! It reads a checked grant and decides the copy, the limit, and the sweep.
 //! File calls sit in `stage_fs`. This module emits no mount.
 
-use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::grant::OpenedGrant;
-use crate::stage_fs::{unlink_staged, StdStageFs};
+use crate::stage_fs::{try_lock_file, unlink_staged, StdStageFs};
 
 /// A staging check failed, or the copy is above the caller limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,10 +50,11 @@ pub(crate) trait StageFs {
     fn tighten_file(&self, path: &Path) -> Result<(), StageError>;
     fn fsync_dir(&self, dir: &Path) -> Result<(), StageError>;
     fn create_private(&self, path: &Path) -> Result<File, StageError>;
-    fn sync_file(&self, file: &File) -> Result<(), StageError>;
     fn source_len(&self, file: &File) -> Result<u64, StageError>;
     fn private_mode(&self, path: &Path) -> Result<(), StageError>;
     fn new_name(&self) -> Result<String, StageError>;
+    fn new_id(&self) -> Result<String, StageError>;
+    fn owner_only_dir(&self, path: &Path) -> bool;
 }
 
 /// A staged file. Drop deletes it.
@@ -70,29 +70,17 @@ impl StagedCopy {
 
 impl Drop for StagedCopy {
     fn drop(&mut self) {
-        release_live(&self.path);
         unlink_staged(&self.path);
     }
 }
 
-static LIVE: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
-
-fn hold_live(path: &Path) -> Result<(), StageError> {
-    let mut live = LIVE.lock().map_err(|_| StageError::Failed)?;
-    live.insert(path.to_path_buf());
-    Ok(())
+struct HeldInstance {
+    root: PathBuf,
+    dir: PathBuf,
+    _lock: File,
 }
 
-fn release_live(path: &Path) {
-    if let Ok(mut live) = LIVE.lock() {
-        live.remove(path);
-    }
-}
-
-fn is_live(path: &Path) -> Result<bool, StageError> {
-    let live = LIVE.lock().map_err(|_| StageError::Failed)?;
-    Ok(live.contains(path))
-}
+static INSTANCES: Mutex<Vec<HeldInstance>> = Mutex::new(Vec::new());
 
 /// The owner data directory. Profile files and memory files will use this same root.
 /// The path comes from `XDG_DATA_HOME` or the home data directory.
@@ -105,7 +93,7 @@ fn owner_data_dir_from(
     xdg: Option<std::ffi::OsString>,
     home: Option<std::ffi::OsString>,
 ) -> Result<PathBuf, StageError> {
-    if let Some(xdg) = xdg {
+    if let Some(xdg) = xdg.filter(|value| !value.is_empty()) {
         let path = PathBuf::from(xdg);
         if !path.is_absolute() {
             return Err(StageError::Failed);
@@ -130,14 +118,55 @@ fn owner_data_dir_from(
     Ok(home.join(".local").join("share").join("meldilorn"))
 }
 
-/// Create the owner data directory and the staging directory at mode `0o700`.
-/// Then sweep stale staged files. A symlink on that path is an error.
-pub fn init_staging(root: &Path) -> Result<(), StageError> {
+/// The staging directory for this process.
+/// On Linux, `$XDG_RUNTIME_DIR/meldilorn/staging` wins when that runtime
+/// directory is set, absolute, and owner-only. Otherwise the directory is
+/// `staging` under the owner data directory.
+pub fn staging_dir() -> Result<PathBuf, StageError> {
+    staging_dir_from(
+        std::env::var_os("XDG_RUNTIME_DIR"),
+        std::env::var_os("XDG_DATA_HOME"),
+        std::env::var_os("HOME"),
+    )
+}
+
+fn staging_dir_from(
+    runtime: Option<std::ffi::OsString>,
+    xdg: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> Result<PathBuf, StageError> {
+    if let Some(dir) = runtime_staging(&runtime) {
+        return Ok(dir);
+    }
+    Ok(owner_data_dir_from(xdg, home)?.join("staging"))
+}
+
+fn runtime_staging(runtime: &Option<std::ffi::OsString>) -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        let raw = runtime.as_ref()?;
+        if raw.is_empty() {
+            return None;
+        }
+        let base = PathBuf::from(raw);
+        if !base.is_absolute() || !StdStageFs.owner_only_dir(&base) {
+            return None;
+        }
+        Some(base.join("meldilorn").join("staging"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = runtime;
+        None
+    }
+}
+
+/// Create `dir` at mode `0o700` and sweep stale staged files.
+/// A symlink on that path is an error.
+pub fn init_staging(dir: &Path) -> Result<(), StageError> {
     let fs = StdStageFs;
-    fs.ensure_dir(root)?;
-    let staging = root.join("staging");
-    fs.ensure_dir(&staging)?;
-    startup_sweep(&staging)
+    fs.ensure_dir(dir)?;
+    startup_sweep(dir)
 }
 
 #[cfg(test)]
@@ -170,29 +199,110 @@ fn sweep_with(fs: &dyn StageFs, dir: &Path) -> Result<(), StageError> {
             return Err(StageError::Failed);
         }
     }
+    let ours = our_instance_dir(dir)?;
     let entries = fs.list(dir)?;
-    let mut stale = Vec::new();
+    let mut remove = Vec::new();
+    let mut tighten = Vec::new();
     for path in entries {
         match fs.kind(&path)? {
-            NodeKind::File { single_link: true } => {
-                if is_live(&path)? {
-                    fs.tighten_file(&path)?;
+            NodeKind::Symlink => return Err(StageError::Failed),
+            NodeKind::Directory => {
+                if ours.as_ref() == Some(&path) {
+                    collect_owned(&mut tighten, fs, &path)?;
                 } else {
-                    stale.push(path);
+                    collect_unlocked(&mut remove, fs, &path)?;
                 }
             }
-            NodeKind::Missing => {}
-            NodeKind::Symlink
-            | NodeKind::Directory
-            | NodeKind::Other
-            | NodeKind::File { single_link: false } => return Err(StageError::Failed),
+            NodeKind::Missing | NodeKind::File { .. } | NodeKind::Other => {}
         }
     }
-    for path in stale {
+    for path in tighten {
+        fs.tighten_file(&path)?;
+    }
+    for path in remove {
         fs.remove(&path)?;
     }
     fs.tighten_dir(dir)?;
     fs.fsync_dir(dir)
+}
+
+fn our_instance_dir(root: &Path) -> Result<Option<PathBuf>, StageError> {
+    let guard = INSTANCES.lock().map_err(|_| StageError::Failed)?;
+    Ok(guard
+        .iter()
+        .find(|held| held.root == root)
+        .map(|held| held.dir.clone()))
+}
+
+fn collect_owned(
+    tighten: &mut Vec<PathBuf>,
+    fs: &dyn StageFs,
+    dir: &Path,
+) -> Result<(), StageError> {
+    for path in fs.list(dir)? {
+        if !is_staged_name(&path) {
+            continue;
+        }
+        match fs.kind(&path)? {
+            NodeKind::File { single_link: true } => tighten.push(path),
+            NodeKind::File { single_link: false } | NodeKind::Symlink => {
+                return Err(StageError::Failed);
+            }
+            NodeKind::Missing | NodeKind::Directory | NodeKind::Other => {}
+        }
+    }
+    Ok(())
+}
+
+fn collect_unlocked(
+    remove: &mut Vec<PathBuf>,
+    fs: &dyn StageFs,
+    dir: &Path,
+) -> Result<(), StageError> {
+    let lock_path = dir.join("lock");
+    let Some(_held) = try_lock_file(&lock_path)? else {
+        return Ok(());
+    };
+    for path in fs.list(dir)? {
+        if !is_staged_name(&path) {
+            continue;
+        }
+        match fs.kind(&path)? {
+            NodeKind::File { single_link: true } => remove.push(path),
+            NodeKind::File { single_link: false } | NodeKind::Symlink => {
+                return Err(StageError::Failed);
+            }
+            NodeKind::Missing | NodeKind::Directory | NodeKind::Other => {}
+        }
+    }
+    Ok(())
+}
+
+fn is_staged_name(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let Some(rest) = name.strip_prefix("staged-") else {
+        return false;
+    };
+    rest.len() == 32 && rest.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn instance_dir(fs: &dyn StageFs, root: &Path) -> Result<PathBuf, StageError> {
+    let mut guard = INSTANCES.lock().map_err(|_| StageError::Failed)?;
+    if let Some(held) = guard.iter().find(|held| held.root == root) {
+        return Ok(held.dir.clone());
+    }
+    let dir = root.join(fs.new_id()?);
+    fs.ensure_dir(&dir)?;
+    let lock = fs.create_private(&dir.join("lock"))?;
+    lock.try_lock().map_err(|_| StageError::Failed)?;
+    guard.push(HeldInstance {
+        root: root.to_path_buf(),
+        dir: dir.clone(),
+        _lock: lock,
+    });
+    Ok(dir)
 }
 
 fn stage_with(
@@ -207,8 +317,8 @@ fn stage_with(
     if len > max_bytes {
         return Err(StageError::TooLarge);
     }
-    let path = dir.join(fs.new_name()?);
-    hold_live(&path)?;
+    let inst = instance_dir(fs, dir)?;
+    let path = inst.join(fs.new_name()?);
     let mut created = CreatedFile {
         path: path.clone(),
         armed: true,
@@ -216,10 +326,9 @@ fn stage_with(
     {
         let mut file = fs.create_private(&path)?;
         copy_from_start(&mut source_file, &mut file, max_bytes)?;
-        fs.sync_file(&file)?;
     }
     fs.private_mode(&path)?;
-    fs.fsync_dir(dir)?;
+    fs.fsync_dir(&inst)?;
     created.armed = false;
     Ok(StagedCopy { path })
 }
@@ -232,7 +341,6 @@ struct CreatedFile {
 impl Drop for CreatedFile {
     fn drop(&mut self) {
         if self.armed {
-            release_live(&self.path);
             unlink_staged(&self.path);
         }
     }
@@ -383,7 +491,10 @@ mod tests {
         let scratch = Scratch::new();
         let dir = scratch.dir();
         std::fs::create_dir(&dir).expect("dir");
-        let stale = dir.join("staged-stale");
+        let inst = dir.join("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        std::fs::create_dir(&inst).expect("inst");
+        std::fs::File::create(inst.join("lock")).expect("lock");
+        let stale = inst.join("staged-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
         std::fs::write(&stale, b"left").expect("stale");
         super::app_init(&dir).expect("init");
         assert!(!stale.exists());
@@ -403,6 +514,23 @@ mod tests {
         assert_eq!(dir, expected);
         let relative = std::ffi::OsString::from("relative");
         assert!(super::owner_data_dir_from(Some(relative), None).is_err());
+        let empty = std::ffi::OsString::from("");
+        let home = std::ffi::OsString::from("/home/owner");
+        let from_empty = super::owner_data_dir_from(Some(empty), Some(home)).expect("empty");
+        assert_eq!(from_empty, expected);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_before_the_leaf_is_an_error() {
+        let scratch = Scratch::new();
+        let real = scratch.root.join("real");
+        std::fs::create_dir(&real).expect("real");
+        let link = scratch.root.join("link");
+        std::os::unix::fs::symlink(&real, &link).expect("link");
+        let err = crate::owner_fs::ensure_owner_dir(&link.join("child"));
+        assert!(err.is_err());
+        assert!(!real.join("child").exists());
     }
 
     #[cfg(unix)]
@@ -437,7 +565,10 @@ mod tests {
         let third = stage_checked_fd(&source, &scratch.dir(), 64).expect("third");
         assert!(first.path().is_file());
         assert!(second.path().is_file());
-        let stale = scratch.dir().join("staged-stale");
+        let dead = scratch.dir().join("cccccccccccccccccccccccccccccccc");
+        std::fs::create_dir(&dead).expect("dead");
+        std::fs::File::create(dead.join("lock")).expect("lock");
+        let stale = dead.join("staged-dddddddddddddddddddddddddddddddd");
         std::fs::write(&stale, b"old").expect("stale");
         startup_sweep(&scratch.dir()).expect("sweep");
         assert!(first.path().is_file());
@@ -504,19 +635,25 @@ mod tests {
     }
 
     #[test]
-    fn directory_in_the_staging_dir_fails_the_sweep() {
+    fn held_instance_keeps_its_staged_file() {
         let scratch = Scratch::new();
         let dir = scratch.dir();
-        std::fs::create_dir_all(dir.join("nested")).expect("nested");
-        let stale = dir.join("staged-stale");
+        let nested = dir.join("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
+        std::fs::create_dir_all(&nested).expect("nested");
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(nested.join("lock"))
+            .expect("lock");
+        lock.try_lock().expect("hold");
+        let stale = nested.join("staged-ffffffffffffffffffffffffffffffff");
         std::fs::write(&stale, b"keep").expect("stale");
-        let err = match startup_sweep(&dir) {
-            Err(err) => err,
-            Ok(()) => panic!("nested"),
-        };
-        assert_eq!(err, StageError::Failed);
+        startup_sweep(&dir).expect("sweep");
         assert!(stale.is_file());
-        assert!(dir.join("nested").is_dir());
+        assert_eq!(std::fs::read(&stale).expect("bytes"), b"keep");
+        drop(lock);
     }
 
     #[cfg(unix)]

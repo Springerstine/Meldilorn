@@ -291,7 +291,25 @@ fn precreate_db(path: &Path) -> Result<(), MemoryError> {
         Err(_) => Err(MemoryError::Store),
         Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => Err(MemoryError::Store),
         Ok(meta) if !crate::owner_fs::single_link(&meta) => Err(MemoryError::Store),
-        Ok(_) => crate::owner_fs::tighten_file(path).map_err(|_| MemoryError::Store),
+        Ok(_) => {
+            let file = crate::owner_fs::open_nofollow(path).map_err(|_| MemoryError::Store)?;
+            let meta = file.metadata().map_err(|_| MemoryError::Store)?;
+            if meta.file_type().is_symlink()
+                || !meta.is_file()
+                || !crate::owner_fs::single_link(&meta)
+            {
+                return Err(MemoryError::Store);
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mut perms = meta.permissions();
+                perms.set_mode(0o600);
+                file.set_permissions(perms)
+                    .map_err(|_| MemoryError::Store)?;
+            }
+            Ok(())
+        }
     }
 }
 

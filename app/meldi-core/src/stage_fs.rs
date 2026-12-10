@@ -71,10 +71,6 @@ impl StageFs for StdStageFs {
         options.open(path).map_err(|_| StageError::Failed)
     }
 
-    fn sync_file(&self, file: &File) -> Result<(), StageError> {
-        file.sync_all().map_err(|_| StageError::Failed)
-    }
-
     fn source_len(&self, file: &File) -> Result<u64, StageError> {
         let meta = file.metadata().map_err(|_| StageError::Failed)?;
         if !meta.is_file() || !crate::owner_fs::single_link(&meta) {
@@ -84,7 +80,8 @@ impl StageFs for StdStageFs {
     }
 
     fn private_mode(&self, path: &Path) -> Result<(), StageError> {
-        let meta = fs::symlink_metadata(path).map_err(|_| StageError::Failed)?;
+        let file = crate::owner_fs::open_nofollow(path).map_err(|_| StageError::Failed)?;
+        let meta = file.metadata().map_err(|_| StageError::Failed)?;
         if meta.file_type().is_symlink() || !meta.is_file() || !crate::owner_fs::single_link(&meta)
         {
             return Err(StageError::Failed);
@@ -100,19 +97,66 @@ impl StageFs for StdStageFs {
     }
 
     fn new_name(&self) -> Result<String, StageError> {
-        let mut bytes = [0u8; 16];
-        let mut random = File::open("/dev/urandom").map_err(|_| StageError::Failed)?;
-        random
-            .read_exact(&mut bytes)
-            .map_err(|_| StageError::Failed)?;
-        let mut name = String::from("staged-");
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        for byte in bytes {
-            name.push(HEX[(byte >> 4) as usize] as char);
-            name.push(HEX[(byte & 0x0f) as usize] as char);
-        }
-        Ok(name)
+        Ok(format!("staged-{}", self.new_id()?))
     }
+
+    fn new_id(&self) -> Result<String, StageError> {
+        fresh_id()
+    }
+
+    fn owner_only_dir(&self, path: &Path) -> bool {
+        let Ok(meta) = fs::symlink_metadata(path) else {
+            return false;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            meta.permissions().mode() & 0o077 == 0
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = meta;
+            true
+        }
+    }
+}
+
+pub(crate) fn try_lock_file(path: &Path) -> Result<Option<File>, StageError> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(crate::host_file::O_NOFOLLOW);
+    }
+    let file = match options.open(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(StageError::Failed),
+        Ok(file) => file,
+    };
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(_)) => Err(StageError::Failed),
+    }
+}
+
+fn fresh_id() -> Result<String, StageError> {
+    let mut bytes = [0u8; 16];
+    let mut random = File::open("/dev/urandom").map_err(|_| StageError::Failed)?;
+    random
+        .read_exact(&mut bytes)
+        .map_err(|_| StageError::Failed)?;
+    let mut name = String::with_capacity(32);
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for byte in bytes {
+        name.push(HEX[(byte >> 4) as usize] as char);
+        name.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    Ok(name)
 }
 
 pub(crate) fn unlink_staged(path: &Path) {

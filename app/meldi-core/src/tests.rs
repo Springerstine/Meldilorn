@@ -1134,3 +1134,84 @@ fn assert_bad_path(file_path: &str) {
     );
     assert_eq!(spy.apply_calls, 0);
 }
+
+#[test]
+fn hold_live_copy_until_stdin_closes() {
+    let Ok(staging) = std::env::var("MELDI_HOLD_STAGING") else {
+        return;
+    };
+    let source_path = std::env::var("MELDI_HOLD_SOURCE").expect("source");
+    let ready = std::env::var("MELDI_HOLD_READY").expect("ready");
+    std::fs::write(&source_path, b"held").expect("bytes");
+    let file = std::fs::File::open(&source_path).expect("open");
+    let grant = crate::grant::OpenedGrant::from_checked_file(file);
+    let staged =
+        crate::stage_checked_fd(&grant, std::path::Path::new(&staging), 64).expect("stage");
+    std::fs::write(&ready, b"1").expect("ready file");
+    let mut stdin = std::io::stdin();
+    let mut byte = [0u8; 1];
+    let _ = std::io::Read::read(&mut stdin, &mut byte);
+    drop(staged);
+}
+
+#[test]
+fn parent_sweep_leaves_a_child_live_copy() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let scratch = std::env::temp_dir().join(format!("meldi-stage-proc-{nanos}"));
+    std::fs::create_dir_all(&scratch).expect("scratch");
+    let staging = scratch.join("staging");
+    std::fs::create_dir(&staging).expect("staging");
+    let source = scratch.join("source.txt");
+    let ready = scratch.join("ready");
+    let mut child = std::process::Command::new(std::env::current_exe().expect("exe"))
+        .arg("tests::hold_live_copy_until_stdin_closes")
+        .arg("--exact")
+        .env("MELDI_HOLD_STAGING", &staging)
+        .env("MELDI_HOLD_SOURCE", &source)
+        .env("MELDI_HOLD_READY", &ready)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::inherit())
+        .spawn()
+        .expect("child");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !ready.is_file() {
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("child did not stage a file");
+        }
+        if child.try_wait().expect("wait").is_some() {
+            panic!("child exited before the file was ready");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    crate::startup_sweep(&staging).expect("sweep");
+    let staged = find_staged_file(&staging);
+    assert_eq!(std::fs::read(&staged).expect("read"), b"held");
+    drop(child.stdin.take());
+    let status = child.wait().expect("join");
+    assert!(status.success());
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+fn find_staged_file(staging: &std::path::Path) -> std::path::PathBuf {
+    for entry in std::fs::read_dir(staging).expect("staging") {
+        let entry = entry.expect("entry");
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        for file in std::fs::read_dir(&path).expect("instance") {
+            let file = file.expect("file");
+            let name = file.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("staged-") {
+                return file.path();
+            }
+        }
+    }
+    panic!("no staged file");
+}
