@@ -11,9 +11,9 @@ Zachary decides. This note does not pick an option. This note does not build a h
 
 The core opens the granted file in this process. This process resolves an fd path. `/proc/self/fd/N` and `/dev/fd/N` name an fd in the process that opens that path. That process is Meldilorn. `/proc/self/fd/N` and `/dev/fd/N` are not a handoff.
 
-The Docker daemon is a different process. It has its own fd table (https://docs.docker.com/engine/storage/bind-mounts/). A macOS VM cannot see `/dev/fd` (https://docs.docker.com/desktop/setup/install/mac-install/).
+The Docker daemon is a different process. A file descriptor is an index in that process's table of open file descriptors (https://man7.org/linux/man-pages/man2/open.2.html). Bind mounts are created on the Docker daemon host. On Docker Desktop, that host is a Linux VM (https://docs.docker.com/engine/storage/bind-mounts/).
 
-The Rust standard library owns the fd in `OwnedFd`. The open sets close-on-exec (https://doc.rust-lang.org/std/os/fd/struct.OwnedFd.html). A spawned Podman does not inherit the fd (`O_CLOEXEC`, https://man7.org/linux/man-pages/man2/open.2.html).
+The standard library sets `CLOEXEC` by default on every fd it opens (https://doc.rust-lang.org/std/os/unix/process/trait.CommandExt.html#method.exec). A spawned Podman does not inherit that fd.
 
 The core returns `NoHandoff`. It emits no mount. Runtime argv stays in the adapter. That function also returns `NoHandoff`. The merged slice does not spawn Podman or Docker.
 
@@ -43,6 +43,7 @@ Four options follow. Zachary decides. This note does not rank them. This note do
 - The copy takes disk space and time.
 - The staging path is a new file. The core must create it, limit it, and delete it.
 - A later write to the source does not change the staged file.
+- The checked identity stays on the source fd. The checks are dev, inode, `nlink`, and the symlink loop (`../changes/container-checked-fd/specs/sandbox-port/spec.md` line 82). The staging file needs its own protection.
 
 **Architecture lesson.** A copy is a new file. The process that opens the copy resolves that new path. The original fd stays in this process.
 
@@ -63,6 +64,7 @@ Four options follow. Zachary decides. This note does not rank them. This note do
 - This process must stay up while it copies the bytes.
 - A large file takes time. It can also take memory.
 - A stream does not prove a mount.
+- The checked identity stays on the source fd. The checks are dev, inode, `nlink`, and the symlink loop (`../changes/container-checked-fd/specs/sandbox-port/spec.md` line 82). The stream needs its own protection.
 
 **Architecture lesson.** A stream moves bytes across a process boundary. It does not move an fd number into another fd table.
 
@@ -79,8 +81,8 @@ Four options follow. Zachary decides. This note does not rank them. This note do
 
 - The option needs `unsafe`. The crate forbids `unsafe` today.
 - Podman says `--preserve-fds` is not available with the remote Podman client. That includes Mac and Windows, except WSL2 (https://docs.podman.io/en/latest/markdown/podman-run.1.html).
-- The Docker daemon has its own fd table. This flag does not change that daemon.
-- A macOS VM cannot see host `/dev/fd`. Remote Podman on macOS is outside this flag.
+- The Docker daemon has its own fd table. A file descriptor is an index in that process's table of open file descriptors (https://man7.org/linux/man-pages/man2/open.2.html). This flag does not change that daemon.
+- Bind mounts are created on the Docker daemon host. On Docker Desktop, that host is a Linux VM (https://docs.docker.com/engine/storage/bind-mounts/). Remote Podman on macOS is outside this flag.
 - `/proc/self/fd/N` and `/dev/fd/N` in this process are still not a handoff.
 
 **Architecture lesson.** Fd inheritance is a contract with the local client that starts the runtime. A daemon fd table and a VM sit outside that contract.
