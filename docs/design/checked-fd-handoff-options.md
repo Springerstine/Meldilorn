@@ -5,7 +5,7 @@
 - Owner: Dev Security. Reviewers: Dev Architect, Dev Networking.
 - Related: ADR-0008, ADR-0019 (`../decisions/0019-private-staging-copy.md`), P3-1c and P3-14 in `phase3-build-plan.md`, `../changes/container-checked-fd/design.md`.
 
-Zachary's pick (Dec 10, 2026, 2:24 PM CT) is Option A plus Option D. ADR-0019 records that pick. This note does not build the slice. P3-1 / PR3-3 stays open until that slice proves the mount.
+Zachary approved the long-term recommendation; that recommendation is A + D (Dec 10, 2026, 2:24 PM CT). ADR-0019 records that approval. This note does not build the slice. P3-1 / PR3-3 stays open until that slice proves the mount.
 
 ## 1. Why binding fails closed
 
@@ -107,4 +107,4 @@ Four options follow. ADR-0019 accepts Option A with Option D. None of these opti
 
 ## 4. Decision
 
-Status: DECIDED. The decision equals Option A plus Option D. Zachary's pick (Dec 10, 2026, 2:24 PM CT) is a private staging copy, and fail closed on any failed check. The ADR is `../decisions/0019-private-staging-copy.md`. This note does not build the slice. P3-1 / PR3-3 stays open until that slice proves the mount.
+Status: DECIDED. The decision equals A + D. Zachary approved the long-term recommendation; that recommendation is A + D (Dec 10, 2026, 2:24 PM CT). The ADR is `../decisions/0019-private-staging-copy.md`. This note does not build the slice. P3-1 / PR3-3 stays open until that slice proves the mount.

@@ -6,7 +6,7 @@
 - Owner: Dev Security. Reviewers: Dev Architect, Dev Networking
 - Format: MADR (https://adr.github.io/madr/)
 - Related: ADR-0008, `../design/checked-fd-handoff-options.md`, P3-1c, P3-14 in `../design/phase3-build-plan.md`.
-- **Zachary's pick (Dec 10, 2026, 2:24 PM CT): Option A, private staging copy, with D, fail closed on any failed check.**
+- **Zachary approved the long-term recommendation; that recommendation is A + D (Dec 10, 2026, 2:24 PM CT).** His words: "Go with recommendation that benefits us more in the long term".
 
 ## Context and problem
 
@@ -53,7 +53,7 @@ A failed check returns no mount. The core emits no mount for that check.
 
 ## Decision outcome
 
-**Zachary's pick (Dec 10, 2026, 2:24 PM CT): Option A, private staging copy, with D, fail closed on any failed check.**
+**Zachary approved the long-term recommendation; that recommendation is A + D.**
 
 The slice copies from the checked source fd into a private staging directory. The directory permissions allow only the owner. The staged file has its own protection. The slice sets a size limit and fails closed above that limit. This ADR does not pick the byte count. The slice deletes the staged file on every exit path. A source edit after the copy is not in the staged file. Any failed check emits no mount.
 

@@ -113,7 +113,7 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 - Scope: `app/meldi-core`. Container binding fails closed on every platform, including an explicit macOS path. The core returns `NoHandoff`. It emits no mount. `/proc/self/fd/N` and `/dev/fd/N` name an fd in this process. The Docker daemon resolves its own fd table. A macOS VM cannot see `/dev/fd`. The standard library opens with `O_CLOEXEC`, so a spawned Podman does not inherit the fd. No handoff exists. This slice does not build one. Runtime argv stays in the adapter, and that function also returns `NoHandoff`. This slice does not spawn Podman or Docker. It does not claim a live container run. It does not add an endpoint, a listener, or crypto. Seccomp, the loopback block, `openat2` / `RESOLVE_BENEATH`, the owner-only approval path, and `apply_write` stay carries.
 - Exit test: the rows in `../changes/container-checked-fd/specs/sandbox-port/spec.md`. The requirement to cite is line 109 of that file. This slice meets R-SAFE-7. It does not meet the container half of R-SAFE-6 until P3-14 proves the mount. P3-1 / PR3-3 stays open until that slice proves the mount.
 - Carries closed: none of P3-1 / PR3-3.
-- Carries still open: ADR-0019 accepts Option A with Option D. The options note is `checked-fd-handoff-options.md`. That note is DECIDED. P3-14 is the build slice. This plan does not build it here. P3-3 / PR3-1 (`openat2` / `RESOLVE_BENEATH`). P3R2-2 / PR3R2-2 (no owner-only approval path). `apply_write` still takes `Approval` (PR3-5). Seccomp and the loopback block (PR2-4). A live container run. `O_NONBLOCK` stays set.
+- Carries still open: P3-1 stays open until P3-14 proves the mount. ADR-0019 accepts Option A with Option D. The options note is `checked-fd-handoff-options.md`. That note is DECIDED. P3-14 is the build slice. This plan does not build it here. P3-3 / PR3-1 (`openat2` / `RESOLVE_BENEATH`). P3R2-2 / PR3R2-2 (no owner-only approval path). `apply_write` still takes `Approval` (PR3-5). Seccomp and the loopback block (PR2-4). A live container run. `O_NONBLOCK` stays set.
 
 ### Proposed spike. Harness comparison
 
@@ -213,7 +213,7 @@ This section is its own later slice. It is not part of the profile store. It is 
 
 - Status: ACCEPTED by ADR-0019. This plan does not build the slice.
 - Scope: a private staging directory with owner-only permissions. The core copies bytes from the checked source fd. The staged file has its own protection. The slice sets a size limit and fails closed above that limit. The slice deletes the staged file on every exit path. A source edit after the copy is not in the staged file. Any failed check emits no mount (Option D).
-- ADR-0019 accepts Option A with Option D. Zachary's pick was Dec 10, 2026, at 2:24 PM CT. Option C stays deferred. It may return as a Linux-only add-on outside `meldi-core`. `meldi-core` keeps `forbid(unsafe_code)`.
+- ADR-0019 accepts Option A with Option D. Zachary approved the long-term recommendation; that recommendation is A + D (Dec 10, 2026, 2:24 PM CT). Option C stays deferred. It may return as a Linux-only add-on outside `meldi-core`. `meldi-core` keeps `forbid(unsafe_code)`.
 - This slice adds no crypto. It adds no endpoint. It adds no listener.
 - Exit test: a later change folder proves the mount. P3-1 / PR3-3 stays open until this slice proves the mount.
 - Carries closed: none of P3-1 / PR3-3 in this plan.

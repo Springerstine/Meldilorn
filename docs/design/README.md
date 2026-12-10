@@ -1,7 +1,7 @@
 # Design Docs Index
 
 - Status: Draft. These docs describe the design. They do not add a new decision.
-- Sources: ADR-0001 to ADR-0009 (ACCEPTED 2026-11-29), ADR-0010 (ACCEPTED 2026-12-04; Option A, Leptos CSR in a Tauri shell), ADR-0011 (ACCEPTED 2026-11-30; agent design list ACCEPTED 2026-12-05), ADR-0012 to ADR-0018 (ACCEPTED 2026-12-05), PRD v0.1, and `../open-questions.md`.
+- Sources: ADR-0001 to ADR-0009 (ACCEPTED 2026-11-29), ADR-0010 (ACCEPTED 2026-12-04; Option A, Leptos CSR in a Tauri shell), ADR-0011 (ACCEPTED 2026-11-30; agent design list ACCEPTED 2026-12-05), ADR-0012 to ADR-0018 (ACCEPTED 2026-12-05), ADR-0019 (ACCEPTED 2026-12-10), PRD v0.1, and `../open-questions.md`.
 - Language: ASD-STE100. Short sentences. Active voice.
 - Template: `rfc-template.md`.
 - Diagrams: Mermaid flowcharts. The C4 model names the levels (https://c4model.com/). Mermaid flowcharts keep wide renderer support. Mermaid also has a C4 diagram type. Its docs call that type experimental (https://mermaid.js.org/syntax/c4.html) [UNVERIFIED: renderer support not re-tested here].
