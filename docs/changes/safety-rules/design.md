@@ -8,21 +8,23 @@
 
 ### 4.2 Components and responsibilities
 
-`SafetyProfile` holds the rules, the declared actions, the file list, the secret names, and the audit rows. The manifest is a request. The core checks it before a rule runs. Ask returns a pause. It does not run the action. Tool output is ignored.
+`SafetyProfile` holds the declared actions, the file list, and the secret names. `PolicyPort` answers the rule. `AuditPort` stores the row. `MemoryPolicy` and `MemoryAudit` are test adapters. Each one keeps a `Vec`. The manifest is a request. The core checks it before a rule runs. Ask returns a pause. It does not run the action. It still writes one Ask row. No matching rule is Deny. Tool output is ignored.
 
 ### 4.3 Interfaces and contracts
 
-`check` uses the rule for a declared action. An undeclared action returns `Blocked` and appends a block row. Allow and deny append their own rows. Ask does not append an allow row.
+`Rule`, `Decision`, and `Outcome` use the names Allow, Ask, and Deny.
 
-`check_file` denies a path that is not in the file list. A weaker override does not add that path.
+`check` takes a `PolicyPort` and an `AuditPort`. A declared action uses its rule. No rule means Deny. An undeclared action returns `Blocked` and appends a Deny row. Allow, Ask, and Deny each append one row.
 
-`save_secret` accepts a name. It refuses a value. The value is not stored.
+`check_file` denies a path that is not in the file list. A weaker override does not add that path. The check does not branch on the override flag.
+
+`save_secret` takes `SecretRef::Name`. The type has no value variant.
 
 `ingest_tool_output` does not change rules or files.
 
 ### 4.5 Error handling
 
-`SafetyError::Blocked` is a missing manifest grant. `SafetyError::SecretValue` is a refused secret value. Neither error stores the value.
+`SafetyError::Blocked` is a missing manifest grant. The error does not store a secret.
 
 ### 4.6 Security and privacy
 

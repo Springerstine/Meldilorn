@@ -6,7 +6,7 @@ A profile can be saved. It cannot set allow, ask, or deny yet. Phase 3 slice P3-
 
 ## What changes
 
-The core stores one rule per tool action. The rule is allow, ask, or deny. Ask pauses and shows the input. A grant outside the manifest is blocked and logged. Allow, deny, and block each add an audit row. A secret value is refused. A secret name is kept. A weaker override does not skip the permission list. Tool output does not change the manifest.
+The core stores one rule per tool action. The names are Allow, Ask, and Deny. Ask pauses and shows the input. Ask writes one audit row. A grant outside the manifest is denied and logged. No matching rule is Deny. A secret is a name. The API has no value. A weaker override does not skip the permission list. Tool output does not change the manifest. `PolicyPort` and `AuditPort` are the ports. The in-memory lists are test adapters.
 
 ## Capabilities
 
