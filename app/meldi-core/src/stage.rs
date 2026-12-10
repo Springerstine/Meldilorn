@@ -94,7 +94,7 @@ fn is_live(path: &Path) -> Result<bool, StageError> {
     Ok(live.contains(path))
 }
 
-/// The owner data directory. Profile files and memory files use this same root.
+/// The owner data directory. Profile files and memory files will use this same root.
 /// The path comes from `XDG_DATA_HOME` or the home data directory.
 /// A relative path is an error. This function does not use a source-tree path.
 pub fn owner_data_dir() -> Result<PathBuf, StageError> {
@@ -140,8 +140,8 @@ pub fn init_staging(root: &Path) -> Result<(), StageError> {
     startup_sweep(&staging)
 }
 
-/// App startup calls this once. It sweeps one staging directory.
-pub fn app_init(staging_dir: &Path) -> Result<(), StageError> {
+#[cfg(test)]
+pub(crate) fn app_init(staging_dir: &Path) -> Result<(), StageError> {
     startup_sweep(staging_dir)
 }
 
@@ -385,7 +385,7 @@ mod tests {
         std::fs::create_dir(&dir).expect("dir");
         let stale = dir.join("staged-stale");
         std::fs::write(&stale, b"left").expect("stale");
-        crate::app_init(&dir).expect("init");
+        super::app_init(&dir).expect("init");
         assert!(!stale.exists());
         #[cfg(unix)]
         assert_eq!(perm_bits(&dir), 0o700);

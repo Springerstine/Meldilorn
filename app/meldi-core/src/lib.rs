@@ -35,7 +35,7 @@ pub use profile::{
     save_conflict_labels, PlainDiff, Profile, ProfileStore, SaveChoice, StoreError, Version,
 };
 pub use stage::{
-    app_init, init_staging, owner_data_dir, stage_checked_fd, startup_sweep, StageError, StagedCopy,
+    init_staging, owner_data_dir, stage_checked_fd, startup_sweep, StageError, StagedCopy,
 };
 
 #[cfg(test)]
