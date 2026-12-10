@@ -59,14 +59,21 @@ WHEN `AuditPort::append` fails, THE SYSTEM SHALL return `Err` before Allow, Ask,
 - THEN `a_failed_append_returns_err_before_allow_ask_or_deny` passes
 - AND the run count stays at 0
 
-WHEN the core stores a label, THE SYSTEM SHALL keep at most 256 bytes AND SHALL reject a control character.
+WHEN the core stores a label, THE SYSTEM SHALL keep at most 256 bytes. THE SYSTEM SHALL reject `char::is_control`, U+202A through U+202E, U+2066 through U+2069, U+200B, U+0085, U+2028, and U+2029. WHEN the label fails that filter, THE SYSTEM SHALL still write one Deny row. The stored label SHALL be `rejected-label`.
 
 #### Scenario: Short label
 
 - WHEN the label is 256 bytes
-- THEN `a_label_stores_the_short_name_and_rejects_a_long_or_control_label` passes
-- AND a longer label is rejected
-- AND a newline is rejected
+- THEN `a_label_stores_256_bytes_and_rejects_hidden_characters` passes
+- AND a hidden character is rejected
+- WHEN the label is longer than 256 bytes
+- THEN `a_long_label_still_writes_a_deny_row` passes
+- AND the row says Deny
+- AND the stored label is `rejected-label`
+- WHEN the label has a control character
+- THEN `a_control_label_still_writes_a_deny_row` passes
+- AND the row says Deny
+- AND the stored label is `rejected-label`
 
 ### Requirement: No matching rule is Deny
 
@@ -82,7 +89,7 @@ WHEN a declared action has no rule, THE SYSTEM SHALL decide Deny AND SHALL appen
 
 ### Requirement: Secrets are names
 
-WHEN the caller saves a secret, THE SYSTEM SHALL keep a `SecretName`. THE SYSTEM SHALL reject a string that is not `[A-Za-z0-9_.-]{1,64}`.
+WHEN the caller saves a secret, THE SYSTEM SHALL keep a `SecretName`. SecretName holds names only. THE SYSTEM SHALL reject a string that is not `[A-Za-z0-9_.-]{1,64}`.
 
 #### Scenario: Name only
 

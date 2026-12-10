@@ -18,7 +18,7 @@
 
 `check_file` denies a path that is not in the file list. A weaker override does not add that path. The check does not branch on the override flag.
 
-`save_secret` takes `SecretName`. The name matches `[A-Za-z0-9_.-]{1,64}`. A value-like string is rejected.
+`save_secret` takes `SecretName`. SecretName holds names only. It does not hold a secret value. The name matches `[A-Za-z0-9_.-]{1,64}`. A value-like string is rejected.
 
 `ingest_tool_output` does not change rules or files.
 
@@ -28,7 +28,7 @@
 
 ### 4.6 Security and privacy
 
-The audit row stores the owner id, the outcome, and a short label. The label is at most 256 bytes. A control character is rejected. The row does not store a secret value. Audit signing is hybrid Ed25519+ML-DSA-65 (ADR-0015). This slice does not sign. It does not open a listener. It does not emit a mount.
+The audit row stores the owner id, the outcome, and a short label. The label is at most 256 bytes. The filter rejects `char::is_control`, U+202A through U+202E, U+2066 through U+2069, U+200B, U+0085, U+2028, and U+2029. A rejected label still writes one Deny row. The stored label is `rejected-label`. `AuditRow` copies the owner id from the profile. Callers do not pass an owner id into the row. The row does not store a secret value. Audit signing is hybrid Ed25519+ML-DSA-65 (ADR-0015). This slice does not sign. It does not open a listener. It does not emit a mount.
 
 ## 6. Testing and acceptance
 
