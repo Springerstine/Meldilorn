@@ -36,6 +36,8 @@ Keep theirs decodes the outside profile. When the decoded profile id differs fro
 
 A memory row has a profile id, an owner id, the scope name `note`, and the note bytes. Session rows live in the process only. Long-term rows live in that profile's SQLite file.
 
+Data at rest is plaintext. A later slice adds AES-256-GCM or ChaCha20-Poly1305 for data at rest. SQLCipher's AES-256-CBC is not that rule. Stop overwrites session note bytes with zeros before it drops them.
+
 ### 4.5 Error handling
 
 `MemoryError` carries no path and no note text. `MemoryStore` does not implement `Debug`.
