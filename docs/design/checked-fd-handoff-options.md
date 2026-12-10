@@ -1,11 +1,11 @@
 # Checked-fd handoff options
 
-- Status: PROPOSED. This file lists options. It is not a decision. It is not an ADR.
+- Status: DECIDED. This file lists the options. The decision is ADR-0019. This file is not the ADR.
 - Date: 2026-12-10.
 - Owner: Dev Security. Reviewers: Dev Architect, Dev Networking.
-- Related: ADR-0008, P3-1c in `phase3-build-plan.md`, `../changes/container-checked-fd/design.md`.
+- Related: ADR-0008, ADR-0019 (`../decisions/0019-private-staging-copy.md`), P3-1c and P3-14 in `phase3-build-plan.md`, `../changes/container-checked-fd/design.md`.
 
-Zachary decides. This note does not pick an option. This note does not build a handoff. P3-1 / PR3-3 stays open.
+Zachary approved the long-term recommendation; that recommendation is A + D (Dec 10, 2026, 2:24 PM CT). ADR-0019 records that approval. This note does not build the slice. P3-1 / PR3-3 stays open until that slice proves the mount.
 
 ## 1. Why binding fails closed
 
@@ -25,7 +25,7 @@ A later build that adds crypto we control uses this rule. TLS is 1.3 only. Key e
 
 ## 3. Options
 
-Four options follow. Zachary decides. This note does not rank them. This note does not pick one. None of these options closes P3-1 / PR3-3.
+Four options follow. ADR-0019 accepts Option A with Option D. None of these options closes P3-1 / PR3-3.
 
 ### A. Staging copy
 
@@ -107,4 +107,4 @@ Four options follow. Zachary decides. This note does not rank them. This note do
 
 ## 4. Decision
 
-No option is selected. Zachary decides. A selected option needs an ADR after that decision. P3-1 / PR3-3 stays open. This note does not close it.
+Status: DECIDED. The decision equals A + D. Zachary approved the long-term recommendation; that recommendation is A + D (Dec 10, 2026, 2:24 PM CT). The ADR is `../decisions/0019-private-staging-copy.md`. This note does not build the slice. P3-1 / PR3-3 stays open until that slice proves the mount.
