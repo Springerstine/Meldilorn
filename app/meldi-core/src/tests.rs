@@ -647,6 +647,7 @@ fn container_bind_fails_closed_on_linux() {
     assert_eq!(spy.apply_calls, 0);
     assert!(spy.last_args.is_empty());
     let plan = plan_granted_path(SandboxTier::Container, &host, "/granted/ok.txt").expect("plan");
+    assert_eq!(plan.hold(), PathHold::ReadOnly);
     assert!(plan.args().iter().all(|arg| arg != "--volume"));
     assert!(plan
         .args()
@@ -673,6 +674,7 @@ fn container_bind_fails_closed_on_macos() {
     assert_eq!(spy.apply_calls, 0);
     assert!(spy.last_args.is_empty());
     let plan = plan_granted_path(SandboxTier::Container, &host, "/granted/ok.txt").expect("plan");
+    assert_eq!(plan.hold(), PathHold::ReadOnly);
     assert!(plan.args().iter().all(|arg| arg != "--volume"));
     assert!(plan
         .args()
@@ -797,6 +799,7 @@ fn stale_or_cloned_plan_has_no_fd_number() {
     use std::os::unix::io::AsRawFd;
     let fd = opened.file.as_raw_fd();
     let plan = plan_granted_path(SandboxTier::Container, &host, "/granted/ok.txt").expect("plan");
+    assert_eq!(plan.hold(), PathHold::ReadOnly);
     assert!(plan.args().iter().all(|arg| arg != "--volume"));
     assert!(plan
         .args()

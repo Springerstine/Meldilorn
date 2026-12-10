@@ -115,6 +115,11 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 - Carries closed: none of P3-1 / PR3-3.
 - Carries still open: P3-1 / PR3-3 until a spike proves the mount. P3-3 / PR3-1 (`openat2` / `RESOLVE_BENEATH`). P3R2-2 / PR3R2-2 (no owner-only approval path). `apply_write` still takes `Approval` (PR3-5). Seccomp and the loopback block (PR2-4). A live container run. `O_NONBLOCK` stays set.
 
+### Proposed spike. Harness comparison
+
+- Status: PROPOSED. This plan does not build the spike. Zachary decides before any code. The doc is `harness-comparison-spike.md`.
+- The spike uses one local model on a 16 GB CPU-only machine. It does not build a handoff. It does not close P3-1 / PR3-3.
+
 ### P3-2. Profile store
 
 - Scope: save, diff, rollback, and copy (R-PROF-1, R-PROF-2, R-PROF-3, R-PROF-4, R-PROF-8). The core has no industry-specific logic.
