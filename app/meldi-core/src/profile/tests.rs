@@ -688,3 +688,54 @@ fn fifo_profile_file_does_not_block() {
     assert!(status.success());
     assert_eq!(err_only(scratch.store.history("p"), "fifo"), StoreError::Io);
 }
+
+#[cfg(unix)]
+#[test]
+fn hard_linked_profile_file_is_an_error() {
+    let mut scratch = Scratch::new();
+    scratch
+        .store
+        .save(&sample("p", &["planner"]), None, None)
+        .expect("save");
+    let head = scratch.root.join("p/profile.json");
+    std::fs::hard_link(&head, scratch.root.join("p/profile-link.json")).expect("link");
+    assert_eq!(
+        err_only(
+            scratch
+                .store
+                .save(&sample("p", &["planner", "next"]), None, None),
+            "nlink"
+        ),
+        StoreError::Io
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loose_profile_modes_are_tightened() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut scratch = Scratch::new();
+    scratch
+        .store
+        .save(&sample("p", &["planner"]), None, None)
+        .expect("save");
+    let dir = scratch.root.join("p");
+    let versions = scratch.root.join("p/versions");
+    let head = scratch.root.join("p/profile.json");
+    let version_file = scratch.root.join("p/versions/1/profile.json");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("dir");
+    std::fs::set_permissions(&versions, std::fs::Permissions::from_mode(0o755)).expect("versions");
+    std::fs::set_permissions(&head, std::fs::Permissions::from_mode(0o644)).expect("file");
+    std::fs::set_permissions(&version_file, std::fs::Permissions::from_mode(0o644))
+        .expect("version");
+    scratch.store.history("p").expect("history");
+    assert_eq!(perm_bits(&version_file), 0o600);
+    scratch
+        .store
+        .save(&sample("p", &["planner", "next"]), None, None)
+        .expect("again");
+    assert_eq!(perm_bits(&head), 0o600);
+    assert_eq!(perm_bits(&dir), 0o700);
+    assert_eq!(perm_bits(&versions), 0o700);
+    crate::owner_fs::fsync_dir(&versions).expect("fsync");
+}

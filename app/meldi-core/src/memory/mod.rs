@@ -7,7 +7,7 @@ mod sqlite;
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::Read;
 use std::path::Path;
 
@@ -231,12 +231,16 @@ fn random_owner_id() -> Result<[u8; OWNER_LEN], MemoryError> {
 }
 
 fn read_owner(path: &Path) -> Result<Option<[u8; OWNER_LEN]>, MemoryError> {
+    crate::owner_fs::ensure_owner_dir(path.parent().unwrap_or(path))
+        .map_err(|_| MemoryError::Store)?;
     match fs::symlink_metadata(path) {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err(MemoryError::Store),
         Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => Err(MemoryError::Store),
+        Ok(meta) if !crate::owner_fs::single_link(&meta) => Err(MemoryError::Store),
         Ok(meta) if meta.len() != 16 => Err(MemoryError::OwnerMismatch),
         Ok(_) => {
+            crate::owner_fs::tighten_file(path).map_err(|_| MemoryError::Store)?;
             let bytes = fs::read(path).map_err(|_| MemoryError::Store)?;
             let mut id = [0u8; OWNER_LEN];
             if bytes.len() != OWNER_LEN {
@@ -250,59 +254,23 @@ fn read_owner(path: &Path) -> Result<Option<[u8; OWNER_LEN]>, MemoryError> {
 
 fn write_owner(path: &Path, id: &[u8; OWNER_LEN]) -> Result<(), MemoryError> {
     let parent = path.parent().ok_or(MemoryError::Store)?;
-    ensure_dir(parent)?;
-    let file_name = path.file_name().ok_or(MemoryError::Store)?;
-    let mut tmp_name = std::ffi::OsString::from(".");
-    tmp_name.push(file_name);
-    tmp_name.push(".tmp");
-    let tmp = parent.join(tmp_name);
-    match fs::symlink_metadata(&tmp) {
-        Ok(meta) if meta.is_file() => fs::remove_file(&tmp).map_err(|_| MemoryError::Store)?,
-        Ok(_) => return Err(MemoryError::Store),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err(MemoryError::Store),
-    }
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(MemoryError::Store)?;
+    crate::owner_fs::ensure_owner_dir(parent).map_err(|_| MemoryError::Store)?;
     if let Ok(meta) = fs::symlink_metadata(path) {
-        if meta.file_type().is_symlink() || !meta.is_file() {
+        if meta.file_type().is_symlink() || !meta.is_file() || !crate::owner_fs::single_link(&meta)
+        {
             return Err(MemoryError::Store);
         }
     }
-    {
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&tmp).map_err(|_| MemoryError::Store)?;
-        std::io::Write::write_all(&mut file, id).map_err(|_| MemoryError::Store)?;
-        file.sync_all().map_err(|_| MemoryError::Store)?;
-    }
-    fs::rename(&tmp, path).map_err(|_| MemoryError::Store)?;
-    let dir = fs::File::open(parent).map_err(|_| MemoryError::Store)?;
-    dir.sync_all().map_err(|_| MemoryError::Store)
+    crate::owner_fs::write_private_atomic(parent, name, id).map_err(|_| MemoryError::Store)?;
+    crate::owner_fs::fsync_dir(parent).map_err(|_| MemoryError::Store)
 }
 
 pub(crate) fn ensure_dir(path: &Path) -> Result<(), MemoryError> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => Err(MemoryError::Store),
-        Ok(meta) if meta.is_dir() => Ok(()),
-        Ok(_) => Err(MemoryError::Store),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => create_owner_dir(path),
-        Err(_) => Err(MemoryError::Store),
-    }
-}
-
-fn create_owner_dir(path: &Path) -> Result<(), MemoryError> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(path).map_err(|_| MemoryError::Store)
+    crate::owner_fs::ensure_owner_dir(path).map_err(|_| MemoryError::Store)
 }
 
 #[cfg(test)]
