@@ -13,9 +13,18 @@ use std::path::Path;
 
 use crate::profile::valid_profile_id;
 
-use sqlite::SqliteDurable;
-
 const OWNER_LEN: usize = 16;
+
+pub(crate) trait MemoryPort {
+    fn set_mode(&mut self, profile_id: &str, mode: MemoryMode) -> Result<(), MemoryError>;
+    fn mode(&self, profile_id: &str) -> Result<Option<MemoryMode>, MemoryError>;
+    fn insert(&mut self, row: &MemoryRow) -> Result<(), MemoryError>;
+    fn rows(&self, profile_id: &str) -> Result<Vec<MemoryRow>, MemoryError>;
+    #[cfg(test)]
+    fn stored_row_count(&self, profile_id: &str) -> Result<u64, MemoryError>;
+    #[cfg(test)]
+    fn file_contains(&self, profile_id: &str, needle: &[u8]) -> Result<bool, MemoryError>;
+}
 
 /// The memory setting for one profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,17 +94,27 @@ impl fmt::Display for MemoryError {
 pub struct MemoryStore {
     owner_id: [u8; OWNER_LEN],
     session: BTreeMap<String, Vec<MemoryRow>>,
-    durable: SqliteDurable,
+    durable: Box<dyn MemoryPort>,
 }
 
 impl MemoryStore {
     pub fn open(root: &Path) -> Result<Self, MemoryError> {
+        use sqlite::SqliteDurable;
         let owner_id = load_or_create_owner(root)?;
         Ok(Self {
-            durable: SqliteDurable::new(root, owner_id),
+            durable: Box::new(SqliteDurable::new(root, owner_id)),
             owner_id,
             session: BTreeMap::new(),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_port(owner_id: [u8; OWNER_LEN], port: Box<dyn MemoryPort>) -> Self {
+        Self {
+            owner_id,
+            session: BTreeMap::new(),
+            durable: port,
+        }
     }
 
     pub fn owner_id(&self) -> &[u8; OWNER_LEN] {
@@ -166,105 +185,6 @@ impl MemoryStore {
     ) -> Result<bool, MemoryError> {
         require_profile(profile_id)?;
         self.durable.file_contains(profile_id, needle)
-    }
-}
-
-#[cfg(test)]
-pub(crate) struct FakeMemory {
-    owner_id: [u8; OWNER_LEN],
-    modes: BTreeMap<String, MemoryMode>,
-    rows: BTreeMap<String, Vec<MemoryRow>>,
-    session: BTreeMap<String, Vec<MemoryRow>>,
-}
-
-#[cfg(test)]
-impl FakeMemory {
-    pub(crate) fn open() -> Self {
-        Self {
-            owner_id: [7u8; OWNER_LEN],
-            modes: BTreeMap::new(),
-            rows: BTreeMap::new(),
-            session: BTreeMap::new(),
-        }
-    }
-
-    pub(crate) fn set_mode(
-        &mut self,
-        profile_id: &str,
-        mode: MemoryMode,
-    ) -> Result<(), MemoryError> {
-        require_profile(profile_id)?;
-        self.modes.insert(profile_id.to_string(), mode);
-        Ok(())
-    }
-
-    pub(crate) fn put(&mut self, profile_id: &str, bytes: &[u8]) -> Result<(), MemoryError> {
-        require_profile(profile_id)?;
-        let mode = self
-            .modes
-            .get(profile_id)
-            .copied()
-            .ok_or(MemoryError::ModeMissing)?;
-        let row = MemoryRow {
-            profile_id: profile_id.to_string(),
-            owner_id: self.owner_id,
-            scope_name: "note".to_string(),
-            bytes: bytes.to_vec(),
-        };
-        match mode {
-            MemoryMode::None => Ok(()),
-            MemoryMode::Session => {
-                self.session
-                    .entry(profile_id.to_string())
-                    .or_default()
-                    .push(row);
-                Ok(())
-            }
-            MemoryMode::LongTerm => {
-                self.rows
-                    .entry(profile_id.to_string())
-                    .or_default()
-                    .push(row);
-                Ok(())
-            }
-        }
-    }
-
-    pub(crate) fn query(&self, profile_id: Option<&str>) -> Result<Vec<MemoryRow>, MemoryError> {
-        let Some(profile_id) = profile_id.filter(|id| !id.is_empty()) else {
-            return Err(MemoryError::MissingProfileId);
-        };
-        require_profile(profile_id)?;
-        match self.modes.get(profile_id).copied() {
-            None | Some(MemoryMode::None) => Ok(Vec::new()),
-            Some(MemoryMode::Session) => {
-                Ok(self.session.get(profile_id).cloned().unwrap_or_default())
-            }
-            Some(MemoryMode::LongTerm) => self.checked_rows(profile_id),
-        }
-    }
-
-    pub(crate) fn stop(&mut self, profile_id: &str) -> Result<(), MemoryError> {
-        require_profile(profile_id)?;
-        self.session.remove(profile_id);
-        Ok(())
-    }
-
-    pub(crate) fn stored_row_count(&self, profile_id: &str) -> Result<u64, MemoryError> {
-        require_profile(profile_id)?;
-        let count = self.rows.get(profile_id).map(Vec::len).unwrap_or(0);
-        u64::try_from(count).map_err(|_| MemoryError::Store)
-    }
-
-    fn checked_rows(&self, profile_id: &str) -> Result<Vec<MemoryRow>, MemoryError> {
-        let rows = self.rows.get(profile_id).cloned().unwrap_or_default();
-        if rows
-            .iter()
-            .any(|row| row.owner_id != self.owner_id || row.profile_id != profile_id)
-        {
-            return Err(MemoryError::OwnerMismatch);
-        }
-        Ok(rows)
     }
 }
 

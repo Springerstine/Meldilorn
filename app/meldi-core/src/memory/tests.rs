@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::{FakeMemory, MemoryError, MemoryMode, MemoryStore};
+use super::{MemoryError, MemoryMode, MemoryPort, MemoryRow, MemoryStore};
 
 fn err_only<T, E>(result: Result<T, E>, label: &str) -> E {
     match result {
@@ -38,8 +39,80 @@ impl Drop for Scratch {
     }
 }
 
-fn assert_sqlite_modes(root: &Path) {
-    let mut store = MemoryStore::open(root).expect("open");
+fn fake_store() -> MemoryStore {
+    let owner_id = [9u8; 16];
+    MemoryStore::from_port(owner_id, Box::new(FakePort::new(owner_id)))
+}
+
+struct FakePort {
+    owner_id: [u8; 16],
+    modes: BTreeMap<String, MemoryMode>,
+    rows: BTreeMap<String, Vec<MemoryRow>>,
+}
+
+impl FakePort {
+    fn new(owner_id: [u8; 16]) -> Self {
+        Self {
+            owner_id,
+            modes: BTreeMap::new(),
+            rows: BTreeMap::new(),
+        }
+    }
+}
+
+impl MemoryPort for FakePort {
+    fn set_mode(&mut self, profile_id: &str, mode: MemoryMode) -> Result<(), MemoryError> {
+        self.modes.insert(profile_id.to_string(), mode);
+        Ok(())
+    }
+
+    fn mode(&self, profile_id: &str) -> Result<Option<MemoryMode>, MemoryError> {
+        Ok(self.modes.get(profile_id).copied())
+    }
+
+    fn insert(&mut self, row: &MemoryRow) -> Result<(), MemoryError> {
+        if row.owner_id() != &self.owner_id {
+            return Err(MemoryError::OwnerMismatch);
+        }
+        self.rows
+            .entry(row.profile_id().to_string())
+            .or_default()
+            .push(row.clone());
+        Ok(())
+    }
+
+    fn rows(&self, profile_id: &str) -> Result<Vec<MemoryRow>, MemoryError> {
+        let rows = self.rows.get(profile_id).cloned().unwrap_or_default();
+        if rows
+            .iter()
+            .any(|row| row.owner_id() != &self.owner_id || row.profile_id() != profile_id)
+        {
+            return Err(MemoryError::OwnerMismatch);
+        }
+        Ok(rows)
+    }
+
+    #[cfg(test)]
+    fn stored_row_count(&self, profile_id: &str) -> Result<u64, MemoryError> {
+        let count = self.rows.get(profile_id).map(Vec::len).unwrap_or(0);
+        u64::try_from(count).map_err(|_| MemoryError::Store)
+    }
+
+    #[cfg(test)]
+    fn file_contains(&self, profile_id: &str, needle: &[u8]) -> Result<bool, MemoryError> {
+        if needle.is_empty() {
+            return Err(MemoryError::Store);
+        }
+        let rows = self.rows.get(profile_id).map(Vec::as_slice).unwrap_or(&[]);
+        Ok(rows.iter().any(|row| {
+            row.bytes()
+                .windows(needle.len())
+                .any(|window| window == needle)
+        }))
+    }
+}
+
+fn assert_modes(store: &mut MemoryStore) {
     store.set_mode("none-p", MemoryMode::None).expect("none");
     store.put("none-p", b"none-note").expect("put none");
     assert!(store.query(Some("none-p")).expect("q").is_empty());
@@ -61,6 +134,20 @@ fn assert_sqlite_modes(root: &Path) {
         .expect("file"));
     store.stop("sess-p").expect("stop");
     assert!(store.query(Some("sess-p")).expect("after stop").is_empty());
+
+    store
+        .set_mode("long-p", MemoryMode::LongTerm)
+        .expect("long");
+    store.put("long-p", b"kept-note").expect("put long");
+    let rows = store.query(Some("long-p")).expect("kept");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].bytes(), b"kept-note");
+    assert_eq!(rows[0].owner_id().len(), 16);
+}
+
+fn assert_sqlite_modes(root: &Path) {
+    let mut store = MemoryStore::open(root).expect("open");
+    assert_modes(&mut store);
     drop(store);
 
     let store = MemoryStore::open(root).expect("reopen");
@@ -68,48 +155,15 @@ fn assert_sqlite_modes(root: &Path) {
     assert!(!store
         .durable_contains("sess-p", b"session-note")
         .expect("file"));
-
-    drop(store);
-    let mut store = MemoryStore::open(root).expect("long open");
-    store
-        .set_mode("long-p", MemoryMode::LongTerm)
-        .expect("long");
-    store.put("long-p", b"kept-note").expect("put long");
-    drop(store);
-    let store = MemoryStore::open(root).expect("next run");
     let rows = store.query(Some("long-p")).expect("kept");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].bytes(), b"kept-note");
     assert_eq!(rows[0].owner_id(), store.owner_id());
-    assert_eq!(rows[0].owner_id().len(), 16);
 }
 
 fn assert_fake_modes() {
-    let mut store = FakeMemory::open();
-    store.set_mode("none-p", MemoryMode::None).expect("none");
-    store.put("none-p", b"none-note").expect("put none");
-    assert!(store.query(Some("none-p")).expect("q").is_empty());
-    assert_eq!(store.stored_row_count("none-p").expect("count"), 0);
-
-    store
-        .set_mode("sess-p", MemoryMode::Session)
-        .expect("session");
-    store.put("sess-p", b"session-note").expect("put session");
-    assert_eq!(
-        store.query(Some("sess-p")).expect("live")[0].bytes(),
-        b"session-note"
-    );
-    assert_eq!(store.stored_row_count("sess-p").expect("count"), 0);
-    store.stop("sess-p").expect("stop");
-    assert!(store.query(Some("sess-p")).expect("after").is_empty());
-
-    store
-        .set_mode("long-p", MemoryMode::LongTerm)
-        .expect("long");
-    store.put("long-p", b"kept-note").expect("put long");
-    let rows = store.query(Some("long-p")).expect("kept");
-    assert_eq!(rows[0].bytes(), b"kept-note");
-    assert_eq!(rows[0].owner_id().len(), 16);
+    let mut store = fake_store();
+    assert_modes(&mut store);
 }
 
 #[test]
@@ -140,7 +194,7 @@ fn query_stays_inside_one_profile() {
         MemoryError::MissingProfileId
     );
 
-    let mut fake = FakeMemory::open();
+    let mut fake = fake_store();
     fake.set_mode("a", MemoryMode::LongTerm).expect("a");
     fake.set_mode("b", MemoryMode::LongTerm).expect("b");
     fake.put("a", b"from-a").expect("put a");
@@ -150,6 +204,79 @@ fn query_stays_inside_one_profile() {
         err_only(fake.query(None), "missing"),
         MemoryError::MissingProfileId
     );
+}
+
+#[test]
+fn sqlite_adapter_keeps_one_file() {
+    let scratch = Scratch::new();
+    let mut store = MemoryStore::open(&scratch.root).expect("open");
+    store
+        .set_mode("long-p", MemoryMode::LongTerm)
+        .expect("mode");
+    store.put("long-p", b"kept-note").expect("put");
+    drop(store);
+    let path = scratch
+        .root
+        .join("memory")
+        .join("long-p")
+        .join("memory.sqlite");
+    assert!(path.is_file());
+    let store = MemoryStore::open(&scratch.root).expect("reopen");
+    assert_eq!(
+        store.query(Some("long-p")).expect("query")[0].bytes(),
+        b"kept-note"
+    );
+    let source = include_str!("mod.rs");
+    let open = source.find("fn open").expect("open");
+    assert!(!source[..open].contains("SqliteDurable"));
+    let body = &source[open..];
+    let next = body.find("\n    pub fn ").expect("next");
+    assert!(body[..next].contains("SqliteDurable"));
+    assert!(!body[next..].contains("SqliteDurable"));
+    assert!(source.contains("dyn MemoryPort"));
+}
+
+#[test]
+fn stop_drops_session_notes_only() {
+    let scratch = Scratch::new();
+    let mut store = MemoryStore::open(&scratch.root).expect("open");
+    store
+        .set_mode("long-p", MemoryMode::LongTerm)
+        .expect("long");
+    store.put("long-p", b"kept-note").expect("put long");
+    store.stop("long-p").expect("stop long");
+    assert_eq!(
+        store.query(Some("long-p")).expect("kept")[0].bytes(),
+        b"kept-note"
+    );
+    store
+        .set_mode("sess-p", MemoryMode::Session)
+        .expect("session");
+    store.put("sess-p", b"session-note").expect("put session");
+    store.stop("sess-p").expect("stop session");
+    assert!(store.query(Some("sess-p")).expect("gone").is_empty());
+    assert!(!store
+        .durable_contains("sess-p", b"session-note")
+        .expect("file"));
+    assert_eq!(
+        store.query(Some("long-p")).expect("still")[0].bytes(),
+        b"kept-note"
+    );
+    assert_eq!(err_only(store.stop("a/b"), "bad"), MemoryError::BadId);
+
+    let mut fake = fake_store();
+    fake.set_mode("long-p", MemoryMode::LongTerm).expect("long");
+    fake.put("long-p", b"kept-note").expect("put");
+    fake.stop("long-p").expect("stop");
+    assert_eq!(
+        fake.query(Some("long-p")).expect("kept")[0].bytes(),
+        b"kept-note"
+    );
+    fake.set_mode("sess-p", MemoryMode::Session)
+        .expect("session");
+    fake.put("sess-p", b"session-note").expect("put");
+    fake.stop("sess-p").expect("stop");
+    assert!(fake.query(Some("sess-p")).expect("gone").is_empty());
 }
 
 #[test]

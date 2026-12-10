@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection};
 
-use super::{ensure_dir, MemoryError, MemoryMode, MemoryRow};
+use super::{ensure_dir, MemoryError, MemoryMode, MemoryPort, MemoryRow};
 
 pub(crate) struct SqliteDurable {
     root: PathBuf,
@@ -21,12 +21,10 @@ impl SqliteDurable {
             owner_id,
         }
     }
+}
 
-    pub(crate) fn set_mode(
-        &mut self,
-        profile_id: &str,
-        mode: MemoryMode,
-    ) -> Result<(), MemoryError> {
+impl MemoryPort for SqliteDurable {
+    fn set_mode(&mut self, profile_id: &str, mode: MemoryMode) -> Result<(), MemoryError> {
         let conn = self.connect(profile_id)?;
         conn.execute(
             "INSERT INTO meta (key, value) VALUES ('mode', ?1)
@@ -37,7 +35,7 @@ impl SqliteDurable {
         Ok(())
     }
 
-    pub(crate) fn mode(&self, profile_id: &str) -> Result<Option<MemoryMode>, MemoryError> {
+    fn mode(&self, profile_id: &str) -> Result<Option<MemoryMode>, MemoryError> {
         let Some(conn) = self.connect_if_present(profile_id)? else {
             return Ok(None);
         };
@@ -55,7 +53,7 @@ impl SqliteDurable {
         }
     }
 
-    pub(crate) fn insert(&mut self, row: &MemoryRow) -> Result<(), MemoryError> {
+    fn insert(&mut self, row: &MemoryRow) -> Result<(), MemoryError> {
         let conn = self.connect(row.profile_id())?;
         conn.execute(
             "INSERT INTO memory_row (profile_id, owner_id, scope_name, bytes)
@@ -71,7 +69,7 @@ impl SqliteDurable {
         Ok(())
     }
 
-    pub(crate) fn rows(&self, profile_id: &str) -> Result<Vec<MemoryRow>, MemoryError> {
+    fn rows(&self, profile_id: &str) -> Result<Vec<MemoryRow>, MemoryError> {
         let Some(conn) = self.connect_if_present(profile_id)? else {
             return Ok(Vec::new());
         };
@@ -119,7 +117,7 @@ impl SqliteDurable {
     }
 
     #[cfg(test)]
-    pub(crate) fn stored_row_count(&self, profile_id: &str) -> Result<u64, MemoryError> {
+    fn stored_row_count(&self, profile_id: &str) -> Result<u64, MemoryError> {
         let Some(conn) = self.connect_if_present(profile_id)? else {
             return Ok(0);
         };
@@ -134,11 +132,7 @@ impl SqliteDurable {
     }
 
     #[cfg(test)]
-    pub(crate) fn file_contains(
-        &self,
-        profile_id: &str,
-        needle: &[u8],
-    ) -> Result<bool, MemoryError> {
+    fn file_contains(&self, profile_id: &str, needle: &[u8]) -> Result<bool, MemoryError> {
         if needle.is_empty() {
             return Err(MemoryError::Store);
         }
@@ -153,7 +147,9 @@ impl SqliteDurable {
             }
         }
     }
+}
 
+impl SqliteDurable {
     fn connect(&self, profile_id: &str) -> Result<Connection, MemoryError> {
         let path = self.db_path(profile_id)?;
         if let Some(parent) = path.parent() {

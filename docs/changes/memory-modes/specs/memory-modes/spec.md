@@ -8,7 +8,7 @@ The core stores none, session, and long-term memory for one profile. The product
 
 ### Requirement: Memory mode chooses what is kept
 
-WHEN a profile uses none, THE SYSTEM SHALL store no memory row. WHEN a profile uses session, THE SYSTEM SHALL drop the session notes at stop AND SHALL NOT save those notes. WHEN a profile uses long-term, THE SYSTEM SHALL return the notes on the next run.
+WHEN a profile uses none, THE SYSTEM SHALL store no memory row. WHEN a profile uses session, THE SYSTEM SHALL drop that profile's session notes when the run stops AND SHALL NOT save those notes. Stop removes only the session notes for that profile id. Stop does not delete long-term rows. WHEN a profile uses long-term, THE SYSTEM SHALL return the notes on the next run.
 
 #### Scenario: Three modes
 
@@ -17,6 +17,13 @@ WHEN a profile uses none, THE SYSTEM SHALL store no memory row. WHEN a profile u
 - AND none has no memory row
 - AND session notes are absent after stop
 - AND long-term notes are present on the next run
+
+#### Scenario: Stop
+
+- WHEN the owner stops a profile
+- THEN `stop_drops_session_notes_only` passes
+- AND the session notes for that profile are gone
+- AND the long-term notes remain
 
 ### Requirement: A profile query stays in that profile
 

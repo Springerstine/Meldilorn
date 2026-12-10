@@ -18,13 +18,13 @@ flowchart TD
 
 ### 4.2 Components and responsibilities
 
-`meldi-core` owns `MemoryStore`. The product adapter is SQLite (https://www.sqlite.org/). The crate is `rusqlite` 0.44.0 with the bundled library. The workspace had no SQLite crate. One file is `memory/<profile id>/memory.sqlite`.
+`meldi-core` owns `MemoryStore`. The store holds `MemoryPort`. `open` builds the SQLite adapter. The product adapter is SQLite (https://www.sqlite.org/). The crate is `rusqlite` 0.44.0 with the bundled library. The workspace had no SQLite crate. One file is `memory/<profile id>/memory.sqlite`.
 
-A fake adapter exists for tests. `MemoryStore::open` does not use it.
+A fake port backs tests. `open` does not use it.
 
 ### 4.3 Interfaces and contracts
 
-`set_mode` records none, session, or long-term. `put` follows that mode. None writes no memory row. Session keeps the note in the process. Stop drops it. The note is not in the SQLite file. Long-term writes a row. A new open returns that row.
+`set_mode` records none, session, or long-term. `put` follows that mode. None writes no memory row. Session keeps the note in the process. Stop removes that profile's session notes from the open run. Stop does not delete long-term rows. The session note is not in the SQLite file. Long-term writes a row. A new open returns that row.
 
 `query` requires a profile id. A missing id fails. The query reads only that profile file.
 
@@ -69,6 +69,8 @@ Plain summary: write session notes, then delete them at stop.
 | Criterion | Test |
 |---|---|
 | Three modes | `memory_modes_keep_the_right_rows` |
+| Stop drops session notes only | `stop_drops_session_notes_only` |
+| SQLite adapter file | `sqlite_adapter_keeps_one_file` |
 | Profile isolation | `query_stays_inside_one_profile` |
 | Owner id on the row | `every_memory_row_has_an_owner_id` |
 | Owner id at start | `owner_id_is_checked_at_start` |

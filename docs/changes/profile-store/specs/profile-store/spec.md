@@ -140,10 +140,6 @@ WHEN an outside edit is present, THE SYSTEM SHALL stop the save AND SHALL offer 
 - AND the error is Codec
 - AND the history does not change
 
-#### Follow-up: Directory id
-
-Keep theirs does not yet reject a profile whose `profile_id` differs from its directory. This spec does not add that check. The later memory-modes slice adds the test and the code.
-
 #### Scenario: Copy onto an existing id
 
 - WHEN the owner copies onto an id that is already stored
