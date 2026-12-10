@@ -1,0 +1,71 @@
+# Design: Private staging copy
+
+- Status: Draft. This file is the change design. It is not a new ADR.
+- Date: 2026-12-10.
+- Related: ADR-0019, P3-14 in `docs/design/phase3-build-plan.md`.
+
+## 4. Proposed design
+
+### 4.1 Diagrams
+
+```mermaid
+flowchart TD
+  FD["Checked source fd"] --> SWEEP["Sweep stale files"]
+  SWEEP --> COPY["Copy bytes into a new file"]
+  COPY --> LIMIT{"Size is within the caller limit"}
+  LIMIT -->|Yes| HOLD["Return the staged file"]
+  LIMIT -->|No| DELETE["Delete the new file"]
+  HOLD --> DROP["Drop deletes the file"]
+```
+
+### 4.2 Components and responsibilities
+
+`meldi-core` owns the copy. `stage_checked_fd` reads the open fd. It writes a new file under the staging directory. `sweep_staged_files` runs at the start of that call. A startup path can call the sweep on its own.
+
+The directory walk uses the owner-directory helper. That helper lstats each path component. It creates one missing level at a time. A symlink on that path is an error.
+
+### 4.3 Interfaces and contracts
+
+`stage_checked_fd` takes the source file, the staging directory, and `max_bytes`. The caller chooses `max_bytes`. This slice does not pick a product byte count.
+
+The copy starts at byte 0 of the fd. The function restores the caller offset. A write to the source after the copy does not change the staged bytes.
+
+`StagedCopy` deletes its file on drop. A failed check deletes a file this call created. The function then returns `StageError`.
+
+### 4.4 Data and state
+
+The staging directory mode is `0o700`. The staged file mode is `0o600`. The file name is `staged-` plus 32 hex characters from `/dev/urandom`. The file has one link.
+
+A crash can leave a file. The next sweep deletes a regular file with one link. A symlink, a directory, or a file with more than one link stops the sweep. The sweep deletes nothing in that case.
+
+### 4.5 Error handling
+
+`StageError::TooLarge` means the source is above `max_bytes`. `StageError::Failed` means any other check failed. Both results leave no new staged file. Neither result emits a mount.
+
+### 4.6 Security and privacy
+
+The staged file is a second object. Its mode is `0o600`. The directory mode is `0o700`. The core does not follow a symlink in the staging directory. The core does not keep a file that has more than one link.
+
+This slice adds no crypto. It adds no endpoint. It adds no listener. Option C stays outside `meldi-core`. `meldi-core` keeps `forbid(unsafe_code)`.
+
+P3-1 / PR3-3 stays open. `bind_checked_fd` still returns `NoHandoff`. This slice does not prove a container mount.
+
+## 5. Alternatives considered
+
+ADR-0019 records Option A, Option B, Option C, and Option D. Zachary approved A with D. This design follows that decision. Option C needs `unsafe`. This crate forbids `unsafe`.
+
+## 6. Testing and acceptance
+
+Each EARS criterion in `specs/private-staging-copy/spec.md` names a test in `app/meldi-core/src/stage.rs`.
+
+## 7. Rollout and migration
+
+No profile migration. No memory migration. The staging directory starts empty.
+
+## 8. Risks and open questions
+
+The byte count stays with the caller. A later slice can choose a product limit. A later slice must prove the mount before P3-1 / PR3-3 can close.
+
+## 9. Architecture lesson
+
+Portable and verifiable first. Per-platform speedups later.

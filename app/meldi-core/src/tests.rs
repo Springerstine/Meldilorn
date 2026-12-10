@@ -971,6 +971,7 @@ fn crate_sources_do_not_open_a_socket() {
         include_str!("memory/mod.rs"),
         include_str!("memory/sqlite.rs"),
         include_str!("owner_fs.rs"),
+        include_str!("stage.rs"),
     ];
     let banned = [
         "TcpListener",
@@ -1006,6 +1007,7 @@ fn sources_do_not_debug_log_path_holders() {
         include_str!("memory/mod.rs"),
         include_str!("memory/sqlite.rs"),
         include_str!("owner_fs.rs"),
+        include_str!("stage.rs"),
     ];
     let names = [
         "FileRule",
@@ -1045,6 +1047,7 @@ fn sources_do_not_debug_log_path_holders() {
         include_str!("memory/mod.rs"),
         include_str!("memory/sqlite.rs"),
         include_str!("owner_fs.rs"),
+        include_str!("stage.rs"),
         include_str!("tests.rs"),
     ];
     for source in scanned {
