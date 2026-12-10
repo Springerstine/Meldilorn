@@ -19,13 +19,19 @@ WHEN the core stages a checked fd, THE SYSTEM SHALL create the staging directory
 
 ### Requirement: The copy comes from the checked fd
 
-WHEN the core stages a checked fd, THE SYSTEM SHALL read that fd from the start. WHEN the source file changes after the copy, THE SYSTEM SHALL keep the staged bytes unchanged.
+WHEN the core stages an opened grant, THE SYSTEM SHALL read that fd from the start. WHEN the source has more than one link, THE SYSTEM SHALL fail closed. WHEN the source file changes after the copy, THE SYSTEM SHALL keep the staged bytes unchanged.
 
 #### Scenario: Later source edit
 
 - WHEN the source gains bytes after the copy
 - THEN `source_edit_after_the_copy_is_not_in_the_staged_file` passes
 - AND the staged file still holds the earlier bytes
+
+#### Scenario: Extra source link
+
+- WHEN the source file has more than one link
+- THEN `hard_linked_source_is_refused` passes
+- AND the staging directory has no file
 
 #### Scenario: Fd offset
 
@@ -64,6 +70,27 @@ WHEN the core sweeps the staging directory, THE SYSTEM SHALL delete a regular fi
 - THEN `startup_sweep_deletes_a_stale_file` passes
 - AND that file is gone
 - AND the directory mode is `0o700`
+
+#### Scenario: Live copies
+
+- WHEN two staged copies are still held
+- AND a later stage call runs
+- AND the startup sweep runs
+- THEN `two_live_copies_survive_a_stage_call_and_the_sweep` passes
+- AND both live files remain
+- AND a stale file is gone
+
+#### Scenario: Staging directory symlink
+
+- WHEN the staging directory is a symlink
+- THEN `symlinked_staging_dir_is_an_error` passes
+- AND the real directory gains no file
+
+#### Scenario: Nested directory
+
+- WHEN the staging directory contains a directory
+- THEN `directory_in_the_staging_dir_fails_the_sweep` passes
+- AND the sweep deletes nothing
 
 #### Scenario: Symlink
 

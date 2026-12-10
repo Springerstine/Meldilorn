@@ -98,6 +98,17 @@ pub struct OpenedGrant {
 }
 
 impl OpenedGrant {
+    #[cfg(test)]
+    pub(crate) fn from_checked_file(file: File) -> Self {
+        let plan = hold::plan_granted_path(
+            SandboxTier::Container,
+            "/var/grant/ok.txt",
+            "/granted/ok.txt",
+        )
+        .expect("plan");
+        Self { plan, file }
+    }
+
     pub fn plan(&self) -> &PathHoldPlan {
         &self.plan
     }

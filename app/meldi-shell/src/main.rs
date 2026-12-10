@@ -6,6 +6,8 @@ fn app_version() -> String {
 }
 
 fn main() {
+    let staging = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("staging");
+    let _ = meldi_core::app_init(&staging);
     #[cfg(feature = "shell")]
     run_shell();
     #[cfg(not(feature = "shell"))]

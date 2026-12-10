@@ -10,8 +10,8 @@
 
 ```mermaid
 flowchart TD
-  FD["Checked source fd"] --> SWEEP["Sweep stale files"]
-  SWEEP --> COPY["Copy bytes into a new file"]
+  INIT["App startup"] --> SWEEP["Sweep stale files once"]
+  FD["Opened grant"] --> COPY["Copy bytes into a new file"]
   COPY --> LIMIT{"Size is within the caller limit"}
   LIMIT -->|Yes| HOLD["Return the staged file"]
   LIMIT -->|No| DELETE["Delete the new file"]
@@ -20,13 +20,15 @@ flowchart TD
 
 ### 4.2 Components and responsibilities
 
-`meldi-core` owns the copy. `stage_checked_fd` reads the open fd. It writes a new file under the staging directory. `sweep_staged_files` runs at the start of that call. A startup path can call the sweep on its own.
+`stage.rs` is the domain. It calls the `StageFs` port. `stage_fs.rs` is the std adapter. The domain does not call `std::fs`.
+
+`stage_checked_fd` reads the open grant. It writes a new file under the staging directory. It does not sweep. `app_init` calls `startup_sweep` once. The shell `main` is that call. A live `StagedCopy` stays in the sweep. A stale regular file is deleted.
 
 The directory walk uses the owner-directory helper. That helper lstats each path component. It creates one missing level at a time. A symlink on that path is an error.
 
 ### 4.3 Interfaces and contracts
 
-`stage_checked_fd` takes the source file, the staging directory, and `max_bytes`. The caller chooses `max_bytes`. This slice does not pick a product byte count.
+`stage_checked_fd` takes the opened grant, the staging directory, and `max_bytes`. The caller chooses `max_bytes`. This slice does not pick a product byte count.
 
 The copy starts at byte 0 of the fd. The function restores the caller offset. A write to the source after the copy does not change the staged bytes.
 
@@ -36,11 +38,11 @@ The copy starts at byte 0 of the fd. The function restores the caller offset. A 
 
 The staging directory mode is `0o700`. The staged file mode is `0o600`. The file name is `staged-` plus 32 hex characters from `/dev/urandom`. The file has one link.
 
-A crash can leave a file. The next sweep deletes a regular file with one link. A symlink, a directory, or a file with more than one link stops the sweep. The sweep deletes nothing in that case.
+A crash can leave a file. The next startup sweep deletes a regular file with one link when no live `StagedCopy` holds that path. A symlink, a directory, or a file with more than one link stops the sweep. The sweep deletes nothing in that case.
 
 ### 4.5 Error handling
 
-`StageError::TooLarge` means the source is above `max_bytes`. `StageError::Failed` means any other check failed. Both results leave no new staged file. Neither result emits a mount.
+`StageError::TooLarge` means the source is above `max_bytes`. `StageError::Failed` means any other check failed. The cause can be a symlink, a second link, a directory, a missing owner mode, or an I/O error. The variant is opaque on purpose. The text must not carry a path or a file name. Both results leave no new staged file. Neither result emits a mount.
 
 ### 4.6 Security and privacy
 
