@@ -59,6 +59,11 @@ impl MemoryRow {
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
+
+    fn wipe(&mut self) {
+        self.bytes.fill(0);
+        std::hint::black_box(self.bytes.as_slice());
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,7 +172,12 @@ impl MemoryStore {
 
     pub fn stop(&mut self, profile_id: &str) -> Result<(), MemoryError> {
         require_profile(profile_id)?;
-        self.session.remove(profile_id);
+        if let Some(mut notes) = self.session.remove(profile_id) {
+            for note in &mut notes {
+                note.wipe();
+            }
+            std::hint::black_box(&notes);
+        }
         Ok(())
     }
 
@@ -239,23 +249,39 @@ fn read_owner(path: &Path) -> Result<Option<[u8; OWNER_LEN]>, MemoryError> {
 }
 
 fn write_owner(path: &Path, id: &[u8; OWNER_LEN]) -> Result<(), MemoryError> {
-    if let Some(parent) = path.parent() {
-        ensure_dir(parent)?;
-    }
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() => fs::remove_file(path).map_err(|_| MemoryError::Store)?,
+    let parent = path.parent().ok_or(MemoryError::Store)?;
+    ensure_dir(parent)?;
+    let file_name = path.file_name().ok_or(MemoryError::Store)?;
+    let mut tmp_name = std::ffi::OsString::from(".");
+    tmp_name.push(file_name);
+    tmp_name.push(".tmp");
+    let tmp = parent.join(tmp_name);
+    match fs::symlink_metadata(&tmp) {
+        Ok(meta) if meta.is_file() => fs::remove_file(&tmp).map_err(|_| MemoryError::Store)?,
         Ok(_) => return Err(MemoryError::Store),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return Err(MemoryError::Store),
     }
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|_| MemoryError::Store)?;
-    std::io::Write::write_all(&mut file, id).map_err(|_| MemoryError::Store)?;
-    file.sync_all().map_err(|_| MemoryError::Store)?;
-    Ok(())
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(MemoryError::Store);
+        }
+    }
+    {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp).map_err(|_| MemoryError::Store)?;
+        std::io::Write::write_all(&mut file, id).map_err(|_| MemoryError::Store)?;
+        file.sync_all().map_err(|_| MemoryError::Store)?;
+    }
+    fs::rename(&tmp, path).map_err(|_| MemoryError::Store)?;
+    let dir = fs::File::open(parent).map_err(|_| MemoryError::Store)?;
+    dir.sync_all().map_err(|_| MemoryError::Store)
 }
 
 pub(crate) fn ensure_dir(path: &Path) -> Result<(), MemoryError> {
@@ -263,11 +289,20 @@ pub(crate) fn ensure_dir(path: &Path) -> Result<(), MemoryError> {
         Ok(meta) if meta.file_type().is_symlink() => Err(MemoryError::Store),
         Ok(meta) if meta.is_dir() => Ok(()),
         Ok(_) => Err(MemoryError::Store),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir_all(path).map_err(|_| MemoryError::Store)
-        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => create_owner_dir(path),
         Err(_) => Err(MemoryError::Store),
     }
+}
+
+fn create_owner_dir(path: &Path) -> Result<(), MemoryError> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path).map_err(|_| MemoryError::Store)
 }
 
 #[cfg(test)]

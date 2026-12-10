@@ -4,8 +4,8 @@
 //! The store calls the codec port. It does not parse JSON text.
 
 use std::fmt;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -181,23 +181,26 @@ impl ProfileStore {
         note: Option<&str>,
     ) -> Result<Version, StoreError> {
         let dir = self.profile_dir(id)?;
-        ensure_dir(&dir)?;
+        require_real_dir(&dir)?;
         let versions = dir.join("versions");
-        ensure_dir(&versions)?;
+        require_real_dir(&versions)?;
         let next = next_version_id(&version_ids(&dir)?)?;
         let version_dir = versions.join(next.to_string());
         let timestamp = unix_time()?;
         let meta = self.codec.encode_version(timestamp, note);
         write_version_dir(&version_dir, profile_bytes, lock_bytes, &meta)?;
+        fsync_dir(&version_dir)?;
         write_atomic(&dir, "profile.json", profile_bytes)?;
         write_atomic(&dir, "profile.lock.json", lock_bytes)?;
+        fsync_dir(&dir)?;
         self.read_version(id, next)
     }
 
     fn outside_edit(&self, id: &str) -> Result<bool, StoreError> {
         let dir = self.profile_dir(id)?;
-        if !dir.exists() {
-            return Ok(false);
+        match real_dir(&dir)? {
+            RealDir::Missing => return Ok(false),
+            RealDir::Present => {}
         }
         let ids = version_ids(&dir)?;
         match (ids.last().copied(), head_state(&dir)?) {
@@ -254,7 +257,10 @@ impl ProfileStore {
 
     fn profile_dir(&self, id: &str) -> Result<PathBuf, StoreError> {
         self.require_id(id)?;
-        Ok(self.root.join(id))
+        let dir = self.root.join(id);
+        match real_dir(&dir)? {
+            RealDir::Missing | RealDir::Present => Ok(dir),
+        }
     }
 
     fn version_files(&self, id: &str, version: u64) -> Result<(Vec<u8>, Vec<u8>), StoreError> {
@@ -399,8 +405,9 @@ fn regular_exists(path: &Path) -> Result<bool, StoreError> {
 
 fn version_ids(profile_dir: &Path) -> Result<Vec<u64>, StoreError> {
     let versions = profile_dir.join("versions");
-    if !versions.exists() {
-        return Ok(Vec::new());
+    match real_dir(&versions)? {
+        RealDir::Missing => return Ok(Vec::new()),
+        RealDir::Present => {}
     }
     let mut ids = Vec::new();
     for entry in fs::read_dir(&versions).map_err(|_| StoreError::Io)? {
@@ -461,21 +468,64 @@ fn unix_time() -> Result<u64, StoreError> {
 }
 
 fn ensure_dir(path: &Path) -> Result<(), StoreError> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => Err(StoreError::Io),
-        Ok(meta) if meta.is_dir() => Ok(()),
-        Ok(_) => Err(StoreError::Io),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir(path).map_err(|_| StoreError::Io)
-        }
-        Err(_) => Err(StoreError::Io),
+    match real_dir(path)? {
+        RealDir::Present => Ok(()),
+        RealDir::Missing => create_owner_dir(path),
     }
 }
 
-fn read_regular(path: &Path) -> Result<Vec<u8>, StoreError> {
+enum RealDir {
+    Missing,
+    Present,
+}
+
+fn real_dir(path: &Path) -> Result<RealDir, StoreError> {
     match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() => fs::read(path).map_err(|_| StoreError::Io),
-        _ => Err(StoreError::Io),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(RealDir::Missing),
+        Err(_) => Err(StoreError::Io),
+        Ok(meta) if meta.file_type().is_symlink() => Err(StoreError::Io),
+        Ok(meta) if meta.is_dir() => Ok(RealDir::Present),
+        Ok(_) => Err(StoreError::Io),
+    }
+}
+
+fn require_real_dir(path: &Path) -> Result<(), StoreError> {
+    match real_dir(path)? {
+        RealDir::Missing => create_owner_dir(path),
+        RealDir::Present => Ok(()),
+    }
+}
+
+fn create_owner_dir(path: &Path) -> Result<(), StoreError> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path).map_err(|_| StoreError::Io)
+}
+
+fn read_regular(path: &Path) -> Result<Vec<u8>, StoreError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut options = OpenOptions::new();
+        options.read(true).create(false);
+        options.custom_flags(crate::host_file::O_NOFOLLOW | crate::host_file::O_NONBLOCK);
+        let mut file = options.open(path).map_err(|_| StoreError::Io)?;
+        let meta = file.metadata().map_err(|_| StoreError::Io)?;
+        if !meta.is_file() {
+            return Err(StoreError::Io);
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).map_err(|_| StoreError::Io)?;
+        Ok(bytes)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Err(StoreError::Io)
     }
 }
 
@@ -485,10 +535,10 @@ fn write_version_dir(
     lock_bytes: &[u8],
     meta: &[u8],
 ) -> Result<(), StoreError> {
-    if dir.exists() {
-        return Err(StoreError::Io);
+    match real_dir(dir)? {
+        RealDir::Present => return Err(StoreError::Io),
+        RealDir::Missing => ensure_dir(dir)?,
     }
-    fs::create_dir(dir).map_err(|_| StoreError::Io)?;
     let wrote = write_atomic(dir, "profile.json", profile_bytes)
         .and_then(|_| write_atomic(dir, "profile.lock.json", lock_bytes))
         .and_then(|_| write_atomic(dir, "version.json", meta));
@@ -507,13 +557,22 @@ fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), StoreError> 
         Err(_) => return Err(StoreError::Io),
     }
     {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)
-            .map_err(|_| StoreError::Io)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp).map_err(|_| StoreError::Io)?;
         file.write_all(bytes).map_err(|_| StoreError::Io)?;
         file.sync_all().map_err(|_| StoreError::Io)?;
     }
-    fs::rename(&tmp, dir.join(name)).map_err(|_| StoreError::Io)
+    fs::rename(&tmp, dir.join(name)).map_err(|_| StoreError::Io)?;
+    Ok(())
+}
+
+fn fsync_dir(path: &Path) -> Result<(), StoreError> {
+    let dir = File::open(path).map_err(|_| StoreError::Io)?;
+    dir.sync_all().map_err(|_| StoreError::Io)
 }

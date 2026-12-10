@@ -390,3 +390,71 @@ fn memory_tests_run_with_no_network() {
         }
     }
 }
+
+#[cfg(unix)]
+fn perm_bits(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::symlink_metadata(path)
+        .expect("meta")
+        .permissions()
+        .mode()
+        & 0o777
+}
+
+#[cfg(unix)]
+#[test]
+fn memory_files_are_owner_only() {
+    let scratch = Scratch::new();
+    let mut store = MemoryStore::open(&scratch.root).expect("open");
+    assert_eq!(perm_bits(&scratch.root.join("config")), 0o700);
+    assert_eq!(perm_bits(&scratch.root.join("meta")), 0o700);
+    assert_eq!(perm_bits(&scratch.root.join("config/owner-id")), 0o600);
+    assert_eq!(perm_bits(&scratch.root.join("meta/owner-id")), 0o600);
+    store.set_mode("p", MemoryMode::LongTerm).expect("mode");
+    assert_eq!(perm_bits(&scratch.root.join("memory")), 0o700);
+    assert_eq!(perm_bits(&scratch.root.join("memory/p")), 0o700);
+    assert_eq!(
+        perm_bits(&scratch.root.join("memory/p/memory.sqlite")),
+        0o600
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_database_is_refused() {
+    let scratch = Scratch::new();
+    let store = MemoryStore::open(&scratch.root).expect("open");
+    drop(store);
+    let dir = scratch.root.join("memory").join("p");
+    std::fs::create_dir_all(&dir).expect("dir");
+    let real = dir.join("real.sqlite");
+    std::fs::write(&real, b"not-a-db").expect("real");
+    std::os::unix::fs::symlink(&real, dir.join("memory.sqlite")).expect("link");
+    let mut store = MemoryStore::open(&scratch.root).expect("reopen");
+    assert_eq!(
+        err_only(store.set_mode("p", MemoryMode::LongTerm), "link"),
+        MemoryError::Store
+    );
+    assert_eq!(std::fs::read(&real).expect("unchanged"), b"not-a-db");
+}
+
+#[test]
+fn file_colon_root_is_a_path() {
+    let n = std::process::id();
+    let root = PathBuf::from(format!("file:meldi-mem-{n}"));
+    let _ = std::fs::remove_dir_all(&root);
+    let mut store = MemoryStore::open(&root).expect("open");
+    let result = (|| {
+        store.set_mode("p", MemoryMode::LongTerm)?;
+        store.put("p", b"path-note")?;
+        let rows = store.query(Some("p"))?;
+        assert_eq!(rows[0].bytes(), b"path-note");
+        assert!(root.join("memory/p/memory.sqlite").is_file());
+        let source = include_str!("sqlite.rs");
+        assert!(!source.contains("SQLITE_OPEN_URI"));
+        assert!(source.contains("SQLITE_OPEN_NOFOLLOW"));
+        Ok::<(), MemoryError>(())
+    })();
+    let _ = std::fs::remove_dir_all(&root);
+    result.expect("path");
+}

@@ -608,3 +608,83 @@ fn store_encodes_through_the_codec_port() {
     assert!(!body[next..].contains("StrictJson"));
     assert!(source.contains("dyn ProfileCodec"));
 }
+
+#[cfg(unix)]
+fn perm_bits(path: &std::path::Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::symlink_metadata(path)
+        .expect("meta")
+        .permissions()
+        .mode()
+        & 0o777
+}
+
+#[cfg(unix)]
+#[test]
+fn new_profile_files_are_owner_only() {
+    let mut scratch = Scratch::new();
+    scratch
+        .store
+        .save(&sample("p", &["planner"]), None, None)
+        .expect("save");
+    assert_eq!(perm_bits(&scratch.root.join("p")), 0o700);
+    assert_eq!(perm_bits(&scratch.root.join("p/versions")), 0o700);
+    assert_eq!(perm_bits(&scratch.root.join("p/versions/1")), 0o700);
+    assert_eq!(perm_bits(&scratch.root.join("p/profile.json")), 0o600);
+    assert_eq!(perm_bits(&scratch.root.join("p/profile.lock.json")), 0o600);
+    assert_eq!(
+        perm_bits(&scratch.root.join("p/versions/1/profile.json")),
+        0o600
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_profile_dir_is_an_error() {
+    let mut scratch = Scratch::new();
+    scratch
+        .store
+        .save(&sample("p", &["planner"]), None, None)
+        .expect("save");
+    let real = scratch.root.join("p");
+    let moved = scratch.root.join("p-real");
+    std::fs::rename(&real, &moved).expect("rename");
+    std::os::unix::fs::symlink(&moved, &real).expect("link");
+    assert_eq!(err_only(scratch.store.history("p"), "dir"), StoreError::Io);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_versions_dir_is_an_error() {
+    let mut scratch = Scratch::new();
+    scratch
+        .store
+        .save(&sample("p", &["planner"]), None, None)
+        .expect("save");
+    let versions = scratch.root.join("p/versions");
+    let moved = scratch.root.join("p/versions-real");
+    std::fs::rename(&versions, &moved).expect("rename");
+    std::os::unix::fs::symlink(&moved, &versions).expect("link");
+    assert_eq!(
+        err_only(scratch.store.history("p"), "versions"),
+        StoreError::Io
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn fifo_profile_file_does_not_block() {
+    let mut scratch = Scratch::new();
+    scratch
+        .store
+        .save(&sample("p", &["planner"]), None, None)
+        .expect("save");
+    let path = scratch.root.join("p/versions/1/profile.json");
+    std::fs::remove_file(&path).expect("remove");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .expect("mkfifo");
+    assert!(status.success());
+    assert_eq!(err_only(scratch.store.history("p"), "fifo"), StoreError::Io);
+}

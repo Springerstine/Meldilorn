@@ -57,6 +57,8 @@ A failed check returns no mount. The core emits no mount for that check.
 
 The slice copies from the checked source fd into a private staging directory. The directory permissions allow only the owner. The staged file has its own protection. The slice sets a size limit and fails closed above that limit. This ADR does not pick the byte count. The slice deletes the staged file on every exit path. A source edit after the copy is not in the staged file. Any failed check emits no mount.
 
+Before P3-14 creates a staged file, the slice does two more things. The staging directory mode is `0o700`. The staged file mode is `0o600`. At startup the core sweeps stale staged files. A file left by a crash is deleted. This ADR does not build that sweep. P3-14 is still the build slice.
+
 Option C is deferred. It may return later as a Linux-only add-on outside `meldi-core`. `meldi-core` keeps `forbid(unsafe_code)`.
 
 This ADR does not build the slice. P3-1 / PR3-3 stays open until that slice proves the mount.

@@ -2,10 +2,10 @@
 
 //! SQLite adapter. One database file per profile.
 
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OpenFlags};
 
 use super::{ensure_dir, MemoryError, MemoryMode, MemoryPort, MemoryRow};
 
@@ -156,7 +156,12 @@ impl SqliteDurable {
             ensure_dir(parent)?;
         }
         reject_symlink(&path)?;
-        let conn = Connection::open(&path).map_err(|_| MemoryError::Store)?;
+        precreate_db(&path)?;
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        let conn = Connection::open_with_flags(&path, flags).map_err(|_| MemoryError::Store)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS meta (
                 key TEXT PRIMARY KEY,
@@ -208,11 +213,21 @@ impl SqliteDurable {
     }
 
     fn db_path(&self, profile_id: &str) -> Result<PathBuf, MemoryError> {
-        Ok(self
+        let path = self
             .root
             .join("memory")
             .join(profile_id)
-            .join("memory.sqlite"))
+            .join("memory.sqlite");
+        absolute_path(&path)
+    }
+}
+
+fn absolute_path(path: &Path) -> Result<PathBuf, MemoryError> {
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else {
+        let cwd = std::env::current_dir().map_err(|_| MemoryError::Store)?;
+        Ok(cwd.join(path))
     }
 }
 
@@ -240,4 +255,22 @@ fn reject_symlink(path: &Path) -> Result<(), MemoryError> {
         Ok(meta) if meta.file_type().is_symlink() => Err(MemoryError::Store),
         Ok(_) => Ok(()),
     }
+}
+
+fn precreate_db(path: &Path) -> Result<(), MemoryError> {
+    match fs::symlink_metadata(path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(MemoryError::Store),
+        Ok(meta) if meta.is_file() => return Ok(()),
+        Ok(_) => return Err(MemoryError::Store),
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).map_err(|_| MemoryError::Store)?;
+    Ok(())
 }

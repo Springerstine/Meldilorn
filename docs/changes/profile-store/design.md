@@ -47,7 +47,7 @@ The core has no domain field. A tool is a string on the profile. The string is d
 
 ### 4.5 Error handling
 
-`StoreError` carries no path and no file text. `ProfileStore` does not implement `Debug`. A symlink at the store root, the profile directory, or a profile file is an error. The store does not follow that symlink.
+`StoreError` carries no path and no file text. `ProfileStore` does not implement `Debug`. A symlink at the store root, the profile directory, the versions directory, or a profile file is an error. The store does not follow that symlink. A FIFO is not a profile file. The read does not block on it.
 
 Duplicate keys, comments, trailing commas, and leading zeros fail in the codec. ADR-0012 says the codec rejects duplicate keys. This slice does not add a second reject policy.
 
