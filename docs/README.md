@@ -40,6 +40,7 @@ These docs say what the harness must do and how we will build it. Humans and AI 
 | `decisions/0016-module-protocol-and-schemas.md` | ADR: module protocols and config schemas | Dev Architect | Dev AI Harness, Dev Security | ACCEPTED 2026-12-05 (MCP; JSON-RPC 2.0; schemars 1.x) |
 | `decisions/0017-local-models-and-embeddings.md` | ADR: local generation model and embeddings | Dev AI Harness | Dev Data, Dev Architect | ACCEPTED 2026-12-05 (two local models; embedding candidates) |
 | `decisions/0018-laya-confidence-measure.md` | ADR: Laya confidence measure | Dev AI Harness | Dev Architect | ACCEPTED 2026-12-05 (option B, `confidence_entropy_v1`) |
+| `decisions/0019-private-staging-copy.md` | ADR: private staging copy | Dev Security | Dev Architect, Dev Networking | ACCEPTED 2026-12-10 (Option A with D, fail closed) |
 | `design/README.md` | Design doc index | Dev Architect | All | Draft |
 | `design/rfc-template.md` | RFC template for design docs | Dev Architect | All | Template |
 | `design/c4-context-and-containers.md` | C4 level 1 and 2 diagrams | Dev Architect | All | Draft |
