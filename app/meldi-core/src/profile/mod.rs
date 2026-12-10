@@ -96,6 +96,7 @@ pub enum StoreError {
     Codec,
     Io,
     SameId,
+    ProfileExists,
     IdsExhausted,
 }
 
@@ -109,6 +110,7 @@ impl fmt::Display for StoreError {
             Self::Codec => "the profile bytes are not strict JSON",
             Self::Io => "the profile store could not use the files",
             Self::SameId => "the copy uses the same profile id",
+            Self::ProfileExists => "the profile id is already in the store",
             Self::IdsExhausted => "the version counter cannot advance",
         };
         formatter.write_str(text)

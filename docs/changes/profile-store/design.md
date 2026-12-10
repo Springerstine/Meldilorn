@@ -31,9 +31,9 @@ The profile file and the lockfile use the same codec. ADR-0012 accepts that spli
 
 `ProfileStore::rollback` appends a new version. The new tree bytes equal the chosen version. Later versions stay. A dirty head stops the rollback. The store writes nothing in that case.
 
-`ProfileStore::copy` writes a new profile id and one version. The new history does not keep the source history. The same id is refused.
+`ProfileStore::copy` writes a new profile id and one version. The new history does not keep the source history. The same id is refused. An id that is already in the store returns `ProfileExists`.
 
-An outside edit is a head that does not match the latest version bytes. The save stops. The labels are exactly "Keep mine", "Keep theirs", and "Save as copy". "Keep mine" writes the caller profile. "Keep theirs" writes the outside bytes after the codec accepts them as strict JSON. "Save as copy" writes a new profile and leaves the original bytes in place. No path combines the two trees.
+An outside edit is a head that does not match the latest version bytes. The save stops. The labels are exactly "Keep mine", "Keep theirs", and "Save as copy". "Keep mine" writes the caller profile. "Keep theirs" decodes the outside profile bytes through the port. The decode uses the full profile schema. Unknown keys, a schema version other than 0, and a bad profile id fail. The store returns Codec before any write. A passed decode writes the outside bytes. "Save as copy" writes a new profile and leaves the original bytes in place. No path combines the two trees.
 
 File names `profile.json` and `profile.lock.json` are the PROPOSED names in `profile-model.md` section 4.1. This slice uses those names. Schema version 0 is the start named in section 7 of that design. The JSON object shape in section 4.3 is an illustration. This slice writes `schema_version`, `profile_id`, `owner_id`, `name`, and `modules.tools`. It writes no other profile keys.
 
@@ -98,7 +98,9 @@ Plain summary: map each change to a fixed sentence.
 | Outside edit does not auto-merge | `outside_edit_stops_and_does_not_auto_merge` |
 | Keep mine | `keep_mine_writes_the_caller_profile` |
 | Keep theirs | `keep_theirs_writes_the_outside_bytes` |
+| Keep theirs rejects a bad profile | `keep_theirs_rejects_non_strict_bytes`, `keep_theirs_rejects_schema_invalid_bytes` |
 | Save as copy | `save_as_copy_leaves_the_original_profile` |
+| Existing id | `copy_rejects_an_existing_id`, `save_as_copy_rejects_the_same_id_and_an_existing_id` |
 | Strict JSON failures and the port | the `codec_*` tests and `store_encodes_through_the_codec_port` |
 
 ## 7. Rollout
@@ -108,7 +110,7 @@ The store root is a directory the caller passes. This slice does not choose a ho
 ## 8. Risks and open questions
 
 - Phase 3 Q22 still has no word list. The diff names tools only.
-- ADR-0002 still names local Git. This slice does not run Git.
+- ADR-0002 still names local Git. This slice does not run Git. A later slice maps `versions/` to Git, or an ADR change records the choice.
 - The profile JSON keys are the keys this slice needs for the exit tests. Section 4.3 of the profile model is still an illustration.
 - R-PROF-5, R-PROF-6, and R-PROF-7 stay out of this slice.
 

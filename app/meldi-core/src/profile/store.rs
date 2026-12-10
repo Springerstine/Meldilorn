@@ -9,7 +9,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::codec::{ProfileCodec, StrictJson};
+use super::codec::ProfileCodec;
 use super::{valid_profile_id, Profile, SaveChoice, StoreError};
 
 /// The store holds a host path. This type does not implement `Debug`.
@@ -22,15 +22,16 @@ use super::{valid_profile_id, Profile, SaveChoice, StoreError};
 /// ```
 pub struct ProfileStore {
     root: PathBuf,
-    codec: StrictJson,
+    codec: Box<dyn ProfileCodec>,
 }
 
 impl ProfileStore {
     pub fn open(root: &Path) -> Result<Self, StoreError> {
+        use super::codec::StrictJson;
         ensure_dir(root)?;
         Ok(Self {
             root: root.to_path_buf(),
-            codec: StrictJson,
+            codec: Box::new(StrictJson),
         })
     }
 
@@ -123,7 +124,7 @@ impl ProfileStore {
             Some(SaveChoice::KeepTheirs) => {
                 let (profile_bytes, lock_bytes) = self.head_bytes(profile.id())?;
                 self.codec
-                    .accept_strict(&profile_bytes)
+                    .decode_profile(&profile_bytes)
                     .map_err(|_| StoreError::Codec)?;
                 self.codec
                     .accept_strict(&lock_bytes)
@@ -151,7 +152,7 @@ impl ProfileStore {
         }
         let dir = self.profile_dir(id)?;
         if dir.exists() {
-            return Err(StoreError::BadId);
+            return Err(StoreError::ProfileExists);
         }
         let stored = Profile::from_parts(
             id,

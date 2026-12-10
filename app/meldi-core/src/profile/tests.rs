@@ -300,6 +300,201 @@ fn save_as_copy_leaves_the_original_profile() {
 }
 
 #[test]
+fn codec_rejects_trailing_data() {
+    let codec = StrictJson;
+    assert!(codec.accept_strict(br#"{"a":1} true"#).is_err());
+    assert!(codec.accept_strict(b"[]{}").is_err());
+    assert!(codec.accept_strict(b"null null").is_err());
+    let profile = br#"{"schema_version":0,"profile_id":"p","owner_id":"o","name":"n","modules":{"tools":[]}} true"#;
+    assert!(codec.decode_profile(profile).is_err());
+}
+
+#[test]
+fn partial_head_stops_the_save() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    let head = scratch.root.join("p/profile.json");
+    let before = std::fs::read(&head).expect("head");
+    std::fs::remove_file(scratch.root.join("p/profile.lock.json")).expect("remove");
+    let err = err_only(scratch.store.save(&profile, None, None), "partial");
+    assert_eq!(err, StoreError::OutsideEdit);
+    assert_eq!(scratch.store.history("p").expect("history").len(), 1);
+    assert_eq!(std::fs::read(&head).expect("still"), before);
+    assert!(!scratch.root.join("p/profile.lock.json").exists());
+    assert!(!scratch.root.join("p/versions/2").exists());
+}
+
+#[test]
+fn keep_theirs_rejects_non_strict_bytes() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    let bad = br#"{"a":1} true"#;
+    write_outside(
+        &scratch.root,
+        "p",
+        std::str::from_utf8(bad).expect("utf8"),
+        "{}",
+    );
+    let caller = sample("p", &["caller"]);
+    let err = err_only(
+        scratch
+            .store
+            .save(&caller, None, Some(SaveChoice::KeepTheirs)),
+        "keep",
+    );
+    assert_eq!(err, StoreError::Codec);
+    assert_eq!(scratch.store.history("p").expect("history").len(), 1);
+    assert_eq!(
+        std::fs::read(scratch.root.join("p/profile.json")).expect("head"),
+        bad
+    );
+    assert!(!scratch.root.join("p/versions/2").exists());
+}
+
+#[test]
+fn keep_theirs_rejects_schema_invalid_bytes() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    let caller = sample("p", &["caller"]);
+    let bodies = [
+        r#"{"schema_version":1,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["theirs"]}}"#,
+        r#"{"schema_version":0,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["theirs"]},"extra":1}"#,
+        r#"{"schema_version":0,"profile_id":"a/b","owner_id":"owner","name":"work","modules":{"tools":["theirs"]}}"#,
+    ];
+    for body in bodies {
+        write_outside(&scratch.root, "p", body, "{}");
+        let err = err_only(
+            scratch
+                .store
+                .save(&caller, None, Some(SaveChoice::KeepTheirs)),
+            "schema",
+        );
+        assert_eq!(err, StoreError::Codec);
+        assert_eq!(scratch.store.history("p").expect("history").len(), 1);
+        assert_eq!(
+            std::fs::read(scratch.root.join("p/profile.json")).expect("head"),
+            body.as_bytes()
+        );
+        assert!(!scratch.root.join("p/versions/2").exists());
+    }
+}
+
+#[test]
+fn save_as_copy_rejects_the_same_id_and_an_existing_id() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    let other = sample("q", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("p");
+    scratch.store.save(&other, None, None).expect("q");
+    write_outside(&scratch.root, "p", &profile_json("p", "theirs"), "{}");
+    let caller = sample("p", &["caller"]);
+    let same = err_only(
+        scratch
+            .store
+            .save(&caller, None, Some(SaveChoice::SaveAsCopy { new_id: "p" })),
+        "same",
+    );
+    assert_eq!(same, StoreError::SameId);
+    let exists = err_only(
+        scratch
+            .store
+            .save(&caller, None, Some(SaveChoice::SaveAsCopy { new_id: "q" })),
+        "exists",
+    );
+    assert_eq!(exists, StoreError::ProfileExists);
+    assert_eq!(scratch.store.history("p").expect("p").len(), 1);
+    assert_eq!(scratch.store.history("q").expect("q").len(), 1);
+    assert!(!scratch.root.join("p/versions/2").exists());
+    assert!(!scratch.root.join("q/versions/2").exists());
+}
+
+#[test]
+fn copy_rejects_an_existing_id() {
+    let mut scratch = Scratch::new();
+    scratch
+        .store
+        .save(&sample("p", &["planner"]), None, None)
+        .expect("p");
+    scratch
+        .store
+        .save(&sample("q", &["calendar"]), None, None)
+        .expect("q");
+    let err = err_only(scratch.store.copy("p", "q"), "exists");
+    assert_eq!(err, StoreError::ProfileExists);
+    assert_eq!(scratch.store.history("p").expect("p").len(), 1);
+    assert_eq!(scratch.store.history("q").expect("q").len(), 1);
+    assert_eq!(
+        scratch.store.profile_at("q", 1).expect("q").tools(),
+        &["calendar".to_string()]
+    );
+}
+
+#[test]
+fn unknown_version_is_refused() {
+    let mut scratch = Scratch::new();
+    scratch
+        .store
+        .save(&sample("p", &["planner"]), None, None)
+        .expect("save");
+    assert_eq!(
+        err_only(scratch.store.profile_at("p", 2), "at"),
+        StoreError::UnknownVersion
+    );
+    assert_eq!(
+        err_only(scratch.store.rollback("p", 2, None), "rollback"),
+        StoreError::UnknownVersion
+    );
+    assert_eq!(
+        err_only(scratch.store.diff("p", 1, 2), "diff"),
+        StoreError::UnknownVersion
+    );
+    assert_eq!(scratch.store.history("p").expect("history").len(), 1);
+    assert!(!scratch.root.join("p/versions/2").exists());
+}
+
+#[test]
+fn bad_id_is_refused() {
+    assert_eq!(
+        err_only(Profile::new("a/b", "owner", "work", Vec::new()), "slash"),
+        StoreError::BadId
+    );
+    assert_eq!(
+        err_only(Profile::new("..", "owner", "work", Vec::new()), "dot"),
+        StoreError::BadId
+    );
+    assert_eq!(
+        err_only(Profile::new("", "owner", "work", Vec::new()), "empty"),
+        StoreError::BadId
+    );
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    assert_eq!(
+        err_only(scratch.store.copy("p", "a/b"), "copy"),
+        StoreError::BadId
+    );
+    assert_eq!(
+        err_only(scratch.store.copy("p", ".."), "copy-dot"),
+        StoreError::BadId
+    );
+    write_outside(&scratch.root, "p", &profile_json("p", "theirs"), "{}");
+    let err = err_only(
+        scratch.store.save(
+            &profile,
+            None,
+            Some(SaveChoice::SaveAsCopy { new_id: "a/b" }),
+        ),
+        "save-copy",
+    );
+    assert_eq!(err, StoreError::BadId);
+    assert_eq!(scratch.store.history("p").expect("history").len(), 1);
+    assert!(!scratch.root.join("a").exists());
+}
+
+#[test]
 fn codec_rejects_duplicate_keys() {
     let codec = StrictJson;
     assert!(codec.accept_strict(br#"{"a":1,"a":2}"#).is_err());
@@ -382,4 +577,11 @@ fn store_encodes_through_the_codec_port() {
     assert!(!source.contains("\"profile_id\""));
     assert!(!source.contains("\"modules\""));
     assert!(!source.contains("merge"));
+    let open = source.find("fn open").expect("open");
+    assert!(!source[..open].contains("StrictJson"));
+    let body = &source[open..];
+    let next = body.find("\n    pub fn ").expect("next");
+    assert!(body[..next].contains("StrictJson"));
+    assert!(!body[next..].contains("StrictJson"));
+    assert!(source.contains("dyn ProfileCodec"));
 }

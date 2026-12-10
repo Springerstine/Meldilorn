@@ -50,7 +50,7 @@ WHEN the owner rolls back to an earlier version, THE SYSTEM SHALL restore that v
 
 ### Requirement: Copy starts a new profile
 
-THE SYSTEM SHALL copy a profile to a new profile id and a new history of one version. WHEN the copy uses the same id, THE SYSTEM SHALL refuse.
+THE SYSTEM SHALL copy a profile to a new profile id and a new history of one version. WHEN the copy uses the same id, THE SYSTEM SHALL refuse. WHEN the copy uses an id that is already stored, THE SYSTEM SHALL return `ProfileExists`. WHEN the id is not one path segment, THE SYSTEM SHALL return `BadId`. WHEN the version is absent, THE SYSTEM SHALL return `UnknownVersion`.
 
 #### Scenario: Copy
 
@@ -72,7 +72,7 @@ THE SYSTEM SHALL contain no industry-specific logic in the core. The PROPOSED te
 
 ### Requirement: Outside edit stops the save
 
-WHEN an outside edit is present, THE SYSTEM SHALL stop the save AND SHALL offer the labels "Keep mine", "Keep theirs", and "Save as copy" AND SHALL NOT auto-merge. WHEN the owner chooses "Keep mine", THE SYSTEM SHALL write the caller profile. WHEN the owner chooses "Keep theirs", THE SYSTEM SHALL write the outside bytes. WHEN the owner chooses "Save as copy", THE SYSTEM SHALL write a new profile AND SHALL leave the original files in place.
+WHEN an outside edit is present, THE SYSTEM SHALL stop the save AND SHALL offer the labels "Keep mine", "Keep theirs", and "Save as copy" AND SHALL NOT auto-merge. WHEN the owner chooses "Keep mine", THE SYSTEM SHALL write the caller profile. WHEN the owner chooses "Keep theirs", THE SYSTEM SHALL decode the outside profile bytes through the port with the full profile schema (unknown keys, schema version, and profile id) AND SHALL return Codec before any write WHEN that decode fails. WHEN the decode passes, THE SYSTEM SHALL write the outside bytes. WHEN the owner chooses "Save as copy", THE SYSTEM SHALL write a new profile AND SHALL leave the original files in place. A save as copy onto the same id SHALL be refused. A save as copy onto an existing id SHALL return `ProfileExists`. WHEN one head file is missing, THE SYSTEM SHALL stop the save AND SHALL NOT write a version.
 
 #### Scenario: No auto-merge
 
@@ -101,6 +101,57 @@ WHEN an outside edit is present, THE SYSTEM SHALL stop the save AND SHALL offer 
 - AND the original history stays in place
 - AND the new profile has one version
 
+#### Scenario: Save as copy id checks
+
+- WHEN the owner saves a copy onto the same id
+- AND the owner saves a copy onto an existing id
+- THEN `save_as_copy_rejects_the_same_id_and_an_existing_id` passes
+- AND the same id is refused
+- AND the existing id returns `ProfileExists`
+- AND neither history changes
+
+#### Scenario: Partial head
+
+- WHEN one head file is missing
+- THEN `partial_head_stops_the_save` passes
+- AND the history does not change
+
+#### Scenario: Keep theirs rejects non-strict bytes
+
+- WHEN the outside profile bytes are not strict JSON
+- AND the owner chooses "Keep theirs"
+- THEN `keep_theirs_rejects_non_strict_bytes` passes
+- AND the error is Codec
+- AND the history does not change
+
+#### Scenario: Keep theirs rejects schema-invalid bytes
+
+- WHEN the outside profile bytes fail the profile schema
+- AND the owner chooses "Keep theirs"
+- THEN `keep_theirs_rejects_schema_invalid_bytes` passes
+- AND the error is Codec
+- AND the history does not change
+
+#### Scenario: Copy onto an existing id
+
+- WHEN the owner copies onto an id that is already stored
+- THEN `copy_rejects_an_existing_id` passes
+- AND the error is `ProfileExists`
+- AND both histories stay in place
+
+#### Scenario: Unknown version
+
+- WHEN the owner names a version that is not in the profile
+- THEN `unknown_version_is_refused` passes
+- AND the error is `UnknownVersion`
+- AND the history does not change
+
+#### Scenario: Bad id
+
+- WHEN the id is not one path segment
+- THEN `bad_id_is_refused` passes
+- AND the error is `BadId`
+
 ### Requirement: Strict JSON codec
 
 WHEN the codec reads bytes, THE SYSTEM SHALL accept strict JSON (RFC 8259, https://www.rfc-editor.org/rfc/rfc8259) AND SHALL reject bytes that are not strict JSON. The codec SHALL reject duplicate keys. The codec SHALL sit behind a port. Callers SHALL NOT parse JSON text. Schema version 0 is the only profile schema this slice writes. A key this slice does not write SHALL be rejected on a profile decode.
@@ -119,6 +170,11 @@ WHEN the codec reads bytes, THE SYSTEM SHALL accept strict JSON (RFC 8259, https
 
 - WHEN the bytes contain a comment
 - THEN `codec_rejects_a_comment` passes
+
+#### Scenario: Trailing data
+
+- WHEN bytes follow a complete JSON value
+- THEN `codec_rejects_trailing_data` passes
 
 #### Scenario: Leading zero
 
