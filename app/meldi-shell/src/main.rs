@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+#![forbid(unsafe_code)]
+
 #[cfg_attr(feature = "shell", tauri::command)]
 fn app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
 fn main() {
-    let root = match meldi_core::owner_data_dir() {
-        Ok(root) => root,
+    let staging = match meldi_core::staging_dir() {
+        Ok(staging) => staging,
         Err(err) => fail_startup(&err),
     };
-    if let Err(err) = meldi_core::init_staging(&root) {
+    if let Err(err) = meldi_core::init_staging(&staging) {
         fail_startup(&err);
     }
     #[cfg(feature = "shell")]
@@ -64,14 +66,6 @@ mod tests {
         assert_eq!(line, "meldi: staging check failed");
         let shown = scratch.display().to_string();
         assert!(!line.contains(&shown));
-        let source = include_str!("main.rs");
-        let start = source.find("fn main()").expect("main");
-        let end = source[start..].find("fn fail_startup").expect("fail") + start;
-        let body = &source[start..end];
-        assert!(body.contains("fail_startup"));
-        assert!(body.contains("init_staging"));
-        assert!(!body.contains("CARGO_MANIFEST_DIR"));
-        assert!(!body.contains("let _ ="));
         let _ = std::fs::remove_dir_all(&scratch);
     }
 

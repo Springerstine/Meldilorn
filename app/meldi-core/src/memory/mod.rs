@@ -240,8 +240,22 @@ fn read_owner(path: &Path) -> Result<Option<[u8; OWNER_LEN]>, MemoryError> {
         Ok(meta) if !crate::owner_fs::single_link(&meta) => Err(MemoryError::Store),
         Ok(meta) if meta.len() != 16 => Err(MemoryError::OwnerMismatch),
         Ok(_) => {
-            crate::owner_fs::tighten_file(path).map_err(|_| MemoryError::Store)?;
-            let bytes = fs::read(path).map_err(|_| MemoryError::Store)?;
+            let mut file = crate::owner_fs::open_regular(path).map_err(|_| MemoryError::Store)?;
+            let meta = file.metadata().map_err(|_| MemoryError::Store)?;
+            if meta.len() != 16 {
+                return Err(MemoryError::OwnerMismatch);
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mut perms = meta.permissions();
+                perms.set_mode(0o600);
+                file.set_permissions(perms)
+                    .map_err(|_| MemoryError::Store)?;
+            }
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)
+                .map_err(|_| MemoryError::Store)?;
             let mut id = [0u8; OWNER_LEN];
             if bytes.len() != OWNER_LEN {
                 return Err(MemoryError::OwnerMismatch);

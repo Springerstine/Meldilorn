@@ -51,36 +51,55 @@ pub(crate) fn ensure_owner_dir(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn tighten_dir(path: &Path) -> io::Result<()> {
+pub(crate) fn open_nofollow(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::symlink_metadata(path)?.permissions();
-        perms.set_mode(0o700);
-        fs::set_permissions(path, perms)?;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(crate::host_file::O_NOFOLLOW | crate::host_file::O_NONBLOCK);
     }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
+    options.open(path)
+}
+
+/// Open a regular file. `O_NONBLOCK` stays set.
+/// A regular-file read does not block, so the flag does not need to be cleared.
+/// Clearing it needs `fcntl`, and that call is unsafe. This crate forbids unsafe.
+/// A FIFO or other non-regular file is refused before any read.
+pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
+    let file = open_nofollow(path)?;
+    let meta = file.metadata()?;
+    if meta.file_type().is_symlink() || !meta.is_file() || !single_link(&meta) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "bad file"));
     }
-    Ok(())
+    Ok(file)
+}
+
+pub(crate) fn tighten_dir(path: &Path) -> io::Result<()> {
+    let file = open_nofollow(path)?;
+    let meta = file.metadata()?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "bad dir"));
+    }
+    tighten_fd(&file, 0o700)
 }
 
 pub(crate) fn tighten_file(path: &Path) -> io::Result<()> {
+    let file = open_regular(path)?;
+    tighten_fd(&file, 0o600)
+}
+
+fn tighten_fd(file: &File, mode: u32) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let meta = fs::symlink_metadata(path)?;
-        if meta.file_type().is_symlink() || !single_link(&meta) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "bad file"));
-        }
-        let mut perms = meta.permissions();
-        perms.set_mode(0o600);
-        fs::set_permissions(path, perms)?;
+        let mut perms = file.metadata()?.permissions();
+        perms.set_mode(mode);
+        file.set_permissions(perms)?;
     }
     #[cfg(not(unix))]
     {
-        let _ = path;
+        let _ = (file, mode);
     }
     Ok(())
 }
@@ -110,6 +129,7 @@ pub(crate) fn create_private_file(path: &Path) -> io::Result<File> {
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
+        options.custom_flags(crate::host_file::O_NOFOLLOW);
     }
     options.open(path)
 }

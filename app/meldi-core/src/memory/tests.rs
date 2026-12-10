@@ -421,6 +421,28 @@ fn memory_files_are_owner_only() {
 
 #[cfg(unix)]
 #[test]
+fn loose_memory_modes_are_tightened() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new();
+    let mut store = MemoryStore::open(&scratch.root).expect("open");
+    store.set_mode("p", MemoryMode::LongTerm).expect("mode");
+    store.put("p", b"note").expect("put");
+    drop(store);
+    let memory = scratch.root.join("memory");
+    let profile = scratch.root.join("memory/p");
+    let db = scratch.root.join("memory/p/memory.sqlite");
+    std::fs::set_permissions(&memory, std::fs::Permissions::from_mode(0o755)).expect("memory");
+    std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o755)).expect("profile");
+    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o644)).expect("db");
+    let mut store = MemoryStore::open(&scratch.root).expect("reopen");
+    store.put("p", b"again").expect("again");
+    assert_eq!(perm_bits(&memory), 0o700);
+    assert_eq!(perm_bits(&profile), 0o700);
+    assert_eq!(perm_bits(&db), 0o600);
+}
+
+#[cfg(unix)]
+#[test]
 fn symlinked_database_is_refused() {
     let scratch = Scratch::new();
     let store = MemoryStore::open(&scratch.root).expect("open");
