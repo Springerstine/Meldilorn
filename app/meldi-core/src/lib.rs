@@ -11,6 +11,7 @@
 //! The profile store saves, diffs, rolls back, and copies a profile.
 //! Profile files are strict JSON. The codec sits behind a port.
 //! Memory is per profile. The product store is one SQLite file per profile.
+//! A private staging copy reads a checked fd. It emits no mount.
 //! This crate does not open a socket and does not spawn a runtime.
 //! This crate does not implement crypto.
 
@@ -21,14 +22,20 @@ mod grant;
 mod hold;
 mod host_file;
 mod memory;
+mod owner_fs;
 mod port;
 mod profile;
+mod stage;
+mod stage_fs;
 
 pub use grant::{Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest, OpenedGrant};
 pub use hold::{HoldError, PathHold, PathHoldPlan, SandboxTier};
 pub use memory::{MemoryError, MemoryMode, MemoryRow, MemoryStore};
 pub use profile::{
     save_conflict_labels, PlainDiff, Profile, ProfileStore, SaveChoice, StoreError, Version,
+};
+pub use stage::{
+    init_staging, owner_data_dir, stage_checked_fd, startup_sweep, StageError, StagedCopy,
 };
 
 #[cfg(test)]

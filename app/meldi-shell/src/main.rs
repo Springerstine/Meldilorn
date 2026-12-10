@@ -6,12 +6,24 @@ fn app_version() -> String {
 }
 
 fn main() {
+    let root = match meldi_core::owner_data_dir() {
+        Ok(root) => root,
+        Err(err) => fail_startup(&err),
+    };
+    if let Err(err) = meldi_core::init_staging(&root) {
+        fail_startup(&err);
+    }
     #[cfg(feature = "shell")]
     run_shell();
     #[cfg(not(feature = "shell"))]
     {
         println!("{}", app_version());
     }
+}
+
+fn fail_startup(err: &meldi_core::StageError) -> ! {
+    eprintln!("meldi: {err}");
+    std::process::exit(1);
 }
 
 #[cfg(feature = "shell")]
@@ -29,6 +41,38 @@ mod tests {
     #[test]
     fn version_matches_the_package() {
         assert_eq!(app_version(), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sweep_error_stops_startup() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let scratch = std::env::temp_dir().join(format!("meldi-shell-start-{nanos}"));
+        std::fs::create_dir(&scratch).expect("scratch");
+        let real = scratch.join("real");
+        std::fs::create_dir(&real).expect("real");
+        let root = scratch.join("data");
+        std::os::unix::fs::symlink(&real, &root).expect("link");
+        let err = match meldi_core::init_staging(&root) {
+            Err(err) => err,
+            Ok(()) => panic!("symlink root"),
+        };
+        let line = format!("meldi: {err}");
+        assert_eq!(line, "meldi: staging check failed");
+        let shown = scratch.display().to_string();
+        assert!(!line.contains(&shown));
+        let source = include_str!("main.rs");
+        let start = source.find("fn main()").expect("main");
+        let end = source[start..].find("fn fail_startup").expect("fail") + start;
+        let body = &source[start..end];
+        assert!(body.contains("fail_startup"));
+        assert!(body.contains("init_staging"));
+        assert!(!body.contains("CARGO_MANIFEST_DIR"));
+        assert!(!body.contains("let _ ="));
+        let _ = std::fs::remove_dir_all(&scratch);
     }
 
     #[test]

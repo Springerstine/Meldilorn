@@ -4,7 +4,7 @@
 //! The store calls the codec port. It does not parse JSON text.
 
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -189,10 +189,11 @@ impl ProfileStore {
         let timestamp = unix_time()?;
         let meta = self.codec.encode_version(timestamp, note);
         write_version_dir(&version_dir, profile_bytes, lock_bytes, &meta)?;
-        fsync_dir(&version_dir)?;
+        crate::owner_fs::fsync_dir(&version_dir).map_err(|_| StoreError::Io)?;
+        crate::owner_fs::fsync_dir(&versions).map_err(|_| StoreError::Io)?;
         write_atomic(&dir, "profile.json", profile_bytes)?;
         write_atomic(&dir, "profile.lock.json", lock_bytes)?;
-        fsync_dir(&dir)?;
+        crate::owner_fs::fsync_dir(&dir).map_err(|_| StoreError::Io)?;
         self.read_version(id, next)
     }
 
@@ -469,7 +470,7 @@ fn unix_time() -> Result<u64, StoreError> {
 
 fn ensure_dir(path: &Path) -> Result<(), StoreError> {
     match real_dir(path)? {
-        RealDir::Present => Ok(()),
+        RealDir::Present => crate::owner_fs::tighten_dir(path).map_err(|_| StoreError::Io),
         RealDir::Missing => create_owner_dir(path),
     }
 }
@@ -492,18 +493,12 @@ fn real_dir(path: &Path) -> Result<RealDir, StoreError> {
 fn require_real_dir(path: &Path) -> Result<(), StoreError> {
     match real_dir(path)? {
         RealDir::Missing => create_owner_dir(path),
-        RealDir::Present => Ok(()),
+        RealDir::Present => crate::owner_fs::tighten_dir(path).map_err(|_| StoreError::Io),
     }
 }
 
 fn create_owner_dir(path: &Path) -> Result<(), StoreError> {
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(path).map_err(|_| StoreError::Io)
+    crate::owner_fs::ensure_owner_dir(path).map_err(|_| StoreError::Io)
 }
 
 fn read_regular(path: &Path) -> Result<Vec<u8>, StoreError> {
@@ -515,9 +510,10 @@ fn read_regular(path: &Path) -> Result<Vec<u8>, StoreError> {
         options.custom_flags(crate::host_file::O_NOFOLLOW | crate::host_file::O_NONBLOCK);
         let mut file = options.open(path).map_err(|_| StoreError::Io)?;
         let meta = file.metadata().map_err(|_| StoreError::Io)?;
-        if !meta.is_file() {
+        if !meta.is_file() || !crate::owner_fs::single_link(&meta) {
             return Err(StoreError::Io);
         }
+        crate::owner_fs::tighten_file(path).map_err(|_| StoreError::Io)?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).map_err(|_| StoreError::Io)?;
         Ok(bytes)
@@ -570,9 +566,4 @@ fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), StoreError> 
     }
     fs::rename(&tmp, dir.join(name)).map_err(|_| StoreError::Io)?;
     Ok(())
-}
-
-fn fsync_dir(path: &Path) -> Result<(), StoreError> {
-    let dir = File::open(path).map_err(|_| StoreError::Io)?;
-    dir.sync_all().map_err(|_| StoreError::Io)
 }

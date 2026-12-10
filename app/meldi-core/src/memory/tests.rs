@@ -458,3 +458,86 @@ fn file_colon_root_is_a_path() {
     let _ = std::fs::remove_dir_all(&root);
     result.expect("path");
 }
+
+#[cfg(unix)]
+#[test]
+fn symlinked_memory_dir_is_an_error() {
+    let scratch = Scratch::new();
+    let real = scratch.root.join("memory-real");
+    std::fs::create_dir(&real).expect("real");
+    std::os::unix::fs::symlink(&real, scratch.root.join("memory")).expect("link");
+    let mut store = MemoryStore::open(&scratch.root).expect("open");
+    assert_eq!(
+        err_only(store.set_mode("p", MemoryMode::LongTerm), "memory"),
+        MemoryError::Store
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_owner_path_is_an_error() {
+    let scratch = Scratch::new();
+    let store = MemoryStore::open(&scratch.root).expect("open");
+    drop(store);
+    let config = scratch.root.join("config");
+    let moved = scratch.root.join("config-real");
+    std::fs::rename(&config, &moved).expect("rename");
+    std::os::unix::fs::symlink(&moved, &config).expect("link");
+    assert_eq!(
+        err_only(MemoryStore::open(&scratch.root), "owner"),
+        MemoryError::Store
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn hard_linked_owner_file_is_an_error() {
+    let scratch = Scratch::new();
+    let store = MemoryStore::open(&scratch.root).expect("open");
+    drop(store);
+    let owner = scratch.root.join("config/owner-id");
+    std::fs::hard_link(&owner, scratch.root.join("config/owner-id-link")).expect("link");
+    assert_eq!(
+        err_only(MemoryStore::open(&scratch.root), "nlink"),
+        MemoryError::Store
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn hard_linked_database_is_an_error() {
+    let scratch = Scratch::new();
+    let mut store = MemoryStore::open(&scratch.root).expect("open");
+    store.set_mode("p", MemoryMode::LongTerm).expect("mode");
+    drop(store);
+    let db = scratch.root.join("memory/p/memory.sqlite");
+    std::fs::hard_link(&db, scratch.root.join("memory/p/memory-link.sqlite")).expect("link");
+    let mut store = MemoryStore::open(&scratch.root).expect("reopen");
+    assert_eq!(
+        err_only(store.put("p", b"note"), "nlink"),
+        MemoryError::Store
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn wal_and_shm_are_owner_only() {
+    let scratch = Scratch::new();
+    let store = MemoryStore::open(&scratch.root).expect("open");
+    let durable = super::sqlite::SqliteDurable::new(&scratch.root, *store.owner_id());
+    let (wal, shm, wal_again, shm_again) = durable.wal_modes("p").expect("wal");
+    assert_eq!(wal, 0o600);
+    assert_eq!(shm, 0o600);
+    assert_eq!(wal_again, 0o600);
+    assert_eq!(shm_again, 0o600);
+}
+
+#[test]
+fn parent_dir_component_is_an_error() {
+    let scratch = Scratch::new();
+    let root = scratch.root.join("a").join("..").join("b");
+    assert_eq!(
+        err_only(MemoryStore::open(&root), "parent"),
+        MemoryError::Store
+    );
+}

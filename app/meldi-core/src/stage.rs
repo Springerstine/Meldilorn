@@ -1,0 +1,590 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Private staging copy. This module is the domain.
+//! It reads a checked grant and decides the copy, the limit, and the sweep.
+//! File calls sit in `stage_fs`. This module emits no mount.
+
+use std::collections::BTreeSet;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use crate::grant::OpenedGrant;
+use crate::stage_fs::{unlink_staged, StdStageFs};
+
+/// A staging check failed, or the copy is above the caller limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageError {
+    /// A check other than the size limit failed.
+    /// The cause can be a symlink, a second link, a directory, a missing mode, or an I/O error.
+    /// The variant is opaque on purpose. The text must not carry a path or a file name.
+    Failed,
+    TooLarge,
+}
+
+impl std::fmt::Display for StageError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StageError::Failed => formatter.write_str("staging check failed"),
+            StageError::TooLarge => formatter.write_str("staged copy is above the size limit"),
+        }
+    }
+}
+
+impl std::error::Error for StageError {}
+
+pub(crate) enum NodeKind {
+    Missing,
+    Symlink,
+    Directory,
+    File { single_link: bool },
+    Other,
+}
+
+pub(crate) trait StageFs {
+    fn kind(&self, path: &Path) -> Result<NodeKind, StageError>;
+    fn list(&self, dir: &Path) -> Result<Vec<PathBuf>, StageError>;
+    fn remove(&self, path: &Path) -> Result<(), StageError>;
+    fn ensure_dir(&self, dir: &Path) -> Result<(), StageError>;
+    fn tighten_dir(&self, dir: &Path) -> Result<(), StageError>;
+    fn tighten_file(&self, path: &Path) -> Result<(), StageError>;
+    fn fsync_dir(&self, dir: &Path) -> Result<(), StageError>;
+    fn create_private(&self, path: &Path) -> Result<File, StageError>;
+    fn sync_file(&self, file: &File) -> Result<(), StageError>;
+    fn source_len(&self, file: &File) -> Result<u64, StageError>;
+    fn private_mode(&self, path: &Path) -> Result<(), StageError>;
+    fn new_name(&self) -> Result<String, StageError>;
+}
+
+/// A staged file. Drop deletes it.
+pub struct StagedCopy {
+    path: PathBuf,
+}
+
+impl StagedCopy {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for StagedCopy {
+    fn drop(&mut self) {
+        release_live(&self.path);
+        unlink_staged(&self.path);
+    }
+}
+
+static LIVE: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+fn hold_live(path: &Path) -> Result<(), StageError> {
+    let mut live = LIVE.lock().map_err(|_| StageError::Failed)?;
+    live.insert(path.to_path_buf());
+    Ok(())
+}
+
+fn release_live(path: &Path) {
+    if let Ok(mut live) = LIVE.lock() {
+        live.remove(path);
+    }
+}
+
+fn is_live(path: &Path) -> Result<bool, StageError> {
+    let live = LIVE.lock().map_err(|_| StageError::Failed)?;
+    Ok(live.contains(path))
+}
+
+/// The owner data directory. Profile files and memory files will use this same root.
+/// The path comes from `XDG_DATA_HOME` or the home data directory.
+/// A relative path is an error. This function does not use a source-tree path.
+pub fn owner_data_dir() -> Result<PathBuf, StageError> {
+    owner_data_dir_from(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))
+}
+
+fn owner_data_dir_from(
+    xdg: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> Result<PathBuf, StageError> {
+    if let Some(xdg) = xdg {
+        let path = PathBuf::from(xdg);
+        if !path.is_absolute() {
+            return Err(StageError::Failed);
+        }
+        return Ok(path.join("meldilorn"));
+    }
+    let Some(home) = home else {
+        return Err(StageError::Failed);
+    };
+    let home = PathBuf::from(home);
+    if !home.is_absolute() {
+        return Err(StageError::Failed);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return Ok(home
+            .join("Library")
+            .join("Application Support")
+            .join("meldilorn"));
+    }
+    #[cfg(not(target_os = "macos"))]
+    Ok(home.join(".local").join("share").join("meldilorn"))
+}
+
+/// Create the owner data directory and the staging directory at mode `0o700`.
+/// Then sweep stale staged files. A symlink on that path is an error.
+pub fn init_staging(root: &Path) -> Result<(), StageError> {
+    let fs = StdStageFs;
+    fs.ensure_dir(root)?;
+    let staging = root.join("staging");
+    fs.ensure_dir(&staging)?;
+    startup_sweep(&staging)
+}
+
+#[cfg(test)]
+pub(crate) fn app_init(staging_dir: &Path) -> Result<(), StageError> {
+    startup_sweep(staging_dir)
+}
+
+/// Delete stale regular files. A live `StagedCopy` stays.
+/// A symlink, a directory, or a file with more than one link is an error.
+/// This function deletes nothing in that case.
+pub fn startup_sweep(dir: &Path) -> Result<(), StageError> {
+    sweep_with(&StdStageFs, dir)
+}
+
+/// Copy bytes from the checked grant into a new owner-only file.
+/// This function does not sweep. The caller passes `max_bytes`.
+pub fn stage_checked_fd(
+    source: &OpenedGrant,
+    dir: &Path,
+    max_bytes: u64,
+) -> Result<StagedCopy, StageError> {
+    stage_with(&StdStageFs, source, dir, max_bytes)
+}
+
+fn sweep_with(fs: &dyn StageFs, dir: &Path) -> Result<(), StageError> {
+    match fs.kind(dir)? {
+        NodeKind::Missing => return Ok(()),
+        NodeKind::Directory => {}
+        NodeKind::Symlink | NodeKind::File { .. } | NodeKind::Other => {
+            return Err(StageError::Failed);
+        }
+    }
+    let entries = fs.list(dir)?;
+    let mut stale = Vec::new();
+    for path in entries {
+        match fs.kind(&path)? {
+            NodeKind::File { single_link: true } => {
+                if is_live(&path)? {
+                    fs.tighten_file(&path)?;
+                } else {
+                    stale.push(path);
+                }
+            }
+            NodeKind::Missing => {}
+            NodeKind::Symlink
+            | NodeKind::Directory
+            | NodeKind::Other
+            | NodeKind::File { single_link: false } => return Err(StageError::Failed),
+        }
+    }
+    for path in stale {
+        fs.remove(&path)?;
+    }
+    fs.tighten_dir(dir)?;
+    fs.fsync_dir(dir)
+}
+
+fn stage_with(
+    fs: &dyn StageFs,
+    source: &OpenedGrant,
+    dir: &Path,
+    max_bytes: u64,
+) -> Result<StagedCopy, StageError> {
+    fs.ensure_dir(dir)?;
+    let mut source_file = source.file().try_clone().map_err(|_| StageError::Failed)?;
+    let len = fs.source_len(&source_file)?;
+    if len > max_bytes {
+        return Err(StageError::TooLarge);
+    }
+    let path = dir.join(fs.new_name()?);
+    hold_live(&path)?;
+    let mut created = CreatedFile {
+        path: path.clone(),
+        armed: true,
+    };
+    {
+        let mut file = fs.create_private(&path)?;
+        copy_from_start(&mut source_file, &mut file, max_bytes)?;
+        fs.sync_file(&file)?;
+    }
+    fs.private_mode(&path)?;
+    fs.fsync_dir(dir)?;
+    created.armed = false;
+    Ok(StagedCopy { path })
+}
+
+struct CreatedFile {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl Drop for CreatedFile {
+    fn drop(&mut self) {
+        if self.armed {
+            release_live(&self.path);
+            unlink_staged(&self.path);
+        }
+    }
+}
+
+fn copy_from_start(source: &mut File, dest: &mut File, max_bytes: u64) -> Result<(), StageError> {
+    let start = source.stream_position().map_err(|_| StageError::Failed)?;
+    let seek = source.seek(SeekFrom::Start(0));
+    let copied = seek.and_then(|_| copy_limited(source, dest, max_bytes));
+    let _ = source.seek(SeekFrom::Start(start));
+    copied.map_err(|err| match err.kind() {
+        std::io::ErrorKind::FileTooLarge => StageError::TooLarge,
+        _ => StageError::Failed,
+    })
+}
+
+fn copy_limited(source: &mut File, dest: &mut File, max_bytes: u64) -> std::io::Result<()> {
+    let mut buf = [0u8; 8192];
+    let mut total = 0u64;
+    loop {
+        let read = source.read(&mut buf)?;
+        if read == 0 {
+            return Ok(());
+        }
+        let read = read as u64;
+        let next = total
+            .checked_add(read)
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::FileTooLarge, "size"))?;
+        if next > max_bytes {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::FileTooLarge,
+                "size",
+            ));
+        }
+        total = next;
+        dest.write_all(&buf[..read as usize])?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Seek, SeekFrom, Write};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::{stage_checked_fd, startup_sweep, StageError};
+    use crate::grant::OpenedGrant;
+
+    struct Scratch {
+        root: PathBuf,
+    }
+
+    impl Scratch {
+        fn new() -> Self {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos();
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let base = std::fs::canonicalize(std::env::temp_dir()).expect("temp");
+            let root = base.join(format!("meldi-stage-{nanos}-{n}"));
+            std::fs::create_dir_all(&root).expect("scratch");
+            Self { root }
+        }
+
+        fn dir(&self) -> PathBuf {
+            self.root.join("staging")
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn grant(path: &std::path::Path) -> OpenedGrant {
+        let file = std::fs::File::open(path).expect("open");
+        OpenedGrant::from_checked_file(file)
+    }
+
+    #[cfg(unix)]
+    fn perm_bits(path: &std::path::Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::symlink_metadata(path)
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o777
+    }
+
+    #[test]
+    fn copy_uses_the_fd_and_drop_deletes_it() {
+        let scratch = Scratch::new();
+        let source_path = scratch.root.join("source.txt");
+        std::fs::write(&source_path, b"checked-bytes").expect("source");
+        let source = grant(&source_path);
+        let staged = stage_checked_fd(&source, &scratch.dir(), 64).expect("stage");
+        assert_eq!(
+            std::fs::read(staged.path()).expect("staged"),
+            b"checked-bytes"
+        );
+        #[cfg(unix)]
+        {
+            assert_eq!(perm_bits(&scratch.dir()), 0o700);
+            assert_eq!(perm_bits(staged.path()), 0o600);
+        }
+        let path = staged.path().to_path_buf();
+        drop(staged);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn source_edit_after_the_copy_is_not_in_the_staged_file() {
+        let scratch = Scratch::new();
+        let source_path = scratch.root.join("source.txt");
+        std::fs::write(&source_path, b"one").expect("source");
+        let source = grant(&source_path);
+        let staged = stage_checked_fd(&source, &scratch.dir(), 64).expect("stage");
+        let mut writer = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&source_path)
+            .expect("append");
+        writer.write_all(b"-two").expect("edit");
+        assert_eq!(std::fs::read(staged.path()).expect("staged"), b"one");
+        assert_eq!(std::fs::read(&source_path).expect("source"), b"one-two");
+    }
+
+    #[test]
+    fn size_limit_deletes_the_partial_file() {
+        let scratch = Scratch::new();
+        let source_path = scratch.root.join("source.txt");
+        std::fs::write(&source_path, b"abcdef").expect("source");
+        let source = grant(&source_path);
+        let err = match stage_checked_fd(&source, &scratch.dir(), 3) {
+            Err(err) => err,
+            Ok(_) => panic!("limit"),
+        };
+        assert_eq!(err, StageError::TooLarge);
+        let left = std::fs::read_dir(scratch.dir()).expect("dir");
+        assert_eq!(left.count(), 0);
+    }
+
+    #[test]
+    fn startup_sweep_deletes_a_stale_file() {
+        let scratch = Scratch::new();
+        let dir = scratch.dir();
+        std::fs::create_dir(&dir).expect("dir");
+        let stale = dir.join("staged-stale");
+        std::fs::write(&stale, b"left").expect("stale");
+        super::app_init(&dir).expect("init");
+        assert!(!stale.exists());
+        #[cfg(unix)]
+        assert_eq!(perm_bits(&dir), 0o700);
+    }
+
+    #[test]
+    fn owner_data_dir_is_under_the_home_data_root() {
+        let home = std::ffi::OsString::from("/home/owner");
+        let dir = super::owner_data_dir_from(None, Some(home)).expect("home");
+        #[cfg(target_os = "macos")]
+        let expected =
+            std::path::PathBuf::from("/home/owner/Library/Application Support/meldilorn");
+        #[cfg(not(target_os = "macos"))]
+        let expected = std::path::PathBuf::from("/home/owner/.local/share/meldilorn");
+        assert_eq!(dir, expected);
+        let relative = std::ffi::OsString::from("relative");
+        assert!(super::owner_data_dir_from(Some(relative), None).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn loose_staging_modes_are_tightened() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = Scratch::new();
+        let dir = scratch.dir();
+        std::fs::create_dir(&dir).expect("dir");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("loose dir");
+        let source_path = scratch.root.join("source.txt");
+        std::fs::write(&source_path, b"mode").expect("source");
+        let source = grant(&source_path);
+        let staged = stage_checked_fd(&source, &dir, 64).expect("stage");
+        assert_eq!(perm_bits(&dir), 0o700);
+        assert_eq!(perm_bits(staged.path()), 0o600);
+        std::fs::set_permissions(staged.path(), std::fs::Permissions::from_mode(0o644))
+            .expect("loose file");
+        startup_sweep(&dir).expect("sweep");
+        assert_eq!(perm_bits(&dir), 0o700);
+        assert_eq!(perm_bits(staged.path()), 0o600);
+    }
+
+    #[test]
+    fn two_live_copies_survive_a_stage_call_and_the_sweep() {
+        let scratch = Scratch::new();
+        let source_path = scratch.root.join("source.txt");
+        std::fs::write(&source_path, b"live").expect("source");
+        let source = grant(&source_path);
+        let first = stage_checked_fd(&source, &scratch.dir(), 64).expect("first");
+        let second = stage_checked_fd(&source, &scratch.dir(), 64).expect("second");
+        let third = stage_checked_fd(&source, &scratch.dir(), 64).expect("third");
+        assert!(first.path().is_file());
+        assert!(second.path().is_file());
+        let stale = scratch.dir().join("staged-stale");
+        std::fs::write(&stale, b"old").expect("stale");
+        startup_sweep(&scratch.dir()).expect("sweep");
+        assert!(first.path().is_file());
+        assert!(second.path().is_file());
+        assert!(third.path().is_file());
+        assert!(!stale.exists());
+        assert_eq!(std::fs::read(first.path()).expect("bytes"), b"live");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_in_the_staging_dir_fails_closed() {
+        let scratch = Scratch::new();
+        let dir = scratch.dir();
+        std::fs::create_dir(&dir).expect("dir");
+        let outside = scratch.root.join("outside");
+        std::fs::write(&outside, b"secret").expect("outside");
+        std::os::unix::fs::symlink(&outside, dir.join("staged-link")).expect("link");
+        let err = match startup_sweep(&dir) {
+            Err(err) => err,
+            Ok(()) => panic!("symlink"),
+        };
+        assert_eq!(err, StageError::Failed);
+        assert_eq!(std::fs::read(&outside).expect("untouched"), b"secret");
+        assert!(dir.join("staged-link").symlink_metadata().is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_staging_dir_is_an_error() {
+        let scratch = Scratch::new();
+        let real = scratch.root.join("real-staging");
+        std::fs::create_dir(&real).expect("real");
+        let link = scratch.dir();
+        std::os::unix::fs::symlink(&real, &link).expect("link");
+        let source_path = scratch.root.join("source.txt");
+        std::fs::write(&source_path, b"ok").expect("source");
+        let source = grant(&source_path);
+        let err = match stage_checked_fd(&source, &link, 64) {
+            Err(err) => err,
+            Ok(_) => panic!("dir link"),
+        };
+        assert_eq!(err, StageError::Failed);
+        let entries = std::fs::read_dir(&real).expect("real");
+        assert_eq!(entries.count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hard_linked_source_is_refused() {
+        let scratch = Scratch::new();
+        let source_path = scratch.root.join("source.txt");
+        std::fs::write(&source_path, b"ok").expect("source");
+        std::fs::hard_link(&source_path, scratch.root.join("source-link")).expect("link");
+        let source = grant(&source_path);
+        let err = match stage_checked_fd(&source, &scratch.dir(), 64) {
+            Err(err) => err,
+            Ok(_) => panic!("nlink"),
+        };
+        assert_eq!(err, StageError::Failed);
+        assert!(
+            !scratch.dir().exists() || std::fs::read_dir(scratch.dir()).expect("dir").count() == 0
+        );
+    }
+
+    #[test]
+    fn directory_in_the_staging_dir_fails_the_sweep() {
+        let scratch = Scratch::new();
+        let dir = scratch.dir();
+        std::fs::create_dir_all(dir.join("nested")).expect("nested");
+        let stale = dir.join("staged-stale");
+        std::fs::write(&stale, b"keep").expect("stale");
+        let err = match startup_sweep(&dir) {
+            Err(err) => err,
+            Ok(()) => panic!("nested"),
+        };
+        assert_eq!(err, StageError::Failed);
+        assert!(stale.is_file());
+        assert!(dir.join("nested").is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hard_linked_staged_file_fails_the_next_sweep() {
+        let scratch = Scratch::new();
+        let source_path = scratch.root.join("source.txt");
+        std::fs::write(&source_path, b"ok").expect("source");
+        let source = grant(&source_path);
+        let staged = stage_checked_fd(&source, &scratch.dir(), 64).expect("stage");
+        std::fs::hard_link(staged.path(), scratch.dir().join("extra")).expect("link");
+        let err = startup_sweep(&scratch.dir()).expect_err("nlink");
+        assert_eq!(err, StageError::Failed);
+        assert!(staged.path().is_file());
+    }
+
+    #[test]
+    fn a_directory_fd_fails_and_writes_no_file() {
+        let scratch = Scratch::new();
+        let source =
+            OpenedGrant::from_checked_file(std::fs::File::open(&scratch.root).expect("dir fd"));
+        let err = match stage_checked_fd(&source, &scratch.dir(), 64) {
+            Err(err) => err,
+            Ok(_) => panic!("dir"),
+        };
+        assert_eq!(err, StageError::Failed);
+        let entries = std::fs::read_dir(scratch.dir()).expect("dir");
+        assert_eq!(entries.count(), 0);
+    }
+
+    #[test]
+    fn the_copy_starts_at_the_beginning_of_the_fd() {
+        let scratch = Scratch::new();
+        let source_path = scratch.root.join("source.txt");
+        std::fs::write(&source_path, b"abcdef").expect("source");
+        let mut source =
+            OpenedGrant::from_checked_file(std::fs::File::open(&source_path).expect("open"));
+        source.file_mut().seek(SeekFrom::Start(3)).expect("seek");
+        let staged = stage_checked_fd(&source, &scratch.dir(), 64).expect("stage");
+        assert_eq!(std::fs::read(staged.path()).expect("staged"), b"abcdef");
+        assert_eq!(source.file_mut().stream_position().expect("pos"), 3);
+    }
+
+    #[test]
+    fn a_staged_copy_does_not_emit_a_mount() {
+        let scratch = Scratch::new();
+        let source_path = scratch.root.join("source.txt");
+        std::fs::write(&source_path, b"ok").expect("source");
+        let source = grant(&source_path);
+        let staged = stage_checked_fd(&source, &scratch.dir(), 64).expect("stage");
+        let plan = crate::hold::plan_granted_path(
+            crate::hold::SandboxTier::Container,
+            "/var/grant/ok.txt",
+            "/granted/ok.txt",
+        )
+        .expect("plan");
+        let err = match crate::hold::bind_checked_fd(plan, source.file()) {
+            Err(err) => err,
+            Ok(_) => panic!("bind"),
+        };
+        assert_eq!(err, crate::hold::HoldError::NoHandoff);
+        assert!(staged.path().is_file());
+        let again = crate::hold::plan_granted_path(
+            crate::hold::SandboxTier::Container,
+            "/var/grant/ok.txt",
+            "/granted/ok.txt",
+        )
+        .expect("plan");
+        assert!(again.args().is_empty());
+    }
+}
