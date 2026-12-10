@@ -965,6 +965,9 @@ fn crate_sources_do_not_open_a_socket() {
         include_str!("host_file.rs"),
         include_str!("port.rs"),
         include_str!("container.rs"),
+        include_str!("profile/mod.rs"),
+        include_str!("profile/codec.rs"),
+        include_str!("profile/store.rs"),
     ];
     let banned = [
         "TcpListener",
@@ -994,8 +997,17 @@ fn sources_do_not_debug_log_path_holders() {
         include_str!("host_file.rs"),
         include_str!("port.rs"),
         include_str!("container.rs"),
+        include_str!("profile/mod.rs"),
+        include_str!("profile/codec.rs"),
+        include_str!("profile/store.rs"),
     ];
-    let names = ["FileRule", "Manifest", "PathHoldPlan", "OpenedGrant"];
+    let names = [
+        "FileRule",
+        "Manifest",
+        "PathHoldPlan",
+        "OpenedGrant",
+        "ProfileStore",
+    ];
     let banned = [
         "{plan:?}",
         "{manifest:?}",
@@ -1020,6 +1032,9 @@ fn sources_do_not_debug_log_path_holders() {
         include_str!("host_file.rs"),
         include_str!("port.rs"),
         include_str!("container.rs"),
+        include_str!("profile/mod.rs"),
+        include_str!("profile/codec.rs"),
+        include_str!("profile/store.rs"),
         include_str!("tests.rs"),
     ];
     for source in scanned {

@@ -1,0 +1,511 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Strict JSON codec for profile files.
+//! RFC 8259 allows one syntax. This codec rejects duplicate keys.
+
+use super::Profile;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CodecError {
+    Rejected,
+}
+
+pub(crate) trait ProfileCodec {
+    fn encode_profile(&self, profile: &Profile) -> Result<Vec<u8>, CodecError>;
+    fn decode_profile(&self, bytes: &[u8]) -> Result<Profile, CodecError>;
+    fn encode_lock(&self) -> Vec<u8>;
+    fn encode_version(&self, timestamp: u64, note: Option<&str>) -> Vec<u8>;
+    fn decode_version(&self, bytes: &[u8]) -> Result<(u64, Option<String>), CodecError>;
+    fn accept_strict(&self, bytes: &[u8]) -> Result<(), CodecError>;
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct StrictJson;
+
+impl ProfileCodec for StrictJson {
+    fn encode_profile(&self, profile: &Profile) -> Result<Vec<u8>, CodecError> {
+        Ok(encode(&profile_value(profile)))
+    }
+
+    fn decode_profile(&self, bytes: &[u8]) -> Result<Profile, CodecError> {
+        let value = decode(bytes)?;
+        profile_from_value(&value)
+    }
+
+    fn encode_lock(&self) -> Vec<u8> {
+        encode(&JsonValue::Object(Vec::new()))
+    }
+
+    fn encode_version(&self, timestamp: u64, note: Option<&str>) -> Vec<u8> {
+        let mut fields = vec![("timestamp".to_string(), JsonValue::number_u64(timestamp))];
+        if let Some(note) = note {
+            fields.push(("note".to_string(), JsonValue::String(note.to_string())));
+        }
+        encode(&JsonValue::Object(fields))
+    }
+
+    fn decode_version(&self, bytes: &[u8]) -> Result<(u64, Option<String>), CodecError> {
+        let value = decode(bytes)?;
+        let fields = value.object()?;
+        if exact_keys(fields, &["timestamp"]).is_ok() {
+            let timestamp = field(fields, "timestamp")?.canonical_u64()?;
+            return Ok((timestamp, None));
+        }
+        exact_keys(fields, &["timestamp", "note"])?;
+        let timestamp = field(fields, "timestamp")?.canonical_u64()?;
+        let note = field(fields, "note")?.string()?.to_string();
+        Ok((timestamp, Some(note)))
+    }
+
+    fn accept_strict(&self, bytes: &[u8]) -> Result<(), CodecError> {
+        decode(bytes).map(|_| ())
+    }
+}
+
+fn profile_value(profile: &Profile) -> JsonValue {
+    let tools = profile
+        .tools()
+        .iter()
+        .map(|tool| JsonValue::String(tool.clone()))
+        .collect();
+    JsonValue::Object(vec![
+        ("schema_version".to_string(), JsonValue::number_u64(0)),
+        (
+            "profile_id".to_string(),
+            JsonValue::String(profile.id().to_string()),
+        ),
+        (
+            "owner_id".to_string(),
+            JsonValue::String(profile.owner_id().to_string()),
+        ),
+        (
+            "name".to_string(),
+            JsonValue::String(profile.name().to_string()),
+        ),
+        (
+            "modules".to_string(),
+            JsonValue::Object(vec![("tools".to_string(), JsonValue::Array(tools))]),
+        ),
+    ])
+}
+
+fn profile_from_value(value: &JsonValue) -> Result<Profile, CodecError> {
+    let fields = value.object()?;
+    exact_keys(
+        fields,
+        &[
+            "schema_version",
+            "profile_id",
+            "owner_id",
+            "name",
+            "modules",
+        ],
+    )?;
+    if field(fields, "schema_version")?.canonical_u64()? != 0 {
+        return Err(CodecError::Rejected);
+    }
+    let id = field(fields, "profile_id")?.string()?;
+    let owner_id = field(fields, "owner_id")?.string()?;
+    let name = field(fields, "name")?.string()?;
+    let modules = field(fields, "modules")?.object()?;
+    exact_keys(modules, &["tools"])?;
+    let tools_value = field(modules, "tools")?.array()?;
+    let mut tools = Vec::with_capacity(tools_value.len());
+    for tool in tools_value {
+        tools.push(tool.string()?.to_string());
+    }
+    Profile::from_parts(id, owner_id, name, tools).map_err(|_| CodecError::Rejected)
+}
+
+fn field<'a>(fields: &'a [(String, JsonValue)], key: &str) -> Result<&'a JsonValue, CodecError> {
+    fields
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value)
+        .ok_or(CodecError::Rejected)
+}
+
+fn exact_keys(fields: &[(String, JsonValue)], keys: &[&str]) -> Result<(), CodecError> {
+    if fields.len() != keys.len() {
+        return Err(CodecError::Rejected);
+    }
+    for key in keys {
+        if fields.iter().all(|(name, _)| name != key) {
+            return Err(CodecError::Rejected);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum JsonValue {
+    Null,
+    Bool(bool),
+    Number(String),
+    String(String),
+    Array(Vec<JsonValue>),
+    Object(Vec<(String, JsonValue)>),
+}
+
+impl JsonValue {
+    fn number_u64(value: u64) -> Self {
+        Self::Number(value.to_string())
+    }
+
+    fn object(&self) -> Result<&[(String, JsonValue)], CodecError> {
+        match self {
+            Self::Object(fields) => Ok(fields),
+            _ => Err(CodecError::Rejected),
+        }
+    }
+
+    fn array(&self) -> Result<&[JsonValue], CodecError> {
+        match self {
+            Self::Array(items) => Ok(items),
+            _ => Err(CodecError::Rejected),
+        }
+    }
+
+    fn string(&self) -> Result<&str, CodecError> {
+        match self {
+            Self::String(text) => Ok(text),
+            _ => Err(CodecError::Rejected),
+        }
+    }
+
+    fn canonical_u64(&self) -> Result<u64, CodecError> {
+        let Self::Number(text) = self else {
+            return Err(CodecError::Rejected);
+        };
+        if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(CodecError::Rejected);
+        }
+        if text.len() > 1 && text.starts_with('0') {
+            return Err(CodecError::Rejected);
+        }
+        text.parse().map_err(|_| CodecError::Rejected)
+    }
+}
+
+fn encode(value: &JsonValue) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_value(&mut out, value);
+    out
+}
+
+fn write_value(out: &mut Vec<u8>, value: &JsonValue) {
+    match value {
+        JsonValue::Null => out.extend_from_slice(b"null"),
+        JsonValue::Bool(true) => out.extend_from_slice(b"true"),
+        JsonValue::Bool(false) => out.extend_from_slice(b"false"),
+        JsonValue::Number(text) => out.extend_from_slice(text.as_bytes()),
+        JsonValue::String(text) => write_string(out, text),
+        JsonValue::Array(items) => {
+            out.push(b'[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(b',');
+                }
+                write_value(out, item);
+            }
+            out.push(b']');
+        }
+        JsonValue::Object(fields) => {
+            out.push(b'{');
+            for (index, (key, item)) in fields.iter().enumerate() {
+                if index > 0 {
+                    out.push(b',');
+                }
+                write_string(out, key);
+                out.push(b':');
+                write_value(out, item);
+            }
+            out.push(b'}');
+        }
+    }
+}
+
+fn write_string(out: &mut Vec<u8>, text: &str) {
+    out.push(b'"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.extend_from_slice(br#"\""#),
+            '\\' => out.extend_from_slice(br#"\\"#),
+            '\u{0008}' => out.extend_from_slice(br#"\b"#),
+            '\u{000c}' => out.extend_from_slice(br#"\f"#),
+            '\n' => out.extend_from_slice(br#"\n"#),
+            '\r' => out.extend_from_slice(br#"\r"#),
+            '\t' => out.extend_from_slice(br#"\t"#),
+            control if (control as u32) < 0x20 => {
+                let escaped = format!("\\u{code:04x}", code = control as u32);
+                out.extend_from_slice(escaped.as_bytes());
+            }
+            other => {
+                let mut buf = [0; 4];
+                out.extend_from_slice(other.encode_utf8(&mut buf).as_bytes());
+            }
+        }
+    }
+    out.push(b'"');
+}
+
+fn decode(bytes: &[u8]) -> Result<JsonValue, CodecError> {
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return Err(CodecError::Rejected);
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| CodecError::Rejected)?;
+    let mut parser = Parser { text, index: 0 };
+    parser.skip_ws()?;
+    if parser.done() {
+        return Err(CodecError::Rejected);
+    }
+    let value = parser.parse_value()?;
+    parser.skip_ws()?;
+    if parser.done() {
+        Ok(value)
+    } else {
+        Err(CodecError::Rejected)
+    }
+}
+
+struct Parser<'a> {
+    text: &'a str,
+    index: usize,
+}
+
+impl<'a> Parser<'a> {
+    fn done(&self) -> bool {
+        self.index >= self.text.len()
+    }
+
+    fn rest(&self) -> &'a str {
+        &self.text[self.index..]
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.rest().chars().next()
+    }
+
+    fn bump(&mut self) -> Result<char, CodecError> {
+        let ch = self.peek().ok_or(CodecError::Rejected)?;
+        self.index += ch.len_utf8();
+        Ok(ch)
+    }
+
+    fn skip_ws(&mut self) -> Result<(), CodecError> {
+        while let Some(ch) = self.peek() {
+            if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
+                self.bump()?;
+            } else {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn parse_value(&mut self) -> Result<JsonValue, CodecError> {
+        let ch = self.peek().ok_or(CodecError::Rejected)?;
+        match ch {
+            'n' => self.literal("null", JsonValue::Null),
+            't' => self.literal("true", JsonValue::Bool(true)),
+            'f' => self.literal("false", JsonValue::Bool(false)),
+            '"' => Ok(JsonValue::String(self.parse_string()?)),
+            '[' => self.parse_array(),
+            '{' => self.parse_object(),
+            '-' | '0'..='9' => self.parse_number(),
+            _ => Err(CodecError::Rejected),
+        }
+    }
+
+    fn literal(&mut self, word: &str, value: JsonValue) -> Result<JsonValue, CodecError> {
+        if !self.rest().starts_with(word) {
+            return Err(CodecError::Rejected);
+        }
+        let end = self.index + word.len();
+        if self
+            .text
+            .as_bytes()
+            .get(end)
+            .is_some_and(|byte| byte.is_ascii_alphanumeric())
+        {
+            return Err(CodecError::Rejected);
+        }
+        self.index = end;
+        Ok(value)
+    }
+
+    fn parse_array(&mut self) -> Result<JsonValue, CodecError> {
+        self.bump()?;
+        self.skip_ws()?;
+        let mut items = Vec::new();
+        if self.peek() == Some(']') {
+            self.bump()?;
+            return Ok(JsonValue::Array(items));
+        }
+        loop {
+            items.push(self.parse_value()?);
+            self.skip_ws()?;
+            match self.peek() {
+                Some(',') => {
+                    self.bump()?;
+                    self.skip_ws()?;
+                    if self.peek() == Some(']') {
+                        return Err(CodecError::Rejected);
+                    }
+                }
+                Some(']') => {
+                    self.bump()?;
+                    return Ok(JsonValue::Array(items));
+                }
+                _ => return Err(CodecError::Rejected),
+            }
+        }
+    }
+
+    fn parse_object(&mut self) -> Result<JsonValue, CodecError> {
+        self.bump()?;
+        self.skip_ws()?;
+        let mut fields = Vec::new();
+        if self.peek() == Some('}') {
+            self.bump()?;
+            return Ok(JsonValue::Object(fields));
+        }
+        loop {
+            if self.peek() != Some('"') {
+                return Err(CodecError::Rejected);
+            }
+            let key = self.parse_string()?;
+            if fields.iter().any(|(existing, _)| existing == &key) {
+                return Err(CodecError::Rejected);
+            }
+            self.skip_ws()?;
+            if self.bump()? != ':' {
+                return Err(CodecError::Rejected);
+            }
+            self.skip_ws()?;
+            fields.push((key, self.parse_value()?));
+            self.skip_ws()?;
+            match self.peek() {
+                Some(',') => {
+                    self.bump()?;
+                    self.skip_ws()?;
+                    if self.peek() == Some('}') {
+                        return Err(CodecError::Rejected);
+                    }
+                }
+                Some('}') => {
+                    self.bump()?;
+                    return Ok(JsonValue::Object(fields));
+                }
+                _ => return Err(CodecError::Rejected),
+            }
+        }
+    }
+
+    fn parse_number(&mut self) -> Result<JsonValue, CodecError> {
+        let start = self.index;
+        if self.peek() == Some('-') {
+            self.bump()?;
+        }
+        match self.peek() {
+            Some('0') => {
+                self.bump()?;
+                if matches!(self.peek(), Some('0'..='9')) {
+                    return Err(CodecError::Rejected);
+                }
+            }
+            Some('1'..='9') => {
+                self.bump()?;
+                while matches!(self.peek(), Some('0'..='9')) {
+                    self.bump()?;
+                }
+            }
+            _ => return Err(CodecError::Rejected),
+        }
+        if self.peek() == Some('.') {
+            self.bump()?;
+            if !matches!(self.peek(), Some('0'..='9')) {
+                return Err(CodecError::Rejected);
+            }
+            while matches!(self.peek(), Some('0'..='9')) {
+                self.bump()?;
+            }
+        }
+        if matches!(self.peek(), Some('e' | 'E')) {
+            self.bump()?;
+            if matches!(self.peek(), Some('+' | '-')) {
+                self.bump()?;
+            }
+            if !matches!(self.peek(), Some('0'..='9')) {
+                return Err(CodecError::Rejected);
+            }
+            while matches!(self.peek(), Some('0'..='9')) {
+                self.bump()?;
+            }
+        }
+        Ok(JsonValue::Number(self.text[start..self.index].to_string()))
+    }
+
+    fn parse_string(&mut self) -> Result<String, CodecError> {
+        if self.bump()? != '"' {
+            return Err(CodecError::Rejected);
+        }
+        let mut out = String::new();
+        loop {
+            let ch = self.bump()?;
+            match ch {
+                '"' => return Ok(out),
+                '\\' => out.push(self.parse_escape()?),
+                control if (control as u32) < 0x20 => return Err(CodecError::Rejected),
+                other => out.push(other),
+            }
+        }
+    }
+
+    fn parse_escape(&mut self) -> Result<char, CodecError> {
+        let ch = self.bump()?;
+        match ch {
+            '"' | '\\' | '/' => Ok(ch),
+            'b' => Ok('\u{0008}'),
+            'f' => Ok('\u{000c}'),
+            'n' => Ok('\n'),
+            'r' => Ok('\r'),
+            't' => Ok('\t'),
+            'u' => self.parse_unicode(),
+            _ => Err(CodecError::Rejected),
+        }
+    }
+
+    fn parse_unicode(&mut self) -> Result<char, CodecError> {
+        let unit = self.hex4()?;
+        if (0xDC00..=0xDFFF).contains(&unit) {
+            return Err(CodecError::Rejected);
+        }
+        if (0xD800..=0xDBFF).contains(&unit) {
+            if !self.rest().starts_with("\\u") {
+                return Err(CodecError::Rejected);
+            }
+            self.index += 2;
+            let low = self.hex4()?;
+            if !(0xDC00..=0xDFFF).contains(&low) {
+                return Err(CodecError::Rejected);
+            }
+            let code = 0x10000 + (((u32::from(unit) - 0xD800) << 10) | (u32::from(low) - 0xDC00));
+            char::from_u32(code).ok_or(CodecError::Rejected)
+        } else {
+            char::from_u32(u32::from(unit)).ok_or(CodecError::Rejected)
+        }
+    }
+
+    fn hex4(&mut self) -> Result<u16, CodecError> {
+        if self.rest().len() < 4 {
+            return Err(CodecError::Rejected);
+        }
+        let digits = &self.rest()[..4];
+        if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(CodecError::Rejected);
+        }
+        self.index += 4;
+        u16::from_str_radix(digits, 16).map_err(|_| CodecError::Rejected)
+    }
+}
