@@ -14,21 +14,21 @@
 
 `Rule`, `Decision`, and `Outcome` use the names Allow, Ask, and Deny.
 
-`check` takes a `PolicyPort` and an `AuditPort`. A declared action uses its rule. No rule means Deny. An undeclared action returns `Blocked` and appends a Deny row. Allow, Ask, and Deny each append one row.
+`check` takes a `PolicyPort` and an `AuditPort`. A declared action uses its rule. No rule means Deny. An undeclared action returns `NotDeclared` and appends a Deny row. Allow, Ask, and Deny each append one row. `AuditPort::append` returns `Result`. A failed append returns `Err` before Allow, Ask, or Deny.
 
 `check_file` denies a path that is not in the file list. A weaker override does not add that path. The check does not branch on the override flag.
 
-`save_secret` takes `SecretRef::Name`. The type has no value variant.
+`save_secret` takes `SecretName`. The name matches `[A-Za-z0-9_.-]{1,64}`. A value-like string is rejected.
 
 `ingest_tool_output` does not change rules or files.
 
 ### 4.5 Error handling
 
-`SafetyError::Blocked` is a missing manifest grant. The error does not store a secret.
+`SafetyError::NotDeclared` is a missing manifest grant. The error does not store a secret. A failed append is `AuditFailed`. A bad label is `BadLabel`.
 
 ### 4.6 Security and privacy
 
-The audit row stores the owner id, the outcome, and the action name. It does not store a secret value. This slice does not sign. It does not open a listener. It does not emit a mount.
+The audit row stores the owner id, the outcome, and a short label. The label is at most 256 bytes. A control character is rejected. The row does not store a secret value. Audit signing is hybrid Ed25519+ML-DSA-65 (ADR-0015). This slice does not sign. It does not open a listener. It does not emit a mount.
 
 ## 6. Testing and acceptance
 

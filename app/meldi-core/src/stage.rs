@@ -203,10 +203,9 @@ static HOLD_HOOK: Mutex<Option<fn(&Path)>> = Mutex::new(None);
 
 #[cfg(test)]
 fn note_hold(dir: &Path) {
-    if let Ok(guard) = HOLD_HOOK.lock() {
-        if let Some(hook) = *guard {
-            hook(dir);
-        }
+    let guard = HOLD_HOOK.lock().expect("hold hook");
+    if let Some(hook) = *guard {
+        hook(dir);
     }
 }
 
