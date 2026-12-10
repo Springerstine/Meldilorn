@@ -383,6 +383,29 @@ fn keep_theirs_rejects_schema_invalid_bytes() {
 }
 
 #[test]
+fn keep_theirs_rejects_a_different_profile_id() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    let outside = r#"{"schema_version":0,"profile_id":"q","owner_id":"owner","name":"work","modules":{"tools":["theirs"]}}"#;
+    write_outside(&scratch.root, "p", outside, "{}");
+    let caller = sample("p", &["caller"]);
+    let err = err_only(
+        scratch
+            .store
+            .save(&caller, None, Some(SaveChoice::KeepTheirs)),
+        "id",
+    );
+    assert_eq!(err, StoreError::Codec);
+    assert_eq!(scratch.store.history("p").expect("history").len(), 1);
+    assert_eq!(
+        std::fs::read(scratch.root.join("p/profile.json")).expect("head"),
+        outside.as_bytes()
+    );
+    assert!(!scratch.root.join("p/versions/2").exists());
+}
+
+#[test]
 fn save_as_copy_rejects_the_same_id_and_an_existing_id() {
     let mut scratch = Scratch::new();
     let profile = sample("p", &["planner"]);

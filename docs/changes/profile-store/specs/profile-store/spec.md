@@ -72,7 +72,7 @@ THE SYSTEM SHALL contain no industry-specific logic in the core. The PROPOSED te
 
 ### Requirement: Outside edit stops the save
 
-WHEN an outside edit is present, THE SYSTEM SHALL stop the save AND SHALL offer the labels "Keep mine", "Keep theirs", and "Save as copy" AND SHALL NOT auto-merge. WHEN the owner chooses "Keep mine", THE SYSTEM SHALL write the caller profile. WHEN the owner chooses "Keep theirs", THE SYSTEM SHALL decode the outside profile bytes through the port with the full profile schema (unknown keys, schema version, and profile id) AND SHALL return Codec before any write WHEN that decode fails. WHEN the decode passes, THE SYSTEM SHALL write the outside bytes. WHEN the owner chooses "Save as copy", THE SYSTEM SHALL write a new profile AND SHALL leave the original files in place. A save as copy onto the same id SHALL be refused. A save as copy onto an existing id SHALL return `ProfileExists`. WHEN one head file is missing, THE SYSTEM SHALL stop the save AND SHALL NOT write a version.
+WHEN an outside edit is present, THE SYSTEM SHALL stop the save AND SHALL offer the labels "Keep mine", "Keep theirs", and "Save as copy" AND SHALL NOT auto-merge. WHEN the owner chooses "Keep mine", THE SYSTEM SHALL write the caller profile. WHEN the owner chooses "Keep theirs", THE SYSTEM SHALL decode the outside profile bytes through the port with the full profile schema (unknown keys, schema version, and profile id) AND SHALL return Codec before any write WHEN that decode fails. WHEN the decoded profile id differs from the directory id, THE SYSTEM SHALL return Codec before any write. WHEN the decode passes AND the profile id matches the directory, THE SYSTEM SHALL write the outside bytes. WHEN the owner chooses "Save as copy", THE SYSTEM SHALL write a new profile AND SHALL leave the original files in place. A save as copy onto the same id SHALL be refused. A save as copy onto an existing id SHALL return `ProfileExists`. WHEN one head file is missing, THE SYSTEM SHALL stop the save AND SHALL NOT write a version.
 
 #### Scenario: No auto-merge
 
@@ -93,6 +93,14 @@ WHEN an outside edit is present, THE SYSTEM SHALL stop the save AND SHALL offer 
 - WHEN the owner chooses "Keep theirs"
 - THEN `keep_theirs_writes_the_outside_bytes` passes
 - AND the new version bytes are the outside bytes
+
+#### Scenario: Keep theirs rejects a different profile id
+
+- WHEN the decoded profile id differs from the directory id
+- AND the owner chooses "Keep theirs"
+- THEN `keep_theirs_rejects_a_different_profile_id` passes
+- AND the error is Codec
+- AND the history does not change
 
 #### Scenario: Save as copy
 
