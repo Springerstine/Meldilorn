@@ -1,0 +1,587 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use super::codec::{ProfileCodec, StrictJson};
+use super::{save_conflict_labels, Profile, ProfileStore, SaveChoice, StoreError};
+
+fn err_only<T, E>(result: Result<T, E>, label: &str) -> E {
+    match result {
+        Err(err) => err,
+        Ok(_) => panic!("{label}"),
+    }
+}
+
+struct Scratch {
+    root: PathBuf,
+    store: ProfileStore,
+}
+
+impl Scratch {
+    fn new() -> Self {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let base = std::fs::canonicalize(std::env::temp_dir()).expect("temp");
+        let root = base.join(format!("meldi-profile-{nanos}-{n}"));
+        std::fs::create_dir_all(&root).expect("scratch");
+        let store = ProfileStore::open(&root).expect("store");
+        Self { root, store }
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn sample(id: &str, tools: &[&str]) -> Profile {
+    Profile::new(
+        id,
+        "owner",
+        "work",
+        tools.iter().map(|tool| (*tool).to_string()).collect(),
+    )
+    .expect("profile")
+}
+
+fn profile_json(id: &str, tool: &str) -> String {
+    format!(
+        r#"{{"schema_version":0,"profile_id":"{id}","owner_id":"owner","name":"work","modules":{{"tools":["{tool}"]}}}}"#
+    )
+}
+
+fn write_outside(root: &Path, id: &str, profile: &str, lock: &str) {
+    let dir = root.join(id);
+    std::fs::write(dir.join("profile.json"), profile).expect("profile");
+    std::fs::write(dir.join("profile.lock.json"), lock).expect("lock");
+}
+
+#[test]
+fn save_twice_records_a_timestamp_and_an_optional_note() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("first");
+    scratch
+        .store
+        .save(&profile, Some("kept"), None)
+        .expect("second");
+    let history = scratch.store.history("p").expect("history");
+    assert_eq!(history.len(), 2);
+    assert!(history[1].timestamp() > 0);
+    assert!(history[1].timestamp() >= history[0].timestamp());
+    assert_eq!(history[0].note(), None);
+    assert_eq!(history[1].note(), Some("kept"));
+    let first = std::fs::read(scratch.root.join("p/versions/1/version.json")).expect("meta");
+    let second = std::fs::read(scratch.root.join("p/versions/2/version.json")).expect("meta");
+    let first_text = std::str::from_utf8(&first).expect("utf8");
+    let second_text = std::str::from_utf8(&second).expect("utf8");
+    assert!(!first_text.contains("note"));
+    assert!(second_text.contains("\"note\""));
+}
+
+#[test]
+fn plain_diff_names_the_one_tool() {
+    let mut scratch = Scratch::new();
+    let first = sample("p", &["planner"]);
+    scratch.store.save(&first, None, None).expect("first");
+    let second = sample("p", &["planner", "calendar"]);
+    scratch.store.save(&second, None, None).expect("second");
+    let diff = scratch.store.diff("p", 1, 2).expect("diff");
+    assert_eq!(diff.to_string(), "calendar");
+    assert_eq!(diff.tool_names(), &["calendar".to_string()]);
+    assert!(!diff.to_string().contains("@@"));
+    assert!(!diff.to_string().contains("diff --git"));
+}
+
+#[test]
+fn rollback_restores_the_old_tree_and_keeps_the_later_version() {
+    let mut scratch = Scratch::new();
+    let first = sample("p", &["planner"]);
+    scratch.store.save(&first, None, None).expect("first");
+    let second = sample("p", &["planner", "calendar"]);
+    scratch.store.save(&second, None, None).expect("second");
+    scratch.store.rollback("p", 1, None).expect("rollback");
+    let history = scratch.store.history("p").expect("history");
+    assert_eq!(history.len(), 3);
+    assert_eq!(history[2].profile_bytes(), history[0].profile_bytes());
+    assert_eq!(history[2].lock_bytes(), history[0].lock_bytes());
+    assert_eq!(history[1].id(), 2);
+    assert_ne!(history[1].profile_bytes(), history[0].profile_bytes());
+    assert!(history[2].timestamp() > 0);
+}
+
+#[test]
+fn rollback_stops_when_an_outside_edit_is_present() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    let path = scratch.root.join("p/profile.json");
+    let mut bytes = std::fs::read(&path).expect("read");
+    bytes.push(b'\n');
+    std::fs::write(&path, &bytes).expect("edit");
+    let err = err_only(scratch.store.rollback("p", 1, None), "rollback");
+    assert_eq!(err, StoreError::OutsideEdit);
+    assert_eq!(scratch.store.history("p").expect("history").len(), 1);
+    assert_eq!(std::fs::read(&path).expect("still"), bytes);
+}
+
+#[test]
+fn copy_writes_a_new_id_and_one_version() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch
+        .store
+        .save(&profile, Some("kept"), None)
+        .expect("first");
+    scratch.store.save(&profile, None, None).expect("second");
+    scratch.store.copy("p", "q").expect("copy");
+    let copied = scratch.store.history("q").expect("copied");
+    assert_eq!(copied.len(), 1);
+    assert_eq!(scratch.store.profile_at("q", 1).expect("load").id(), "q");
+    assert_ne!(
+        scratch.store.profile_at("q", 1).expect("load").id(),
+        scratch.store.profile_at("p", 2).expect("source").id()
+    );
+    assert_eq!(scratch.store.history("p").expect("source").len(), 2);
+    assert_eq!(copied[0].note(), None);
+    assert_eq!(
+        scratch.store.profile_at("q", 1).expect("load").tools(),
+        &["planner".to_string()]
+    );
+    let err = err_only(scratch.store.copy("p", "p"), "same");
+    assert_eq!(err, StoreError::SameId);
+}
+
+#[test]
+fn kernel_has_no_hard_coded_domain_name() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    collect_rust_files(&root, &mut files);
+    let names = ["software development", "research", "cad and simulation"];
+    assert!(!files.is_empty());
+    for path in files {
+        let relative = path.strip_prefix(&root).expect("prefix");
+        if relative
+            .components()
+            .any(|part| part.as_os_str() == "templates")
+        {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("read").to_lowercase();
+        for name in names {
+            assert!(!text.contains(name), "{name} in {}", path.display());
+        }
+    }
+}
+
+fn collect_rust_files(dir: &Path, files: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("read dir") {
+        let entry = entry.expect("entry");
+        let path = entry.path();
+        if path.is_dir() {
+            collect_rust_files(&path, files);
+        } else if path.extension().is_some_and(|ext| ext == "rs")
+            && path.file_name().is_some_and(|name| name != "tests.rs")
+        {
+            files.push(path);
+        }
+    }
+}
+
+#[test]
+fn outside_edit_stops_and_does_not_auto_merge() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    let outside = profile_json("p", "theirs");
+    write_outside(&scratch.root, "p", &outside, r#"{"kept":true}"#);
+    let caller = sample("p", &["caller"]);
+    let err = err_only(scratch.store.save(&caller, Some("nope"), None), "save");
+    assert_eq!(err, StoreError::OutsideEdit);
+    assert_eq!(
+        save_conflict_labels(),
+        ["Keep mine", "Keep theirs", "Save as copy"]
+    );
+    assert_eq!(SaveChoice::KeepMine.label(), "Keep mine");
+    assert_eq!(SaveChoice::KeepTheirs.label(), "Keep theirs");
+    assert_eq!(
+        SaveChoice::SaveAsCopy { new_id: "q" }.label(),
+        "Save as copy"
+    );
+    assert_eq!(scratch.store.history("p").expect("history").len(), 1);
+    let head = std::fs::read(scratch.root.join("p/profile.json")).expect("head");
+    assert_eq!(head, outside.as_bytes());
+    assert_eq!(
+        scratch.store.profile_at("p", 1).expect("old").tools(),
+        &["planner".to_string()]
+    );
+}
+
+#[test]
+fn keep_mine_writes_the_caller_profile() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    write_outside(
+        &scratch.root,
+        "p",
+        &profile_json("p", "theirs"),
+        r#"{"kept":true}"#,
+    );
+    let caller = sample("p", &["kept-mine"]);
+    scratch
+        .store
+        .save(&caller, None, Some(SaveChoice::KeepMine))
+        .expect("keep mine");
+    let history = scratch.store.history("p").expect("history");
+    assert_eq!(history.len(), 2);
+    assert_eq!(
+        scratch.store.profile_at("p", 2).expect("new").tools(),
+        &["kept-mine".to_string()]
+    );
+    assert_eq!(
+        scratch.store.profile_at("p", 1).expect("old").tools(),
+        &["planner".to_string()]
+    );
+}
+
+#[test]
+fn keep_theirs_writes_the_outside_bytes() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    let outside = profile_json("p", "theirs");
+    let lock = r#"{"kept":true}"#;
+    write_outside(&scratch.root, "p", &outside, lock);
+    let caller = sample("p", &["caller"]);
+    scratch
+        .store
+        .save(&caller, None, Some(SaveChoice::KeepTheirs))
+        .expect("keep theirs");
+    let history = scratch.store.history("p").expect("history");
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[1].profile_bytes(), outside.as_bytes());
+    assert_eq!(history[1].lock_bytes(), lock.as_bytes());
+    assert_eq!(
+        scratch.store.profile_at("p", 2).expect("new").tools(),
+        &["theirs".to_string()]
+    );
+}
+
+#[test]
+fn save_as_copy_leaves_the_original_profile() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    let outside = profile_json("p", "theirs");
+    write_outside(&scratch.root, "p", &outside, r#"{"kept":true}"#);
+    let caller = sample("p", &["copy-tool"]);
+    scratch
+        .store
+        .save(&caller, None, Some(SaveChoice::SaveAsCopy { new_id: "q" }))
+        .expect("copy");
+    assert_eq!(scratch.store.history("p").expect("original").len(), 1);
+    let head = std::fs::read(scratch.root.join("p/profile.json")).expect("head");
+    assert_eq!(head, outside.as_bytes());
+    let copied = scratch.store.history("q").expect("copy");
+    assert_eq!(copied.len(), 1);
+    assert_eq!(scratch.store.profile_at("q", 1).expect("load").id(), "q");
+    assert_eq!(
+        scratch.store.profile_at("q", 1).expect("load").tools(),
+        &["copy-tool".to_string()]
+    );
+}
+
+#[test]
+fn codec_rejects_trailing_data() {
+    let codec = StrictJson;
+    assert!(codec.accept_strict(br#"{"a":1} true"#).is_err());
+    assert!(codec.accept_strict(b"[]{}").is_err());
+    assert!(codec.accept_strict(b"null null").is_err());
+    let profile = br#"{"schema_version":0,"profile_id":"p","owner_id":"o","name":"n","modules":{"tools":[]}} true"#;
+    assert!(codec.decode_profile(profile).is_err());
+}
+
+#[test]
+fn partial_head_stops_the_save() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    let head = scratch.root.join("p/profile.json");
+    let before = std::fs::read(&head).expect("head");
+    std::fs::remove_file(scratch.root.join("p/profile.lock.json")).expect("remove");
+    let err = err_only(scratch.store.save(&profile, None, None), "partial");
+    assert_eq!(err, StoreError::OutsideEdit);
+    assert_eq!(scratch.store.history("p").expect("history").len(), 1);
+    assert_eq!(std::fs::read(&head).expect("still"), before);
+    assert!(!scratch.root.join("p/profile.lock.json").exists());
+    assert!(!scratch.root.join("p/versions/2").exists());
+}
+
+#[test]
+fn keep_theirs_rejects_non_strict_bytes() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    let bad = br#"{"a":1} true"#;
+    write_outside(
+        &scratch.root,
+        "p",
+        std::str::from_utf8(bad).expect("utf8"),
+        "{}",
+    );
+    let caller = sample("p", &["caller"]);
+    let err = err_only(
+        scratch
+            .store
+            .save(&caller, None, Some(SaveChoice::KeepTheirs)),
+        "keep",
+    );
+    assert_eq!(err, StoreError::Codec);
+    assert_eq!(scratch.store.history("p").expect("history").len(), 1);
+    assert_eq!(
+        std::fs::read(scratch.root.join("p/profile.json")).expect("head"),
+        bad
+    );
+    assert!(!scratch.root.join("p/versions/2").exists());
+}
+
+#[test]
+fn keep_theirs_rejects_schema_invalid_bytes() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    let caller = sample("p", &["caller"]);
+    let bodies = [
+        r#"{"schema_version":1,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["theirs"]}}"#,
+        r#"{"schema_version":0,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["theirs"]},"extra":1}"#,
+        r#"{"schema_version":0,"profile_id":"a/b","owner_id":"owner","name":"work","modules":{"tools":["theirs"]}}"#,
+    ];
+    for body in bodies {
+        write_outside(&scratch.root, "p", body, "{}");
+        let err = err_only(
+            scratch
+                .store
+                .save(&caller, None, Some(SaveChoice::KeepTheirs)),
+            "schema",
+        );
+        assert_eq!(err, StoreError::Codec);
+        assert_eq!(scratch.store.history("p").expect("history").len(), 1);
+        assert_eq!(
+            std::fs::read(scratch.root.join("p/profile.json")).expect("head"),
+            body.as_bytes()
+        );
+        assert!(!scratch.root.join("p/versions/2").exists());
+    }
+}
+
+#[test]
+fn save_as_copy_rejects_the_same_id_and_an_existing_id() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    let other = sample("q", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("p");
+    scratch.store.save(&other, None, None).expect("q");
+    write_outside(&scratch.root, "p", &profile_json("p", "theirs"), "{}");
+    let caller = sample("p", &["caller"]);
+    let same = err_only(
+        scratch
+            .store
+            .save(&caller, None, Some(SaveChoice::SaveAsCopy { new_id: "p" })),
+        "same",
+    );
+    assert_eq!(same, StoreError::SameId);
+    let exists = err_only(
+        scratch
+            .store
+            .save(&caller, None, Some(SaveChoice::SaveAsCopy { new_id: "q" })),
+        "exists",
+    );
+    assert_eq!(exists, StoreError::ProfileExists);
+    assert_eq!(scratch.store.history("p").expect("p").len(), 1);
+    assert_eq!(scratch.store.history("q").expect("q").len(), 1);
+    assert!(!scratch.root.join("p/versions/2").exists());
+    assert!(!scratch.root.join("q/versions/2").exists());
+}
+
+#[test]
+fn copy_rejects_an_existing_id() {
+    let mut scratch = Scratch::new();
+    scratch
+        .store
+        .save(&sample("p", &["planner"]), None, None)
+        .expect("p");
+    scratch
+        .store
+        .save(&sample("q", &["calendar"]), None, None)
+        .expect("q");
+    let err = err_only(scratch.store.copy("p", "q"), "exists");
+    assert_eq!(err, StoreError::ProfileExists);
+    assert_eq!(scratch.store.history("p").expect("p").len(), 1);
+    assert_eq!(scratch.store.history("q").expect("q").len(), 1);
+    assert_eq!(
+        scratch.store.profile_at("q", 1).expect("q").tools(),
+        &["calendar".to_string()]
+    );
+}
+
+#[test]
+fn unknown_version_is_refused() {
+    let mut scratch = Scratch::new();
+    scratch
+        .store
+        .save(&sample("p", &["planner"]), None, None)
+        .expect("save");
+    assert_eq!(
+        err_only(scratch.store.profile_at("p", 2), "at"),
+        StoreError::UnknownVersion
+    );
+    assert_eq!(
+        err_only(scratch.store.rollback("p", 2, None), "rollback"),
+        StoreError::UnknownVersion
+    );
+    assert_eq!(
+        err_only(scratch.store.diff("p", 1, 2), "diff"),
+        StoreError::UnknownVersion
+    );
+    assert_eq!(scratch.store.history("p").expect("history").len(), 1);
+    assert!(!scratch.root.join("p/versions/2").exists());
+}
+
+#[test]
+fn bad_id_is_refused() {
+    assert_eq!(
+        err_only(Profile::new("a/b", "owner", "work", Vec::new()), "slash"),
+        StoreError::BadId
+    );
+    assert_eq!(
+        err_only(Profile::new("..", "owner", "work", Vec::new()), "dot"),
+        StoreError::BadId
+    );
+    assert_eq!(
+        err_only(Profile::new("", "owner", "work", Vec::new()), "empty"),
+        StoreError::BadId
+    );
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    assert_eq!(
+        err_only(scratch.store.copy("p", "a/b"), "copy"),
+        StoreError::BadId
+    );
+    assert_eq!(
+        err_only(scratch.store.copy("p", ".."), "copy-dot"),
+        StoreError::BadId
+    );
+    write_outside(&scratch.root, "p", &profile_json("p", "theirs"), "{}");
+    let err = err_only(
+        scratch.store.save(
+            &profile,
+            None,
+            Some(SaveChoice::SaveAsCopy { new_id: "a/b" }),
+        ),
+        "save-copy",
+    );
+    assert_eq!(err, StoreError::BadId);
+    assert_eq!(scratch.store.history("p").expect("history").len(), 1);
+    assert!(!scratch.root.join("a").exists());
+}
+
+#[test]
+fn codec_rejects_duplicate_keys() {
+    let codec = StrictJson;
+    assert!(codec.accept_strict(br#"{"a":1,"a":2}"#).is_err());
+    assert!(codec.accept_strict(br#"{"a":{"a":1}}"#).is_ok());
+    let profile = br#"{"schema_version":0,"schema_version":0,"profile_id":"p","owner_id":"o","name":"n","modules":{"tools":[]}}"#;
+    assert!(codec.decode_profile(profile).is_err());
+}
+
+#[test]
+fn codec_rejects_a_trailing_comma() {
+    let codec = StrictJson;
+    assert!(codec.accept_strict(br#"{"a":1,}"#).is_err());
+    assert!(codec.accept_strict(br#"[1,]"#).is_err());
+}
+
+#[test]
+fn codec_rejects_a_comment() {
+    let codec = StrictJson;
+    assert!(codec.accept_strict(br#"{"a":1}//no"#).is_err());
+    assert!(codec.accept_strict(br#"{"a":/*no*/1}"#).is_err());
+}
+
+#[test]
+fn codec_rejects_a_leading_zero() {
+    let codec = StrictJson;
+    assert!(codec.accept_strict(br#"{"a":01}"#).is_err());
+    assert!(codec.accept_strict(br#"{"a":0}"#).is_ok());
+}
+
+#[test]
+fn codec_rejects_an_unknown_profile_key() {
+    let codec = StrictJson;
+    let extra = br#"{"schema_version":0,"profile_id":"p","owner_id":"o","name":"n","modules":{"tools":[]},"extra":1}"#;
+    assert!(codec.decode_profile(extra).is_err());
+    let nested = br#"{"schema_version":0,"profile_id":"p","owner_id":"o","name":"n","modules":{"tools":[],"model":1}}"#;
+    assert!(codec.decode_profile(nested).is_err());
+}
+
+#[test]
+fn codec_rejects_a_schema_version_other_than_zero() {
+    let codec = StrictJson;
+    let bytes = br#"{"schema_version":1,"profile_id":"p","owner_id":"o","name":"n","modules":{"tools":[]}}"#;
+    assert!(codec.decode_profile(bytes).is_err());
+}
+
+#[test]
+fn codec_round_trips_a_profile() {
+    let codec = StrictJson;
+    let profile = sample("p", &["planner"]);
+    let bytes = codec.encode_profile(&profile).expect("encode");
+    let back = codec.decode_profile(&bytes).expect("decode");
+    assert_eq!(back.id(), profile.id());
+    assert_eq!(back.owner_id(), profile.owner_id());
+    assert_eq!(back.name(), profile.name());
+    assert_eq!(back.tools(), profile.tools());
+    assert_eq!(
+        bytes,
+        br#"{"schema_version":0,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["planner"]}}"#
+    );
+    assert_eq!(codec.encode_lock(), b"{}");
+    let reordered = br#"{"name":"work","modules":{"tools":["planner"]},"owner_id":"owner","profile_id":"p","schema_version":0}"#;
+    assert_eq!(
+        codec.decode_profile(reordered).expect("order").tools(),
+        &["planner".to_string()]
+    );
+    assert!(codec.accept_strict(b"true").is_ok());
+    assert!(codec.accept_strict(b"trueblue").is_err());
+    assert!(codec.accept_strict(b"\"\n\"").is_err());
+    let meta = codec.encode_version(1, None);
+    assert!(!std::str::from_utf8(&meta).expect("utf8").contains("note"));
+    let (timestamp, note) = codec.decode_version(&meta).expect("version");
+    assert_eq!(timestamp, 1);
+    assert_eq!(note, None);
+}
+
+#[test]
+fn store_encodes_through_the_codec_port() {
+    let source = include_str!("store.rs");
+    assert!(!source.contains("\"schema_version\""));
+    assert!(!source.contains("\"profile_id\""));
+    assert!(!source.contains("\"modules\""));
+    assert!(!source.contains("merge"));
+    let open = source.find("fn open").expect("open");
+    assert!(!source[..open].contains("StrictJson"));
+    let body = &source[open..];
+    let next = body.find("\n    pub fn ").expect("next");
+    assert!(body[..next].contains("StrictJson"));
+    assert!(!body[next..].contains("StrictJson"));
+    assert!(source.contains("dyn ProfileCodec"));
+}

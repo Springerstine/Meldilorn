@@ -8,6 +8,8 @@
 //! Container binding then fails closed. The core emits no mount.
 //! A Wasmtime CLI hold is `PathHold::NotReadOnly`. The core returns that error
 //! and leaves `SandboxPort` uncalled.
+//! The profile store saves, diffs, rolls back, and copies a profile.
+//! Profile files are strict JSON. The codec sits behind a port.
 //! This crate does not open a socket and does not spawn a runtime.
 //! This crate does not implement crypto.
 
@@ -18,9 +20,13 @@ mod grant;
 mod hold;
 mod host_file;
 mod port;
+mod profile;
 
 pub use grant::{Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest, OpenedGrant};
 pub use hold::{HoldError, PathHold, PathHoldPlan, SandboxTier};
+pub use profile::{
+    save_conflict_labels, PlainDiff, Profile, ProfileStore, SaveChoice, StoreError, Version,
+};
 
 #[cfg(test)]
 mod tests;
