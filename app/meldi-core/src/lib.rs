@@ -25,6 +25,7 @@ mod memory;
 mod owner_fs;
 mod port;
 mod profile;
+mod safety;
 mod stage;
 mod stage_fs;
 
@@ -34,6 +35,7 @@ pub use memory::{MemoryError, MemoryMode, MemoryRow, MemoryStore};
 pub use profile::{
     save_conflict_labels, PlainDiff, Profile, ProfileStore, SaveChoice, StoreError, Version,
 };
+pub use safety::{AuditRow, Decision, Outcome, Rule, SafetyError, SafetyProfile, SecretRef};
 pub use stage::{
     init_staging, owner_data_dir, stage_checked_fd, staging_dir, startup_sweep, StageError,
     StagedCopy,
