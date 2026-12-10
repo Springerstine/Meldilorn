@@ -57,9 +57,22 @@ pub(crate) fn open_nofollow(path: &Path) -> io::Result<File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(crate::host_file::O_NOFOLLOW);
+        options.custom_flags(crate::host_file::O_NOFOLLOW | crate::host_file::O_NONBLOCK);
     }
     options.open(path)
+}
+
+/// Open a regular file. `O_NONBLOCK` stays set.
+/// A regular-file read does not block, so the flag does not need to be cleared.
+/// Clearing it needs `fcntl`, and that call is unsafe. This crate forbids unsafe.
+/// A FIFO or other non-regular file is refused before any read.
+pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
+    let file = open_nofollow(path)?;
+    let meta = file.metadata()?;
+    if meta.file_type().is_symlink() || !meta.is_file() || !single_link(&meta) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "bad file"));
+    }
+    Ok(file)
 }
 
 pub(crate) fn tighten_dir(path: &Path) -> io::Result<()> {
@@ -72,11 +85,7 @@ pub(crate) fn tighten_dir(path: &Path) -> io::Result<()> {
 }
 
 pub(crate) fn tighten_file(path: &Path) -> io::Result<()> {
-    let file = open_nofollow(path)?;
-    let meta = file.metadata()?;
-    if meta.file_type().is_symlink() || !meta.is_file() || !single_link(&meta) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "bad file"));
-    }
+    let file = open_regular(path)?;
     tighten_fd(&file, 0o600)
 }
 

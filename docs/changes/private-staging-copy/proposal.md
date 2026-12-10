@@ -6,7 +6,7 @@ Container binding fails closed. ADR-0019 accepts a private staging copy. P3-14 i
 
 ## What changes
 
-The core copies bytes from a checked source fd into a private staging directory. The caller passes the size limit. The directory mode is `0o700`. The staged file mode is `0o600`. The core deletes the staged file on every exit path. At startup the core sweeps stale staged files. A failed check emits no mount.
+The core copies bytes from a checked source fd into a private staging directory. The caller passes the size limit. The directory mode is `0o700`. The staged file mode is `0o600`. Drop deletes the staged file on a normal return and on unwind. SIGTERM, SIGKILL, abort, and `process::exit` leave the file. The next startup sweep deletes that file. A failed check emits no mount.
 
 ## Capabilities
 

@@ -1197,6 +1197,26 @@ fn parent_sweep_leaves_a_child_live_copy() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
+#[cfg(unix)]
+#[test]
+fn fifo_owner_open_does_not_block() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!("meldi-fifo-{nanos}"));
+    let status = std::process::Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .expect("mkfifo");
+    assert!(status.success());
+    let started = std::time::Instant::now();
+    let err = crate::owner_fs::open_regular(&path);
+    assert!(err.is_err());
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    let _ = std::fs::remove_file(&path);
+}
+
 fn find_staged_file(staging: &std::path::Path) -> std::path::PathBuf {
     for entry in std::fs::read_dir(staging).expect("staging") {
         let entry = entry.expect("entry");

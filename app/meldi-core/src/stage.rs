@@ -45,6 +45,7 @@ pub(crate) trait StageFs {
     fn kind(&self, path: &Path) -> Result<NodeKind, StageError>;
     fn list(&self, dir: &Path) -> Result<Vec<PathBuf>, StageError>;
     fn remove(&self, path: &Path) -> Result<(), StageError>;
+    fn remove_dir(&self, path: &Path) -> Result<(), StageError>;
     fn ensure_dir(&self, dir: &Path) -> Result<(), StageError>;
     fn tighten_dir(&self, dir: &Path) -> Result<(), StageError>;
     fn tighten_file(&self, path: &Path) -> Result<(), StageError>;
@@ -54,7 +55,7 @@ pub(crate) trait StageFs {
     fn private_mode(&self, path: &Path) -> Result<(), StageError>;
     fn new_name(&self) -> Result<String, StageError>;
     fn new_id(&self) -> Result<String, StageError>;
-    fn owner_only_dir(&self, path: &Path) -> bool;
+    fn runtime_base_ok(&self, path: &Path) -> bool;
 }
 
 /// A staged file. Drop deletes it.
@@ -149,7 +150,7 @@ fn runtime_staging(runtime: &Option<std::ffi::OsString>) -> Option<PathBuf> {
             return None;
         }
         let base = PathBuf::from(raw);
-        if !base.is_absolute() || !StdStageFs.owner_only_dir(&base) {
+        if !base.is_absolute() || !StdStageFs.runtime_base_ok(&base) {
             return None;
         }
         Some(base.join("meldilorn").join("staging"))
@@ -191,6 +192,27 @@ pub fn stage_checked_fd(
     stage_with(&StdStageFs, source, dir, max_bytes)
 }
 
+struct Reaped {
+    lock: File,
+    dir: PathBuf,
+    files: Vec<PathBuf>,
+}
+
+#[cfg(test)]
+static HOLD_HOOK: Mutex<Option<fn(&Path)>> = Mutex::new(None);
+
+#[cfg(test)]
+fn note_hold(dir: &Path) {
+    if let Ok(guard) = HOLD_HOOK.lock() {
+        if let Some(hook) = *guard {
+            hook(dir);
+        }
+    }
+}
+
+#[cfg(not(test))]
+fn note_hold(_dir: &Path) {}
+
 fn sweep_with(fs: &dyn StageFs, dir: &Path) -> Result<(), StageError> {
     match fs.kind(dir)? {
         NodeKind::Missing => return Ok(()),
@@ -201,16 +223,21 @@ fn sweep_with(fs: &dyn StageFs, dir: &Path) -> Result<(), StageError> {
     }
     let ours = our_instance_dir(dir)?;
     let entries = fs.list(dir)?;
-    let mut remove = Vec::new();
+    let mut reaped = Vec::new();
+    let mut top_level = Vec::new();
     let mut tighten = Vec::new();
     for path in entries {
         match fs.kind(&path)? {
             NodeKind::Symlink => return Err(StageError::Failed),
+            NodeKind::File { single_link: true } if is_staged_name(&path) => top_level.push(path),
+            NodeKind::File { single_link: false } if is_staged_name(&path) => {
+                return Err(StageError::Failed);
+            }
             NodeKind::Directory => {
                 if ours.as_ref() == Some(&path) {
                     collect_owned(&mut tighten, fs, &path)?;
-                } else {
-                    collect_unlocked(&mut remove, fs, &path)?;
+                } else if let Some(item) = lock_instance(fs, &path)? {
+                    reaped.push(item);
                 }
             }
             NodeKind::Missing | NodeKind::File { .. } | NodeKind::Other => {}
@@ -219,11 +246,25 @@ fn sweep_with(fs: &dyn StageFs, dir: &Path) -> Result<(), StageError> {
     for path in tighten {
         fs.tighten_file(&path)?;
     }
-    for path in remove {
+    for path in top_level {
         fs.remove(&path)?;
+    }
+    for item in reaped {
+        reap(fs, item)?;
     }
     fs.tighten_dir(dir)?;
     fs.fsync_dir(dir)
+}
+
+fn reap(fs: &dyn StageFs, item: Reaped) -> Result<(), StageError> {
+    note_hold(&item.dir);
+    for path in &item.files {
+        fs.remove(path)?;
+    }
+    fs.remove(&item.dir.join("lock"))?;
+    fs.remove_dir(&item.dir)?;
+    drop(item.lock);
+    Ok(())
 }
 
 fn our_instance_dir(root: &Path) -> Result<Option<PathBuf>, StageError> {
@@ -254,28 +295,28 @@ fn collect_owned(
     Ok(())
 }
 
-fn collect_unlocked(
-    remove: &mut Vec<PathBuf>,
-    fs: &dyn StageFs,
-    dir: &Path,
-) -> Result<(), StageError> {
-    let lock_path = dir.join("lock");
-    let Some(_held) = try_lock_file(&lock_path)? else {
-        return Ok(());
+fn lock_instance(fs: &dyn StageFs, dir: &Path) -> Result<Option<Reaped>, StageError> {
+    let Some(lock) = try_lock_file(&dir.join("lock"))? else {
+        return Ok(None);
     };
+    let mut files = Vec::new();
     for path in fs.list(dir)? {
         if !is_staged_name(&path) {
             continue;
         }
         match fs.kind(&path)? {
-            NodeKind::File { single_link: true } => remove.push(path),
+            NodeKind::File { single_link: true } => files.push(path),
             NodeKind::File { single_link: false } | NodeKind::Symlink => {
                 return Err(StageError::Failed);
             }
             NodeKind::Missing | NodeKind::Directory | NodeKind::Other => {}
         }
     }
-    Ok(())
+    Ok(Some(Reaped {
+        lock,
+        dir: dir.to_path_buf(),
+        files,
+    }))
 }
 
 fn is_staged_name(path: &Path) -> bool {
@@ -496,8 +537,12 @@ mod tests {
         std::fs::File::create(inst.join("lock")).expect("lock");
         let stale = inst.join("staged-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
         std::fs::write(&stale, b"left").expect("stale");
+        let old = dir.join("staged-cccccccccccccccccccccccccccccccc");
+        std::fs::write(&old, b"old").expect("old");
         super::app_init(&dir).expect("init");
         assert!(!stale.exists());
+        assert!(!inst.exists());
+        assert!(!old.exists());
         #[cfg(unix)]
         assert_eq!(perm_bits(&dir), 0o700);
     }
@@ -518,6 +563,40 @@ mod tests {
         let home = std::ffi::OsString::from("/home/owner");
         let from_empty = super::owner_data_dir_from(Some(empty), Some(home)).expect("empty");
         assert_eq!(from_empty, expected);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sweep_holds_the_lock_until_the_dir_is_gone() {
+        let scratch = Scratch::new();
+        let dir = scratch.dir();
+        std::fs::create_dir(&dir).expect("dir");
+        let inst = dir.join("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        std::fs::create_dir(&inst).expect("inst");
+        std::fs::File::create(inst.join("lock")).expect("lock");
+        let stale = inst.join("staged-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+        std::fs::write(&stale, b"x").expect("stale");
+        struct ClearHook;
+        impl Drop for ClearHook {
+            fn drop(&mut self) {
+                if let Ok(mut hook) = super::HOLD_HOOK.lock() {
+                    *hook = None;
+                }
+            }
+        }
+        let _clear = ClearHook;
+        {
+            let mut hook = super::HOLD_HOOK.lock().expect("hook");
+            *hook = Some(|path| {
+                let second = crate::stage_fs::try_lock_file(&path.join("lock")).expect("try");
+                assert!(second.is_none());
+                assert!(path
+                    .join("staged-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+                    .is_file());
+            });
+        }
+        startup_sweep(&dir).expect("sweep");
+        assert!(!inst.exists());
     }
 
     #[cfg(unix)]

@@ -43,6 +43,14 @@ impl StageFs for StdStageFs {
         }
     }
 
+    fn remove_dir(&self, path: &Path) -> Result<(), StageError> {
+        match fs::remove_dir(path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(StageError::Failed),
+        }
+    }
+
     fn ensure_dir(&self, dir: &Path) -> Result<(), StageError> {
         crate::owner_fs::ensure_owner_dir(dir).map_err(|_| StageError::Failed)
     }
@@ -104,7 +112,7 @@ impl StageFs for StdStageFs {
         fresh_id()
     }
 
-    fn owner_only_dir(&self, path: &Path) -> bool {
+    fn runtime_base_ok(&self, path: &Path) -> bool {
         let Ok(meta) = fs::symlink_metadata(path) else {
             return false;
         };
@@ -113,13 +121,19 @@ impl StageFs for StdStageFs {
         }
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            meta.permissions().mode() & 0o077 == 0
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            if meta.permissions().mode() & 0o077 != 0 {
+                return false;
+            }
+            let Some(euid) = current_euid() else {
+                return false;
+            };
+            meta.uid() == euid
         }
         #[cfg(not(unix))]
         {
             let _ = meta;
-            true
+            false
         }
     }
 }
@@ -130,7 +144,7 @@ pub(crate) fn try_lock_file(path: &Path) -> Result<Option<File>, StageError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(crate::host_file::O_NOFOLLOW);
+        options.custom_flags(crate::host_file::O_NOFOLLOW | crate::host_file::O_NONBLOCK);
     }
     let file = match options.open(path) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -161,4 +175,23 @@ fn fresh_id() -> Result<String, StageError> {
 
 pub(crate) fn unlink_staged(path: &Path) {
     let _ = fs::remove_file(path);
+}
+
+#[cfg(target_os = "linux")]
+fn current_euid() -> Option<u32> {
+    let text = fs::read_to_string("/proc/self/status").ok()?;
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("Uid:") else {
+            continue;
+        };
+        let mut parts = rest.split_whitespace();
+        let _real = parts.next()?;
+        return parts.next()?.parse().ok();
+    }
+    None
+}
+
+#[cfg(not(target_os = "linux"))]
+fn current_euid() -> Option<u32> {
+    None
 }
