@@ -97,7 +97,8 @@ impl StageFs for StdStageFs {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            if meta.permissions().mode() & 0o777 != 0o600 {
+            let mode = meta.permissions().mode() & 0o777;
+            if mode != 0o600 && mode != 0o400 {
                 return Err(StageError::Failed);
             }
         }
@@ -110,6 +111,10 @@ impl StageFs for StdStageFs {
 
     fn new_id(&self) -> Result<String, StageError> {
         fresh_id()
+    }
+
+    fn try_lock(&self, path: &Path) -> Result<Option<File>, StageError> {
+        try_lock_file(path)
     }
 
     #[cfg(target_os = "linux")]

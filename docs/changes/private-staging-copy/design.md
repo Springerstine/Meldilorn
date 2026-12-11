@@ -52,7 +52,7 @@ The staged file is a second object. Its mode is `0o600`. The directory mode is `
 
 This slice adds no crypto. It adds no endpoint. It adds no listener. Option C stays outside `meldi-core`. `meldi-core` keeps `forbid(unsafe_code)`.
 
-P3-1 / PR3-3 stays open. `bind_checked_fd` still returns `NoHandoff`. This slice does not prove a container mount.
+A staged file that passes every check has a read-only mount plan. The plan names the staged path. A failed check returns an error and no plan. `bind_checked_fd` still returns `NoHandoff` for a raw source fd. The mount is the staged file, not the source fd.
 
 ## 5. Alternatives considered
 
@@ -68,7 +68,11 @@ No profile migration. No memory migration. The staging directory starts empty.
 
 ## 8. Risks and open questions
 
-The byte count stays with the caller. A later slice can choose a product limit. A later slice must prove the mount before P3-1 / PR3-3 can close.
+The byte count stays with the caller. A later slice can choose a product limit.
+
+## Measurement
+
+One host run of `stage_checked_fd` on a 2-byte source printed `measured_stage_copy_us=2851`. This is one sample. It is not a median. It is not a product target.
 
 ## 9. Architecture lesson
 

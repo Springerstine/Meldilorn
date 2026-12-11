@@ -166,7 +166,30 @@ fn plan_normalized(tier: SandboxTier, host: &str, guest: &str) -> Result<PathHol
     })
 }
 
-/// Refuse a container mount on every platform.
+/// A read-only bind of a staged file. The host path is a normal path.
+/// This function does not open the file. The caller checks the file first.
+pub(crate) fn plan_staged_mount(
+    host_file: &str,
+    guest_file: &str,
+) -> Result<PathHoldPlan, HoldError> {
+    let host = normalize_abs(host_file)?;
+    let guest = normalize_abs(guest_file)?;
+    if is_directory_form(&host) || is_directory_form(&guest) {
+        return Err(HoldError::BadPath);
+    }
+    Ok(PathHoldPlan {
+        tier: SandboxTier::Container,
+        hold: PathHold::ReadOnly,
+        host_file: host.clone(),
+        guest_file: guest.clone(),
+        args: vec![
+            "--mount".to_string(),
+            format!("type=bind,source={host},destination={guest},readonly"),
+        ],
+    })
+}
+
+/// Refuse a container mount of a raw source fd on every platform.
 /// macOS fails in its own branch. Linux fails in its own branch.
 /// This function does not read an fd number and does not build runtime argv.
 pub(crate) fn bind_checked_fd(plan: PathHoldPlan, file: &File) -> Result<PathHoldPlan, HoldError> {

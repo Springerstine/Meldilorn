@@ -8,11 +8,11 @@ fn app_version() -> String {
 }
 
 fn main() {
-    let staging = match meldi_core::staging_dir() {
+    let staging = match meldi_store::staging_dir() {
         Ok(staging) => staging,
         Err(err) => fail_startup(&err),
     };
-    if let Err(err) = meldi_core::init_staging(&staging) {
+    if let Err(err) = meldi_store::init_staging(&staging) {
         fail_startup(&err);
     }
     composition_root();
@@ -32,6 +32,8 @@ fn composition_root() {
     let _memory = memory_store
         as fn(&std::path::Path) -> Result<meldi_core::MemoryStore, meldi_core::MemoryError>;
     let _share = share_store as fn(&std::path::Path, &[u8]) -> std::io::Result<()>;
+    let _stage =
+        meldi_store::init_staging as fn(&std::path::Path) -> Result<(), meldi_core::StageError>;
 }
 
 fn model_client() -> meldi_local::LocalClient {
@@ -70,6 +72,7 @@ mod tests {
         let _client = super::model_client();
         let _open = super::memory_store;
         let _share = super::share_store;
+        let _stage = meldi_store::init_staging;
         super::composition_root();
         let cargo = include_str!("../Cargo.toml");
         assert!(cargo.contains("meldi-local"));
@@ -97,7 +100,7 @@ mod tests {
         std::fs::create_dir(&real).expect("real");
         let root = scratch.join("data");
         std::os::unix::fs::symlink(&real, &root).expect("link");
-        let err = match meldi_core::init_staging(&root) {
+        let err = match meldi_store::init_staging(&root) {
             Err(err) => err,
             Ok(()) => panic!("symlink root"),
         };
