@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Advanced mode. A workflow graph and a diff that shows only the visible rows.
+
+use meldi_core::{visible_diff, DiffRow, WorkflowGraph};
+
+pub struct AdvancedScreen {
+    pub graph_label: &'static str,
+    pub graph_help: &'static str,
+    pub current_step: String,
+    pub node_ids: Vec<String>,
+    pub diff_label: &'static str,
+    pub diff_help: &'static str,
+    pub diff_total: usize,
+    pub diff_lines: Vec<String>,
+}
+
+pub fn advanced_screen(
+    graph: &WorkflowGraph,
+    rows: &[DiffRow],
+    start: usize,
+    window: usize,
+) -> AdvancedScreen {
+    let view = visible_diff(rows, start, window);
+    AdvancedScreen {
+        graph_label: "Workflow",
+        graph_help: "This is the graph of steps for the profile.",
+        current_step: graph.current_step().unwrap_or("stopped").to_string(),
+        node_ids: graph.node_ids().into_iter().map(str::to_string).collect(),
+        diff_label: "Changes",
+        diff_help: "This list shows the visible lines of the change.",
+        diff_total: view.total,
+        diff_lines: view.rows.into_iter().map(|row| row.line).collect(),
+    }
+}
+
+pub fn large_diff_fixture() -> Vec<DiffRow> {
+    (0..2001)
+        .map(|index| DiffRow {
+            line: format!("row-{index}"),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{advanced_screen, large_diff_fixture};
+    use meldi_core::WorkflowGraph;
+
+    #[test]
+    fn advanced_mode_renders_a_graph_and_only_the_visible_diff_rows() {
+        let mut graph = WorkflowGraph::new();
+        graph.add_step("read").expect("step");
+        graph.add_agent_loop("loop", &["search"], 2).expect("loop");
+        graph.start("read").expect("start");
+        let rows = large_diff_fixture();
+        let screen = advanced_screen(&graph, &rows, 0, 24);
+        assert_eq!(screen.graph_label, "Workflow");
+        assert!(screen.graph_help.ends_with('.'));
+        assert_eq!(screen.current_step, "read");
+        assert_eq!(
+            screen.node_ids,
+            vec!["read".to_string(), "loop".to_string()]
+        );
+        assert_eq!(screen.diff_total, 2001);
+        assert_eq!(screen.diff_lines.len(), 24);
+        assert!(screen.diff_lines.len() < screen.diff_total);
+        assert_eq!(screen.diff_lines[0], "row-0");
+        assert_eq!(screen.diff_lines[23], "row-23");
+    }
+}

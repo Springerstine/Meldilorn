@@ -182,7 +182,7 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 
 ### P3-10. Workflow graph and diff
 
-- Scope: the advanced UI (R-UI-2, R-WF-1, R-WF-2, R-WF-4). The diff view renders only the visible rows. That work closes the open virtualization follow-up. This plan does not implement it.
+- Scope: the advanced UI (R-UI-2, R-WF-1, R-WF-2, R-WF-4). The diff view renders only the visible rows. That work closes the open virtualization follow-up. This slice implements the graph and the visible window.
 - Exit test: a diff fixture larger than the S2b row count renders the visible rows. The S2b medians stay in ADR-0010. This slice records its own measurement. It does not reuse those medians as a product target.
 - Carries closed: the diff-view virtualization follow-up.
 

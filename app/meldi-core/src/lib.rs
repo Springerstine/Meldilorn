@@ -32,6 +32,7 @@ mod stage;
 mod stage_fs;
 mod trust;
 mod ui;
+mod workflow;
 
 pub use grant::{Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest, OpenedGrant};
 pub use hold::{HoldError, PathHold, PathHoldPlan, SandboxTier};
@@ -59,6 +60,7 @@ pub use trust::{
     DIGEST_LEN, ENVELOPE_LEN, KEY_ID_LEN,
 };
 pub use ui::{ProfileEditor, ProfileSummary, UiPort};
+pub use workflow::{visible_diff, DiffRow, VisibleDiff, WorkflowDeny, WorkflowGraph, WorkflowNode};
 
 #[cfg(test)]
 mod tests;

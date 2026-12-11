@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+mod advanced;
 mod screen;
 
 #[cfg(target_arch = "wasm32")]
@@ -16,6 +17,10 @@ fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let screen = screen::simple_screen(&PageProfiles);
+        let mut graph = meldi_core::WorkflowGraph::new();
+        let _ = graph.add_step("read");
+        let rows = advanced::large_diff_fixture();
+        let advanced = advanced::advanced_screen(&graph, &rows, 0, 24);
         let _ = (
             screen.list_label,
             screen.list_help,
@@ -26,6 +31,15 @@ fn main() {
             screen.controls[0].label,
             screen.controls[0].help,
             screen.values.name.len(),
+            advanced.graph_label,
+            advanced.graph_help,
+            advanced.diff_label,
+            advanced.diff_help,
+            advanced.diff_lines.len(),
+            advanced.diff_total,
+            advanced.current_step.len(),
+            advanced.node_ids.len(),
+            advanced.diff_total,
         );
         println!("meldi-ui: build this crate for wasm32-unknown-unknown.");
     }
@@ -44,6 +58,11 @@ fn App() -> impl leptos::prelude::IntoView {
     use wasm_bindgen_futures::spawn_local;
 
     let screen = screen::simple_screen(&PageProfiles);
+    let mut graph = meldi_core::WorkflowGraph::new();
+    let _ = graph.add_step("read");
+    let diff_rows = advanced::large_diff_fixture();
+    let advanced = advanced::advanced_screen(&graph, &diff_rows, 0, 24);
+    let diff_lines = advanced.diff_lines.clone();
     let (version, set_version) = signal(String::new());
     spawn_local(async move {
         let text = match app_version().await {
@@ -60,6 +79,23 @@ fn App() -> impl leptos::prelude::IntoView {
     let offline = screen.values.offline_only;
     view! {
         <main>
+            <section id="workflow">
+                <h1>{advanced.graph_label}</h1>
+                <p>{advanced.graph_help}</p>
+                <p>{advanced.current_step}</p>
+                <p>{advanced.node_ids.len()}</p>
+                <p>{advanced.diff_total}</p>
+            </section>
+            <section id="diff">
+                <h1>{advanced.diff_label}</h1>
+                <p>{advanced.diff_help}</p>
+                <ul>
+                    {diff_lines
+                        .into_iter()
+                        .map(|line| view! { <li>{line}</li> })
+                        .collect_view()}
+                </ul>
+            </section>
             <section id="profile-list">
                 <h1>{screen.list_label}</h1>
                 <p>{screen.list_help}</p>
