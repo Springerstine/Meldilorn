@@ -60,7 +60,9 @@ pub use trust::{
     DIGEST_LEN, ENVELOPE_LEN, KEY_ID_LEN,
 };
 pub use ui::{ProfileEditor, ProfileSummary, UiPort};
-pub use workflow::{visible_diff, DiffRow, VisibleDiff, WorkflowDeny, WorkflowGraph, WorkflowNode};
+pub use workflow::{
+    visible_diff, DiffRow, VisibleDiff, WorkflowDeny, WorkflowGate, WorkflowGraph, WorkflowNode,
+};
 
 #[cfg(test)]
 mod tests;

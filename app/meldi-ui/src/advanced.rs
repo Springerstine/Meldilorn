@@ -25,12 +25,24 @@ pub fn advanced_screen(
     AdvancedScreen {
         graph_label: "Workflow",
         graph_help: "This is the graph of steps for the profile.",
-        current_step: graph.current_step().unwrap_or("stopped").to_string(),
+        current_step: match graph.current_step() {
+            Some(id) => id.to_string(),
+            None if graph.is_stopped() => "stopped".to_string(),
+            None => String::new(),
+        },
         node_ids: graph.node_ids().into_iter().map(str::to_string).collect(),
         diff_label: "Changes",
         diff_help: "This list shows the visible lines of the change.",
         diff_total: view.total,
         diff_lines: view.rows.into_iter().map(|row| row.line).collect(),
+    }
+}
+
+pub fn section_ids(advanced: bool) -> &'static [&'static str] {
+    if advanced {
+        &["workflow", "diff", "profile-list", "profile-editor"]
+    } else {
+        &["profile-list", "profile-editor"]
     }
 }
 
@@ -44,7 +56,7 @@ pub fn large_diff_fixture() -> Vec<DiffRow> {
 
 #[cfg(test)]
 mod tests {
-    use super::{advanced_screen, large_diff_fixture};
+    use super::{advanced_screen, large_diff_fixture, section_ids};
     use meldi_core::WorkflowGraph;
 
     #[test]
@@ -67,5 +79,13 @@ mod tests {
         assert!(screen.diff_lines.len() < screen.diff_total);
         assert_eq!(screen.diff_lines[0], "row-0");
         assert_eq!(screen.diff_lines[23], "row-23");
+        let idle = WorkflowGraph::new();
+        let idle_screen = advanced_screen(&idle, &rows, 0, 24);
+        assert!(idle_screen.current_step.is_empty());
+        assert_ne!(idle_screen.current_step, "stopped");
+        assert!(!section_ids(false).contains(&"workflow"));
+        assert!(!section_ids(false).contains(&"diff"));
+        assert!(section_ids(true).contains(&"workflow"));
+        assert!(section_ids(true).contains(&"diff"));
     }
 }
