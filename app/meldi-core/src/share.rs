@@ -260,9 +260,24 @@ impl ShareGate {
         self.source_only(caller_owner)?;
         let profile = checked_id(profile)?;
         let owner_id = owner_id_from_bytes(owner);
+        if let Some(party) = self
+            .unapproved
+            .iter()
+            .find(|party| party.profile == profile)
+        {
+            if party.owner_id != owner_id {
+                return Err(ShareDeny::NotOwner);
+            }
+        }
         self.audit(AUDIT_APPROVE, 0, &profile)?;
         self.unapproved.retain(|party| party.profile != profile);
-        if !self.receivers.iter().any(|party| party.profile == profile) {
+        if let Some(party) = self
+            .receivers
+            .iter_mut()
+            .find(|party| party.profile == profile)
+        {
+            party.owner_id = owner_id;
+        } else {
             self.receivers.push(Party { profile, owner_id });
         }
         self.approved = true;
@@ -748,6 +763,32 @@ impl ShareGate {
         validate_rows(&rows)?;
         validate_parties(&receivers)?;
         validate_parties(&unapproved)?;
+        if duplicate_profile(&receivers) || duplicate_profile(&unapproved) {
+            return Err(ShareDeny::RulesUnreadable);
+        }
+        if receivers.iter().any(|party| {
+            unapproved
+                .iter()
+                .any(|other| other.profile == party.profile)
+        }) {
+            return Err(ShareDeny::RulesUnreadable);
+        }
+        if live && !approved {
+            return Err(ShareDeny::RulesUnreadable);
+        }
+        if live && pending.is_some() {
+            return Err(ShareDeny::RulesUnreadable);
+        }
+        if let Some(pending) = pending.as_ref() {
+            for party in &pending.receivers {
+                let Some(stored) = receivers.iter().find(|row| row.profile == party.profile) else {
+                    return Err(ShareDeny::RulesUnreadable);
+                };
+                if stored.owner_id != party.owner_id {
+                    return Err(ShareDeny::RulesUnreadable);
+                }
+            }
+        }
         if let Some(pending) = pending.as_ref() {
             validate_rows(&pending.snapshot)?;
             validate_parties(&pending.receivers)?;
@@ -992,6 +1033,19 @@ fn validate_rows(rows: &[Row]) -> Result<(), ShareDeny> {
         sharing_text_ok(&row.text)?;
     }
     Ok(())
+}
+
+fn duplicate_profile(parties: &[Party]) -> bool {
+    for (index, party) in parties.iter().enumerate() {
+        if parties
+            .iter()
+            .skip(index + 1)
+            .any(|other| other.profile == party.profile)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn validate_parties(parties: &[Party]) -> Result<(), ShareDeny> {
@@ -1742,5 +1796,115 @@ mod tests {
         let id = owner_id_from_bytes(&owner());
         assert_eq!(id.len(), 32);
         assert!(id.chars().all(|ch| ch.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn approve_rejects_a_different_unapproved_owner_and_replaces_a_stored_owner() {
+        let mut gate = ShareGate::new(
+            ShareParts {
+                owner: owner(),
+                source_profile: "source".to_string(),
+                scope: "notes".to_string(),
+            },
+            allow_audit(),
+        )
+        .expect("gate");
+        let source = oid(&owner());
+        let first = oid(&recv_owner());
+        let second = oid(&other_owner());
+        gate.put(&source, "note").expect("put");
+        gate.add_receiver(&source, "receiver", &recv_owner())
+            .expect("add");
+        assert_eq!(
+            gate.approve(&source, "receiver", &other_owner()),
+            Err(ShareDeny::NotOwner)
+        );
+        assert_eq!(gate.read_live(&first, "receiver"), Err(ShareDeny::Denied));
+        assert_eq!(gate.read_live(&second, "receiver"), Err(ShareDeny::Denied));
+        gate.approve(&source, "receiver", &recv_owner())
+            .expect("approve");
+        assert!(gate.read_live(&first, "receiver").is_ok());
+        gate.approve(&source, "receiver", &other_owner())
+            .expect("replace");
+        assert_eq!(gate.read_live(&first, "receiver"), Err(ShareDeny::Denied));
+        assert!(gate.read_live(&second, "receiver").is_ok());
+    }
+
+    #[test]
+    fn from_bytes_rejects_duplicate_and_overlapping_profiles() {
+        let first = oid(&recv_owner());
+        let second = oid(&other_owner());
+        assert!(ShareGate::from_bytes(
+            &forged_record(1, 0, &[("receiver", &first), ("receiver", &second)], &[]),
+            allow_audit()
+        )
+        .is_err());
+        assert!(ShareGate::from_bytes(
+            &forged_record(1, 0, &[("receiver", &first)], &[("receiver", &second)]),
+            allow_audit()
+        )
+        .is_err());
+        assert!(ShareGate::from_bytes(
+            &forged_record(0, 1, &[("receiver", &first)], &[]),
+            allow_audit()
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn an_added_receiver_during_pending_survives_reload_outside_the_snapshot() {
+        let mut gate = opened();
+        let source = oid(&owner());
+        let late = oid(&other_owner());
+        gate.put(&source, "fixed").expect("put");
+        gate.turn_off(&source).expect("off");
+        gate.add_receiver(&source, "late", &other_owner())
+            .expect("add");
+        assert!(!gate.confirm_lines().iter().any(|line| line == "late"));
+        let mut again =
+            ShareGate::from_bytes(&gate.to_bytes().expect("bytes"), allow_audit()).expect("load");
+        assert!(!again.confirm_lines().iter().any(|line| line == "late"));
+        assert_eq!(again.read_live(&late, "late"), Err(ShareDeny::Denied));
+        again
+            .approve(&source, "late", &other_owner())
+            .expect("approve");
+        assert!(!again.confirm_lines().iter().any(|line| line == "late"));
+        again.choose(&source, ShareChoice::Cancel).expect("cancel");
+        assert!(again.read_live(&late, "late").is_ok());
+    }
+
+    fn forged_record(
+        approved: u8,
+        live: u8,
+        receivers: &[(&str, &str)],
+        unapproved: &[(&str, &str)],
+    ) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"MSH1");
+        super::push_str(&mut out, &oid(&owner())).unwrap();
+        super::push_str(&mut out, "source").unwrap();
+        super::push_str(&mut out, "notes").unwrap();
+        out.push(approved);
+        out.push(live);
+        out.push(1);
+        out.extend_from_slice(&0u64.to_be_bytes());
+        out.extend_from_slice(&1u64.to_be_bytes());
+        out.extend_from_slice(&1u64.to_be_bytes());
+        super::push_u16(&mut out, 0).unwrap();
+        super::push_u16(&mut out, receivers.len()).unwrap();
+        for (profile, owner_id) in receivers {
+            super::push_str(&mut out, profile).unwrap();
+            super::push_str(&mut out, owner_id).unwrap();
+        }
+        super::push_u16(&mut out, unapproved.len()).unwrap();
+        for (profile, owner_id) in unapproved {
+            super::push_str(&mut out, profile).unwrap();
+            super::push_str(&mut out, owner_id).unwrap();
+        }
+        out.push(0);
+        super::push_u16(&mut out, 0).unwrap();
+        super::push_u16(&mut out, 0).unwrap();
+        super::push_u16(&mut out, 0).unwrap();
+        out
     }
 }
