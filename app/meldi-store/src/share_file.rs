@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Persist the sharing-gate bytes. The page crate does not call this module.
+
+use std::io::{self, Read};
+use std::path::Path;
+
+use crate::host_fs::{self, open_regular};
+
+pub fn save_share_state(dir: &Path, bytes: &[u8]) -> io::Result<()> {
+    host_fs::ensure_owner_dir(dir)?;
+    host_fs::write_private_atomic(dir, "share-state", bytes)
+}
+
+pub fn load_share_state(dir: &Path) -> io::Result<Vec<u8>> {
+    let mut file = open_regular(&dir.join("share-state"))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{load_share_state, save_share_state};
+    use meldi_core::{ShareChoice, ShareGate, ShareParts};
+
+    #[test]
+    fn the_store_round_trips_the_gate_without_the_page_crate() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("meldi-share-{nanos}"));
+        let mut gate = ShareGate::new(ShareParts {
+            owner: [9u8; 16],
+            source_profile: "source".to_string(),
+            scope: "notes".to_string(),
+        })
+        .expect("gate");
+        let owner = meldi_core::owner_id_from_bytes(&[9u8; 16]);
+        gate.approve("receiver", &[8u8; 16]).expect("approve");
+        gate.put(&owner, "held").expect("put");
+        gate.turn_off(&owner).expect("off");
+        save_share_state(&dir, &gate.to_bytes()).expect("save");
+        let loaded = load_share_state(&dir).expect("load");
+        let mut again = ShareGate::from_bytes(&loaded).expect("bytes");
+        again.choose(&owner, ShareChoice::Cancel).expect("cancel");
+        assert!(!again.pending_open());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

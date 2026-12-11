@@ -27,6 +27,7 @@ mod owner_fs;
 mod port;
 mod profile;
 mod safety;
+mod share;
 mod stage;
 mod stage_fs;
 mod trust;
@@ -42,6 +43,11 @@ pub use profile::{
 pub use safety::{
     AuditError, AuditPort, AuditRow, Decision, Outcome, PolicyPort, Rule, SafetyError,
     SafetyProfile, SecretName,
+};
+pub use share::{
+    confirm_profile_name, owner_id_from_bytes, parse_scope_name, sharing_text_ok, ShareAudit,
+    ShareChoice, ShareDeny, ShareGate, ShareParts, DECIDE_LATER, END_WITH_NO_COPY, GIVE_A_COPY,
+    TURN_SHARING_BACK_ON,
 };
 pub use stage::{
     init_staging, owner_data_dir, stage_checked_fd, staging_dir, startup_sweep, StageError,

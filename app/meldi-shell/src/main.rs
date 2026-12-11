@@ -31,6 +31,7 @@ fn composition_root() {
     let _model = model_client as fn() -> meldi_local::LocalClient;
     let _memory = memory_store
         as fn(&std::path::Path) -> Result<meldi_core::MemoryStore, meldi_core::MemoryError>;
+    let _share = share_store as fn(&std::path::Path, &[u8]) -> std::io::Result<()>;
 }
 
 fn model_client() -> meldi_local::LocalClient {
@@ -41,6 +42,10 @@ fn memory_store(
     root: &std::path::Path,
 ) -> Result<meldi_core::MemoryStore, meldi_core::MemoryError> {
     meldi_store::open(root)
+}
+
+fn share_store(root: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    meldi_store::save_share_state(root, bytes)
 }
 
 fn fail_startup(err: &meldi_core::StageError) -> ! {
