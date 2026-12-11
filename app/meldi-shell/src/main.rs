@@ -69,6 +69,7 @@ mod tests {
     fn the_shell_wires_the_adapters() {
         let _client = super::model_client();
         let _open = super::memory_store;
+        let _share = super::share_store;
         super::composition_root();
         let cargo = include_str!("../Cargo.toml");
         assert!(cargo.contains("meldi-local"));
