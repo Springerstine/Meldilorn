@@ -45,6 +45,7 @@ pub enum ClientError {
     HostBlocked,
     Unreachable,
     TlsFailed,
+    BodyTooLarge,
 }
 
 impl std::fmt::Display for ClientError {
@@ -53,32 +54,60 @@ impl std::fmt::Display for ClientError {
             ClientError::HostBlocked => f.write_str("the host is not loopback"),
             ClientError::Unreachable => f.write_str("the model is unreachable"),
             ClientError::TlsFailed => f.write_str("tls negotiation failed"),
+            ClientError::BodyTooLarge => f.write_str("the response is too large"),
         }
     }
 }
 
+/// Default response cap. 16 MiB.
+const DEFAULT_BODY_LIMIT: u64 = 16 * 1024 * 1024;
+
 /// One sync client. The TLS provider is fixed at construction.
 pub struct LocalClient {
     agent: ureq::Agent,
+    #[cfg(test)]
     provider: Arc<CryptoProvider>,
+    body_limit: u64,
 }
 
 impl LocalClient {
     pub fn new() -> Self {
+        Self::build(DEFAULT_BODY_LIMIT, Duration::from_secs(2))
+    }
+
+    pub fn with_body_limit(limit: u64) -> Self {
+        Self::build(limit, Duration::from_secs(2))
+    }
+
+    pub fn with_timeout(timeout: Duration) -> Self {
+        Self::build(DEFAULT_BODY_LIMIT, timeout)
+    }
+
+    fn build(body_limit: u64, timeout: Duration) -> Self {
         let provider = Arc::new(local_provider());
+        let roots: Vec<ureq::tls::Certificate<'static>> = Vec::new();
         let tls = ureq::tls::TlsConfig::builder()
             .provider(ureq::tls::TlsProvider::Rustls)
+            .root_certs(ureq::tls::RootCerts::Specific(Arc::new(roots)))
             .unversioned_rustls_crypto_provider(Arc::clone(&provider))
             .build();
         let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(2)))
+            .timeout_global(Some(timeout))
+            .max_redirects(0)
+            .proxy(None)
             .tls_config(tls)
             .build()
             .new_agent();
-        Self { agent, provider }
+        Self {
+            agent,
+            #[cfg(test)]
+            provider,
+            body_limit,
+        }
     }
 
-    pub fn provider(&self) -> &CryptoProvider {
+    #[cfg(test)]
+    pub(crate) fn provider(&self) -> &CryptoProvider {
         &self.provider
     }
 
@@ -108,18 +137,21 @@ impl LocalClient {
     fn once(&self, target: &LocalTarget<'_>, model: &str) -> Result<String, ClientError> {
         let url = endpoint(target.base, target.kind);
         let body = request_body(target.kind, model, target.prompt);
-        let https = target.base.starts_with("https://");
         match self.agent.post(&url).send(body) {
             Ok(mut response) => {
-                if response.status().as_u16() != 200 {
+                let status = response.status().as_u16();
+                if status != 200 {
                     return Err(ClientError::Unreachable);
                 }
+                let https = target.base.starts_with("https://");
                 response
                     .body_mut()
+                    .with_config()
+                    .limit(self.body_limit)
                     .read_to_string()
-                    .map_err(|_| fail_transport(https))
+                    .map_err(|err| map_error(err, https))
             }
-            Err(_) => Err(fail_transport(https)),
+            Err(err) => Err(map_error(err, target.base.starts_with("https://"))),
         }
     }
 }
@@ -130,11 +162,16 @@ impl Default for LocalClient {
     }
 }
 
-fn fail_transport(https: bool) -> ClientError {
-    if https {
-        ClientError::TlsFailed
-    } else {
-        ClientError::Unreachable
+fn map_error(err: ureq::Error, https: bool) -> ClientError {
+    match err {
+        ureq::Error::Tls(_) | ureq::Error::Rustls(_) | ureq::Error::Pem(_) => {
+            ClientError::TlsFailed
+        }
+        ureq::Error::Io(err) if https && err.kind() == std::io::ErrorKind::InvalidData => {
+            ClientError::TlsFailed
+        }
+        ureq::Error::BodyExceedsLimit(_) => ClientError::BodyTooLarge,
+        _ => ClientError::Unreachable,
     }
 }
 
@@ -211,9 +248,43 @@ mod tests {
     use rustls::NamedGroup;
 
     #[test]
-    fn a_new_client_does_not_take_a_url() {
-        let client = LocalClient::new();
-        assert_eq!(client.provider().kx_groups.len(), 1);
+    fn https_transport_errors_keep_fallback_and_tls_apart() {
+        assert_eq!(
+            super::map_error(ureq::Error::StatusCode(503), true),
+            ClientError::Unreachable
+        );
+        assert_eq!(
+            super::map_error(ureq::Error::StatusCode(302), true),
+            ClientError::Unreachable
+        );
+        assert_eq!(
+            super::map_error(ureq::Error::Timeout(ureq::Timeout::Connect), true),
+            ClientError::Unreachable
+        );
+        assert_eq!(
+            super::map_error(
+                ureq::Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionRefused,
+                    "closed"
+                )),
+                true
+            ),
+            ClientError::Unreachable
+        );
+        assert_eq!(
+            super::map_error(ureq::Error::Tls("handshake"), true),
+            ClientError::TlsFailed
+        );
+        assert_eq!(
+            super::map_error(
+                ureq::Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "corrupt"
+                )),
+                true
+            ),
+            ClientError::TlsFailed
+        );
     }
 
     #[test]

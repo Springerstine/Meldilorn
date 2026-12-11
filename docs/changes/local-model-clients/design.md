@@ -12,13 +12,13 @@
 
 ### 4.3 Interfaces and contracts
 
-The host must be `127.0.0.1` or `::1`. `localhost` is not in that list. A blocked host returns `HostBlocked`. The error text is fixed. It does not repeat the host.
+The host must be `127.0.0.1` or `::1`. `localhost` is not in that list. A blocked host returns `HostBlocked`. The error text is fixed. It does not repeat the host. Loopback may use plain http. Any TLS connection is post-quantum only. The agent sets `max_redirects` to 0. A 3xx response is `Unreachable`. The agent sets no proxy. It does not read proxy variables. The response body cap is 16 MiB. A caller can set a smaller cap. A larger body is `BodyTooLarge`.
 
 Ollama uses `POST /api/generate`. llama.cpp uses `POST /v1/chat/completions`. Sources: https://ollama.com/ and https://github.com/ggml-org/llama.cpp.
 
 A non-200 response is unreachable. When `fallback_model` is `Some`, the client posts again with that model name. When it is `None`, the client returns `Unreachable`. The client does not invent a model name.
 
-An `https` transport error is `TlsFailed`. The text is `tls negotiation failed`. There is no classical group in the provider.
+A refused connection, a timeout, and a non-200 status are `Unreachable` on http and on https. The named fallback then runs. A TLS handshake failure is `TlsFailed`. The text is `tls negotiation failed`. There is no classical group in the provider.
 
 ### 4.5 Error handling
 

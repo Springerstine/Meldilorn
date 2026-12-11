@@ -51,7 +51,7 @@ WHEN a model is unreachable, THE SYSTEM SHALL show an error. THE SYSTEM SHALL us
 
 ### Requirement: TLS is post-quantum only
 
-WHEN the client opens TLS, THE SYSTEM SHALL use TLS 1.3 only. THE SYSTEM SHALL offer only `X25519MLKEM768` (IANA `0x11EC`, RFC 10024, https://www.rfc-editor.org/rfc/rfc10024). THE SYSTEM SHALL offer AES-256-GCM and ChaCha20-Poly1305 only. WHEN the server cannot negotiate that group, THE SYSTEM SHALL fail closed. THE SYSTEM SHALL NOT fall back to a classical group.
+Loopback may use plain http. WHEN the client opens TLS, THE SYSTEM SHALL use TLS 1.3 only. THE SYSTEM SHALL offer only `X25519MLKEM768` (IANA `0x11EC`, RFC 10024, https://www.rfc-editor.org/rfc/rfc10024). THE SYSTEM SHALL offer AES-256-GCM and ChaCha20-Poly1305 only. Any TLS connection is post-quantum only. WHEN the server cannot negotiate that group, THE SYSTEM SHALL fail closed. THE SYSTEM SHALL NOT fall back to a classical group.
 
 #### Scenario: Provider
 
@@ -68,8 +68,9 @@ WHEN the client is created, THE SYSTEM SHALL NOT open a socket.
 #### Scenario: Construct
 
 - WHEN `LocalClient::new` runs
-- THEN `a_new_client_does_not_take_a_url` passes
-- AND no URL is passed
+- THEN `a_new_client_does_not_open_a_socket` passes
+- AND the bound listener accepts no connection
+- AND the client SHALL NOT open a socket
 
 ## MODIFIED Requirements
 
