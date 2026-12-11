@@ -183,15 +183,70 @@ mod tests {
     fn the_page_crate_does_not_pull_the_model_client_or_the_file_store() {
         let cargo = include_str!("../Cargo.toml");
         assert!(cargo.contains("meldi-core"));
-        assert!(!cargo.contains("meldi-local"));
-        assert!(!cargo.contains("meldi-store"));
-        assert!(!cargo.contains("ureq"));
-        assert!(!cargo.contains("rusqlite"));
-        assert!(!cargo.contains("rustls"));
+        let lock = include_str!("../../Cargo.lock");
+        let reached = resolved_names(lock, "meldi-ui");
+        assert!(reached.iter().any(|name| name == "meldi-core"));
+        for banned in [
+            "meldi-local",
+            "meldi-store",
+            "ureq",
+            "rusqlite",
+            "rustls",
+            "aws-lc-rs",
+        ] {
+            assert!(
+                !reached.iter().any(|name| name == banned),
+                "{banned} is in the page graph"
+            );
+        }
         let source = include_str!("screen.rs");
         assert!(source.contains("UiPort"));
         assert!(!source.contains("LocalClient"));
         assert!(!source.contains("MemoryStore"));
+    }
+
+    fn resolved_names(lock: &str, root: &str) -> Vec<String> {
+        let mut packages = Vec::new();
+        for block in lock.split("[[package]]").skip(1) {
+            let mut name = String::new();
+            let mut deps = Vec::new();
+            let mut in_deps = false;
+            for line in block.lines() {
+                if let Some(rest) = line.strip_prefix("name = \"") {
+                    name = rest.trim_end_matches('"').to_string();
+                }
+                if line.starts_with("dependencies = [") {
+                    in_deps = true;
+                    continue;
+                }
+                if in_deps {
+                    if line.starts_with(']') {
+                        in_deps = false;
+                        continue;
+                    }
+                    let trimmed = line.trim().trim_end_matches(',').trim_matches('"');
+                    let dep = trimmed.split(' ').next().unwrap_or("");
+                    if !dep.is_empty() {
+                        deps.push(dep.to_string());
+                    }
+                }
+            }
+            if !name.is_empty() {
+                packages.push((name, deps));
+            }
+        }
+        let mut seen = Vec::new();
+        let mut queue = vec![root.to_string()];
+        while let Some(name) = queue.pop() {
+            if seen.iter().any(|have| have == &name) {
+                continue;
+            }
+            seen.push(name.clone());
+            if let Some((_, deps)) = packages.iter().find(|(pkg, _)| pkg == &name) {
+                queue.extend(deps.clone());
+            }
+        }
+        seen
     }
 
     #[test]

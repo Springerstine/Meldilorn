@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+#![forbid(unsafe_code)]
+
 //! Sync local model client.
 //! The host must be `127.0.0.1` or `::1`.
 //! `new` does not open a socket.
@@ -351,6 +353,20 @@ mod tests {
             Err(ClientError::TimeoutBound) => {}
             Err(err) => panic!("{err}"),
             Ok(_) => panic!("accepted"),
+        }
+    }
+
+    #[test]
+    fn crates_forbid_unsafe_code() {
+        let files = [
+            include_str!("lib.rs"),
+            include_str!("../../meldi-core/src/lib.rs"),
+            include_str!("../../meldi-store/src/lib.rs"),
+            include_str!("../../meldi-shell/src/main.rs"),
+            include_str!("../../meldi-ui/src/main.rs"),
+        ];
+        for source in files {
+            assert!(source.contains("#![forbid(unsafe_code)]"));
         }
     }
 

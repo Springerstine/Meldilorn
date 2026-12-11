@@ -48,7 +48,7 @@ Zachary approved Option B on 2026-12-11. `meldi-core` is pure domain plus ports.
 
 ## Consequences
 
-- Good: R-UI-4 can fail a test when the page names the model client or the file store.
+- Good: R-UI-4 can fail a test when the resolved lock graph of the page names the model client or the file store. The test reads `app/Cargo.lock`, not only the page manifest.
 - Good: TLS and SQLite stay out of the domain crate.
 - Bad: The store and the core each have host file checks. A change to those checks must be made in both places.
 
