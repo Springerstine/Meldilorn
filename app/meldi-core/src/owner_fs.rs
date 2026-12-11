@@ -7,7 +7,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
-pub(crate) fn ensure_owner_dir(path: &Path) -> io::Result<()> {
+pub fn ensure_owner_dir(path: &Path) -> io::Result<()> {
     let mut acc = PathBuf::new();
     let parts: Vec<Component> = path.components().collect();
     for (index, component) in parts.iter().enumerate() {
@@ -66,7 +66,7 @@ pub(crate) fn open_nofollow(path: &Path) -> io::Result<File> {
 /// A regular-file read does not block, so the flag does not need to be cleared.
 /// Clearing it needs `fcntl`, and that call is unsafe. This crate forbids unsafe.
 /// A FIFO or other non-regular file is refused before any read.
-pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
+pub fn open_regular(path: &Path) -> io::Result<File> {
     let file = open_nofollow(path)?;
     let meta = file.metadata()?;
     if meta.file_type().is_symlink() || !meta.is_file() || !single_link(&meta) {
@@ -84,7 +84,7 @@ pub(crate) fn tighten_dir(path: &Path) -> io::Result<()> {
     tighten_fd(&file, 0o700)
 }
 
-pub(crate) fn tighten_file(path: &Path) -> io::Result<()> {
+pub fn tighten_file(path: &Path) -> io::Result<()> {
     let file = open_regular(path)?;
     tighten_fd(&file, 0o600)
 }
@@ -104,7 +104,7 @@ fn tighten_fd(file: &File, mode: u32) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn single_link(meta: &fs::Metadata) -> bool {
+pub fn single_link(meta: &fs::Metadata) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -122,7 +122,7 @@ pub(crate) fn fsync_dir(path: &Path) -> io::Result<()> {
     dir.sync_all()
 }
 
-pub(crate) fn create_private_file(path: &Path) -> io::Result<File> {
+pub fn create_private_file(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

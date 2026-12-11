@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+[package]
+name = "meldi-store"
+version = "0.0.0"
+edition.workspace = true
+license = "Apache-2.0 OR MIT"
+publish.workspace = true
+rust-version.workspace = true
+description = "Meldilorn file store. One SQLite file per profile."
+
+[dependencies]
+meldi-core = { path = "../meldi-core" }
+# SQLite is the product memory store (ADR-0012).
+# `bundled` compiles the SQLite C library. This crate does not depend on `libc` directly.
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
+
+[lints]
+workspace = true

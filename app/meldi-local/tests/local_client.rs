@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use meldi_core::{ClientError, LocalClient, LocalKind, LocalTarget};
+use meldi_local::{ClientError, LocalClient, LocalKind, LocalTarget};
 
 fn read_request(sock: &mut TcpStream) -> String {
     let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));

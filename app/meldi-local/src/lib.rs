@@ -4,7 +4,8 @@
 //! The host must be `127.0.0.1` or `::1`.
 //! `new` does not open a socket.
 //! TLS 1.3 uses rustls. The only key exchange is X25519MLKEM768.
-//! This module does not sign. It does not name a weight file.
+//! The only cipher suite is TLS13_AES_256_GCM_SHA384.
+//! This crate does not sign. It does not name a weight file.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,78 +15,7 @@ use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768;
 use rustls::crypto::CryptoProvider;
 
-/// Ollama or llama.cpp. Sources: https://ollama.com/ and https://github.com/ggml-org/llama.cpp
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LocalKind {
-    Ollama,
-    LlamaCpp,
-}
-
-/// One local call. `fallback_model` is set only when the profile names one.
-/// Debug output redacts the model names and the prompt.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct LocalTarget<'a> {
-    pub base: &'a str,
-    pub kind: LocalKind,
-    pub model: &'a str,
-    pub fallback_model: Option<&'a str>,
-    pub prompt: &'a str,
-}
-
-impl std::fmt::Debug for LocalTarget<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LocalTarget")
-            .field("base", &self.base)
-            .field("kind", &self.kind)
-            .field("model", &"<redacted>")
-            .field("fallback_model", &self.fallback_model.map(|_| "<redacted>"))
-            .field("prompt", &"<redacted>")
-            .finish()
-    }
-}
-
-/// The text from the local server. Debug output redacts the text.
-#[derive(Clone, PartialEq, Eq)]
-pub struct LocalAnswer {
-    pub text: String,
-    pub used_fallback: bool,
-}
-
-impl std::fmt::Debug for LocalAnswer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LocalAnswer")
-            .field("text", &"<redacted>")
-            .field("used_fallback", &self.used_fallback)
-            .finish()
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClientError {
-    HostBlocked,
-    Unreachable,
-    TlsFailed,
-    BodyTooLarge,
-    BodyLimit,
-    TlsRootsMissing,
-    TlsRootsInvalid,
-    TimeoutBound,
-}
-
-impl std::fmt::Display for ClientError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ClientError::HostBlocked => f.write_str("the host is not loopback"),
-            ClientError::Unreachable => f.write_str("the model is unreachable"),
-            ClientError::TlsFailed => f.write_str("tls negotiation failed"),
-            ClientError::BodyTooLarge => f.write_str("the response is too large"),
-            ClientError::BodyLimit => f.write_str("the body cap is above 16 MiB"),
-            ClientError::TlsRootsMissing => f.write_str("tls roots are not configured"),
-            ClientError::TlsRootsInvalid => f.write_str("the tls root is not a certificate"),
-            ClientError::TimeoutBound => f.write_str("the timeout is outside the 2 second budget"),
-        }
-    }
-}
+pub use meldi_core::{ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget};
 
 /// Default response cap. 16 MiB.
 const DEFAULT_BODY_LIMIT: u64 = 16 * 1024 * 1024;
@@ -224,6 +154,12 @@ impl LocalClient {
     }
 }
 
+impl LocalModelPort for LocalClient {
+    fn complete(&self, target: &LocalTarget<'_>) -> Result<LocalAnswer, ClientError> {
+        LocalClient::complete(self, target)
+    }
+}
+
 impl Default for LocalClient {
     fn default() -> Self {
         Self::new()
@@ -309,7 +245,9 @@ fn json_string(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{host_is_loopback, ClientError, LocalAnswer, LocalClient, LocalKind, LocalTarget};
+    use super::{
+        host_is_loopback, ClientError, LocalClient, LocalKind, LocalModelPort, LocalTarget,
+    };
     use rustls::CipherSuite;
     use rustls::NamedGroup;
 
@@ -354,6 +292,12 @@ mod tests {
     }
 
     #[test]
+    fn the_client_is_the_model_port() {
+        fn assert_port<T: LocalModelPort>(_: &T) {}
+        assert_port(&LocalClient::new());
+    }
+
+    #[test]
     fn the_provider_offers_only_x25519mlkem768_and_tls_1_3() {
         let client = LocalClient::new();
         let provider = client.provider();
@@ -392,29 +336,6 @@ mod tests {
             Err(err) => panic!("{err}"),
             Ok(_) => panic!("accepted"),
         }
-    }
-
-    #[test]
-    fn debug_redacts_the_prompt_and_the_model() {
-        let target = LocalTarget {
-            base: "http://127.0.0.1:9",
-            kind: LocalKind::Ollama,
-            model: "model-secret-xyz",
-            fallback_model: Some("fallback-secret-xyz"),
-            prompt: "prompt-secret-xyz",
-        };
-        let shown = format!("{target:?}");
-        assert!(!shown.contains("model-secret-xyz"));
-        assert!(!shown.contains("fallback-secret-xyz"));
-        assert!(!shown.contains("prompt-secret-xyz"));
-        assert!(shown.contains("<redacted>"));
-        let answer = LocalAnswer {
-            text: "answer-secret-xyz".to_string(),
-            used_fallback: false,
-        };
-        let shown = format!("{answer:?}");
-        assert!(!shown.contains("answer-secret-xyz"));
-        assert!(shown.contains("<redacted>"));
     }
 
     #[test]

@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::{MemoryError, MemoryMode, MemoryPort, MemoryRow, MemoryStore};
+use meldi_core::{MemoryError, MemoryMode, MemoryPort, MemoryRow, MemoryStore};
+
+use crate::open;
+use crate::sqlite::SqliteDurable;
 
 fn err_only<T, E>(result: Result<T, E>, label: &str) -> E {
     match result {
@@ -92,13 +95,11 @@ impl MemoryPort for FakePort {
         Ok(rows)
     }
 
-    #[cfg(test)]
     fn stored_row_count(&self, profile_id: &str) -> Result<u64, MemoryError> {
         let count = self.rows.get(profile_id).map(Vec::len).unwrap_or(0);
         u64::try_from(count).map_err(|_| MemoryError::Store)
     }
 
-    #[cfg(test)]
     fn file_contains(&self, profile_id: &str, needle: &[u8]) -> Result<bool, MemoryError> {
         if needle.is_empty() {
             return Err(MemoryError::Store);
@@ -146,11 +147,11 @@ fn assert_modes(store: &mut MemoryStore) {
 }
 
 fn assert_sqlite_modes(root: &Path) {
-    let mut store = MemoryStore::open(root).expect("open");
+    let mut store = open(root).expect("open");
     assert_modes(&mut store);
     drop(store);
 
-    let store = MemoryStore::open(root).expect("reopen");
+    let store = open(root).expect("reopen");
     assert!(store.query(Some("sess-p")).expect("next").is_empty());
     assert!(!store
         .durable_contains("sess-p", b"session-note")
@@ -176,7 +177,7 @@ fn memory_modes_keep_the_right_rows() {
 #[test]
 fn query_stays_inside_one_profile() {
     let scratch = Scratch::new();
-    let mut store = MemoryStore::open(&scratch.root).expect("open");
+    let mut store = open(&scratch.root).expect("open");
     store.set_mode("a", MemoryMode::LongTerm).expect("a");
     store.set_mode("b", MemoryMode::LongTerm).expect("b");
     store.put("a", b"from-a").expect("put a");
@@ -209,7 +210,7 @@ fn query_stays_inside_one_profile() {
 #[test]
 fn sqlite_adapter_keeps_one_file() {
     let scratch = Scratch::new();
-    let mut store = MemoryStore::open(&scratch.root).expect("open");
+    let mut store = open(&scratch.root).expect("open");
     store
         .set_mode("long-p", MemoryMode::LongTerm)
         .expect("mode");
@@ -221,25 +222,23 @@ fn sqlite_adapter_keeps_one_file() {
         .join("long-p")
         .join("memory.sqlite");
     assert!(path.is_file());
-    let store = MemoryStore::open(&scratch.root).expect("reopen");
+    let store = open(&scratch.root).expect("reopen");
     assert_eq!(
         store.query(Some("long-p")).expect("query")[0].bytes(),
         b"kept-note"
     );
-    let source = include_str!("mod.rs");
-    let open = source.find("fn open").expect("open");
-    assert!(!source[..open].contains("SqliteDurable"));
-    let body = &source[open..];
-    let next = body.find("\n    pub fn ").expect("next");
-    assert!(body[..next].contains("SqliteDurable"));
-    assert!(!body[next..].contains("SqliteDurable"));
-    assert!(source.contains("dyn MemoryPort"));
+    let core = include_str!("../../meldi-core/src/memory/mod.rs");
+    assert!(!core.contains("SqliteDurable"));
+    assert!(!core.contains("rusqlite"));
+    assert!(core.contains("dyn MemoryPort"));
+    let source = include_str!("lib.rs");
+    assert_eq!(source.matches("SqliteDurable").count(), 1);
 }
 
 #[test]
 fn stop_drops_session_notes_only() {
     let scratch = Scratch::new();
-    let mut store = MemoryStore::open(&scratch.root).expect("open");
+    let mut store = open(&scratch.root).expect("open");
     store
         .set_mode("long-p", MemoryMode::LongTerm)
         .expect("long");
@@ -282,7 +281,7 @@ fn stop_drops_session_notes_only() {
 #[test]
 fn every_memory_row_has_an_owner_id() {
     let scratch = Scratch::new();
-    let mut store = MemoryStore::open(&scratch.root).expect("open");
+    let mut store = open(&scratch.root).expect("open");
     assert_eq!(store.owner_id().len(), 16);
     store.set_mode("p", MemoryMode::LongTerm).expect("mode");
     store.put("p", b"owned").expect("put");
@@ -300,21 +299,12 @@ fn every_memory_row_has_an_owner_id() {
 #[test]
 fn owner_id_is_checked_at_start() {
     let scratch = Scratch::new();
-    let first = MemoryStore::open(&scratch.root)
-        .expect("first")
-        .owner_id()
-        .to_owned();
-    let second = MemoryStore::open(&scratch.root)
-        .expect("second")
-        .owner_id()
-        .to_owned();
+    let first = open(&scratch.root).expect("first").owner_id().to_owned();
+    let second = open(&scratch.root).expect("second").owner_id().to_owned();
     assert_eq!(first, second);
     assert_eq!(first.len(), 16);
     let other = Scratch::new();
-    let another = MemoryStore::open(&other.root)
-        .expect("other")
-        .owner_id()
-        .to_owned();
+    let another = open(&other.root).expect("other").owner_id().to_owned();
     assert_ne!(first, another);
 
     let config = scratch.root.join("config").join("owner-id");
@@ -323,11 +313,11 @@ fn owner_id_is_checked_at_start() {
     bytes[0] ^= 0xff;
     std::fs::write(&config, &bytes).expect("flip");
     assert_eq!(
-        err_only(MemoryStore::open(&scratch.root), "mismatch"),
+        err_only(open(&scratch.root), "mismatch"),
         MemoryError::OwnerMismatch
     );
 
-    let source = include_str!("mod.rs");
+    let source = include_str!("../../meldi-core/src/memory/mod.rs");
     assert!(!source.contains("uuid"));
     assert!(!source.contains("UUID"));
 }
@@ -335,7 +325,7 @@ fn owner_id_is_checked_at_start() {
 #[test]
 fn read_fails_when_the_owner_id_does_not_match() {
     let scratch = Scratch::new();
-    let mut store = MemoryStore::open(&scratch.root).expect("open");
+    let mut store = open(&scratch.root).expect("open");
     store.set_mode("p", MemoryMode::LongTerm).expect("mode");
     store.put("p", b"owned").expect("put");
     drop(store);
@@ -347,7 +337,7 @@ fn read_fails_when_the_owner_id_does_not_match() {
     )
     .expect("update");
     drop(conn);
-    let store = MemoryStore::open(&scratch.root).expect("reopen");
+    let store = open(&scratch.root).expect("reopen");
     assert_eq!(
         err_only(store.query(Some("p")), "owner"),
         MemoryError::OwnerMismatch
@@ -384,7 +374,10 @@ fn memory_tests_run_with_no_network() {
     after6.sort();
     assert_eq!(before, after);
     assert_eq!(before6, after6);
-    for source in [include_str!("mod.rs"), include_str!("sqlite.rs")] {
+    for source in [
+        include_str!("../../meldi-core/src/memory/mod.rs"),
+        include_str!("sqlite.rs"),
+    ] {
         for word in ["std::net", "TcpStream", "TcpListener", "UdpSocket"] {
             assert!(!source.contains(word), "{word}");
         }
@@ -405,7 +398,7 @@ fn perm_bits(path: &Path) -> u32 {
 #[test]
 fn memory_files_are_owner_only() {
     let scratch = Scratch::new();
-    let mut store = MemoryStore::open(&scratch.root).expect("open");
+    let mut store = open(&scratch.root).expect("open");
     assert_eq!(perm_bits(&scratch.root.join("config")), 0o700);
     assert_eq!(perm_bits(&scratch.root.join("meta")), 0o700);
     assert_eq!(perm_bits(&scratch.root.join("config/owner-id")), 0o600);
@@ -424,7 +417,7 @@ fn memory_files_are_owner_only() {
 fn loose_memory_modes_are_tightened() {
     use std::os::unix::fs::PermissionsExt;
     let scratch = Scratch::new();
-    let mut store = MemoryStore::open(&scratch.root).expect("open");
+    let mut store = open(&scratch.root).expect("open");
     store.set_mode("p", MemoryMode::LongTerm).expect("mode");
     store.put("p", b"note").expect("put");
     drop(store);
@@ -434,7 +427,7 @@ fn loose_memory_modes_are_tightened() {
     std::fs::set_permissions(&memory, std::fs::Permissions::from_mode(0o755)).expect("memory");
     std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o755)).expect("profile");
     std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o644)).expect("db");
-    let mut store = MemoryStore::open(&scratch.root).expect("reopen");
+    let mut store = open(&scratch.root).expect("reopen");
     store.put("p", b"again").expect("again");
     assert_eq!(perm_bits(&memory), 0o700);
     assert_eq!(perm_bits(&profile), 0o700);
@@ -445,14 +438,14 @@ fn loose_memory_modes_are_tightened() {
 #[test]
 fn symlinked_database_is_refused() {
     let scratch = Scratch::new();
-    let store = MemoryStore::open(&scratch.root).expect("open");
+    let store = open(&scratch.root).expect("open");
     drop(store);
     let dir = scratch.root.join("memory").join("p");
     std::fs::create_dir_all(&dir).expect("dir");
     let real = dir.join("real.sqlite");
     std::fs::write(&real, b"not-a-db").expect("real");
     std::os::unix::fs::symlink(&real, dir.join("memory.sqlite")).expect("link");
-    let mut store = MemoryStore::open(&scratch.root).expect("reopen");
+    let mut store = open(&scratch.root).expect("reopen");
     assert_eq!(
         err_only(store.set_mode("p", MemoryMode::LongTerm), "link"),
         MemoryError::Store
@@ -465,7 +458,7 @@ fn file_colon_root_is_a_path() {
     let n = std::process::id();
     let root = PathBuf::from(format!("file:meldi-mem-{n}"));
     let _ = std::fs::remove_dir_all(&root);
-    let mut store = MemoryStore::open(&root).expect("open");
+    let mut store = open(&root).expect("open");
     let result = (|| {
         store.set_mode("p", MemoryMode::LongTerm)?;
         store.put("p", b"path-note")?;
@@ -488,7 +481,7 @@ fn symlinked_memory_dir_is_an_error() {
     let real = scratch.root.join("memory-real");
     std::fs::create_dir(&real).expect("real");
     std::os::unix::fs::symlink(&real, scratch.root.join("memory")).expect("link");
-    let mut store = MemoryStore::open(&scratch.root).expect("open");
+    let mut store = open(&scratch.root).expect("open");
     assert_eq!(
         err_only(store.set_mode("p", MemoryMode::LongTerm), "memory"),
         MemoryError::Store
@@ -499,42 +492,36 @@ fn symlinked_memory_dir_is_an_error() {
 #[test]
 fn symlinked_owner_path_is_an_error() {
     let scratch = Scratch::new();
-    let store = MemoryStore::open(&scratch.root).expect("open");
+    let store = open(&scratch.root).expect("open");
     drop(store);
     let config = scratch.root.join("config");
     let moved = scratch.root.join("config-real");
     std::fs::rename(&config, &moved).expect("rename");
     std::os::unix::fs::symlink(&moved, &config).expect("link");
-    assert_eq!(
-        err_only(MemoryStore::open(&scratch.root), "owner"),
-        MemoryError::Store
-    );
+    assert_eq!(err_only(open(&scratch.root), "owner"), MemoryError::Store);
 }
 
 #[cfg(unix)]
 #[test]
 fn hard_linked_owner_file_is_an_error() {
     let scratch = Scratch::new();
-    let store = MemoryStore::open(&scratch.root).expect("open");
+    let store = open(&scratch.root).expect("open");
     drop(store);
     let owner = scratch.root.join("config/owner-id");
     std::fs::hard_link(&owner, scratch.root.join("config/owner-id-link")).expect("link");
-    assert_eq!(
-        err_only(MemoryStore::open(&scratch.root), "nlink"),
-        MemoryError::Store
-    );
+    assert_eq!(err_only(open(&scratch.root), "nlink"), MemoryError::Store);
 }
 
 #[cfg(unix)]
 #[test]
 fn hard_linked_database_is_an_error() {
     let scratch = Scratch::new();
-    let mut store = MemoryStore::open(&scratch.root).expect("open");
+    let mut store = open(&scratch.root).expect("open");
     store.set_mode("p", MemoryMode::LongTerm).expect("mode");
     drop(store);
     let db = scratch.root.join("memory/p/memory.sqlite");
     std::fs::hard_link(&db, scratch.root.join("memory/p/memory-link.sqlite")).expect("link");
-    let mut store = MemoryStore::open(&scratch.root).expect("reopen");
+    let mut store = open(&scratch.root).expect("reopen");
     assert_eq!(
         err_only(store.put("p", b"note"), "nlink"),
         MemoryError::Store
@@ -545,8 +532,8 @@ fn hard_linked_database_is_an_error() {
 #[test]
 fn wal_and_shm_are_owner_only() {
     let scratch = Scratch::new();
-    let store = MemoryStore::open(&scratch.root).expect("open");
-    let durable = super::sqlite::SqliteDurable::new(&scratch.root, *store.owner_id());
+    let store = open(&scratch.root).expect("open");
+    let durable = SqliteDurable::new(&scratch.root, *store.owner_id());
     let (wal, shm, wal_again, shm_again) = durable.wal_modes("p").expect("wal");
     assert_eq!(wal, 0o600);
     assert_eq!(shm, 0o600);
@@ -558,8 +545,5 @@ fn wal_and_shm_are_owner_only() {
 fn parent_dir_component_is_an_error() {
     let scratch = Scratch::new();
     let root = scratch.root.join("a").join("..").join("b");
-    assert_eq!(
-        err_only(MemoryStore::open(&root), "parent"),
-        MemoryError::Store
-    );
+    assert_eq!(err_only(open(&root), "parent"), MemoryError::Store);
 }

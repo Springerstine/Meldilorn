@@ -3,8 +3,6 @@
 //! Profile memory. The product store is SQLite, one file per profile.
 //! A query without a profile id fails. Session notes are not saved.
 
-mod sqlite;
-
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
@@ -15,14 +13,12 @@ use crate::profile::valid_profile_id;
 
 const OWNER_LEN: usize = 16;
 
-pub(crate) trait MemoryPort {
+pub trait MemoryPort {
     fn set_mode(&mut self, profile_id: &str, mode: MemoryMode) -> Result<(), MemoryError>;
     fn mode(&self, profile_id: &str) -> Result<Option<MemoryMode>, MemoryError>;
     fn insert(&mut self, row: &MemoryRow) -> Result<(), MemoryError>;
     fn rows(&self, profile_id: &str) -> Result<Vec<MemoryRow>, MemoryError>;
-    #[cfg(test)]
     fn stored_row_count(&self, profile_id: &str) -> Result<u64, MemoryError>;
-    #[cfg(test)]
     fn file_contains(&self, profile_id: &str, needle: &[u8]) -> Result<bool, MemoryError>;
 }
 
@@ -58,6 +54,20 @@ impl MemoryRow {
 
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
+    }
+
+    pub fn from_stored(
+        profile_id: String,
+        owner_id: [u8; OWNER_LEN],
+        scope_name: String,
+        bytes: Vec<u8>,
+    ) -> Self {
+        Self {
+            profile_id,
+            owner_id,
+            scope_name,
+            bytes,
+        }
     }
 
     fn wipe(&mut self) {
@@ -103,18 +113,7 @@ pub struct MemoryStore {
 }
 
 impl MemoryStore {
-    pub fn open(root: &Path) -> Result<Self, MemoryError> {
-        use sqlite::SqliteDurable;
-        let owner_id = load_or_create_owner(root)?;
-        Ok(Self {
-            durable: Box::new(SqliteDurable::new(root, owner_id)),
-            owner_id,
-            session: BTreeMap::new(),
-        })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn from_port(owner_id: [u8; OWNER_LEN], port: Box<dyn MemoryPort>) -> Self {
+    pub fn from_port(owner_id: [u8; OWNER_LEN], port: Box<dyn MemoryPort>) -> Self {
         Self {
             owner_id,
             session: BTreeMap::new(),
@@ -181,18 +180,12 @@ impl MemoryStore {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn stored_row_count(&self, profile_id: &str) -> Result<u64, MemoryError> {
+    pub fn stored_row_count(&self, profile_id: &str) -> Result<u64, MemoryError> {
         require_profile(profile_id)?;
         self.durable.stored_row_count(profile_id)
     }
 
-    #[cfg(test)]
-    pub(crate) fn durable_contains(
-        &self,
-        profile_id: &str,
-        needle: &[u8],
-    ) -> Result<bool, MemoryError> {
+    pub fn durable_contains(&self, profile_id: &str, needle: &[u8]) -> Result<bool, MemoryError> {
         require_profile(profile_id)?;
         self.durable.file_contains(profile_id, needle)
     }
@@ -206,7 +199,7 @@ fn require_profile(profile_id: &str) -> Result<(), MemoryError> {
     }
 }
 
-fn load_or_create_owner(root: &Path) -> Result<[u8; OWNER_LEN], MemoryError> {
+pub fn load_owner_id(root: &Path) -> Result<[u8; OWNER_LEN], MemoryError> {
     ensure_dir(root)?;
     let config = root.join("config").join("owner-id");
     let meta = root.join("meta").join("owner-id");
@@ -283,9 +276,6 @@ fn write_owner(path: &Path, id: &[u8; OWNER_LEN]) -> Result<(), MemoryError> {
     crate::owner_fs::fsync_dir(parent).map_err(|_| MemoryError::Store)
 }
 
-pub(crate) fn ensure_dir(path: &Path) -> Result<(), MemoryError> {
+pub fn ensure_dir(path: &Path) -> Result<(), MemoryError> {
     crate::owner_fs::ensure_owner_dir(path).map_err(|_| MemoryError::Store)
 }
-
-#[cfg(test)]
-mod tests;

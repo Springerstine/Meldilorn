@@ -34,4 +34,4 @@ rustls TLS certificate signature verification stays classical (ECDSA, RSA, or Ed
 
 ## 6. Testing and acceptance
 
-Each EARS criterion in `specs/local-model-clients/spec.md` names a test in `app/meldi-core`.
+Each EARS criterion in `specs/local-model-clients/spec.md` names a test in `app/meldi-local` or `app/meldi-core`.

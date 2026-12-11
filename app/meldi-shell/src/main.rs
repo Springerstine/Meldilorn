@@ -23,6 +23,16 @@ fn main() {
     }
 }
 
+pub fn model_client() -> meldi_local::LocalClient {
+    meldi_local::LocalClient::new()
+}
+
+pub fn memory_store(
+    root: &std::path::Path,
+) -> Result<meldi_core::MemoryStore, meldi_core::MemoryError> {
+    meldi_store::open(root)
+}
+
 fn fail_startup(err: &meldi_core::StageError) -> ! {
     eprintln!("meldi: {err}");
     std::process::exit(1);
@@ -39,6 +49,18 @@ fn run_shell() {
 #[cfg(test)]
 mod tests {
     use super::app_version;
+
+    #[test]
+    fn the_shell_wires_the_adapters() {
+        let _client = super::model_client();
+        let _open = super::memory_store;
+        let cargo = include_str!("../Cargo.toml");
+        assert!(cargo.contains("meldi-local"));
+        assert!(cargo.contains("meldi-store"));
+        let ui = include_str!("../../meldi-ui/Cargo.toml");
+        assert!(!ui.contains("meldi-local"));
+        assert!(!ui.contains("meldi-store"));
+    }
 
     #[test]
     fn version_matches_the_package() {
