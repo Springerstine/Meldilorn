@@ -107,6 +107,11 @@ impl AuditRow {
     pub fn workflow_event(owner_id: &str, outcome: Outcome, label: &'static str) -> Self {
         Self::from_profile(owner_id, outcome, label)
     }
+
+    /// One row after a profile import. The label is fixed.
+    pub fn profile_import(owner_id: &str, outcome: Outcome) -> Self {
+        Self::from_profile(owner_id, outcome, "profile-import")
+    }
 }
 
 fn short_label(label: &str) -> bool {

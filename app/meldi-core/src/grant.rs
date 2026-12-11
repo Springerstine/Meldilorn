@@ -303,12 +303,41 @@ impl Core {
         self.apply_read_to(grant_id, host_path, tier, &mut adapter)
     }
 
+    /// Open a host file for a copy from a grant the owner already recorded.
+    /// A missing grant or a deny fails closed.
+    /// This method does not call the sandbox adapter and does not emit a mount.
+    /// No public owner-approval entry exists yet, so this stays on the test path.
+    #[cfg(test)]
+    pub(crate) fn open_checked_read(
+        &self,
+        grant_id: GrantId,
+        host_path: &str,
+    ) -> Result<OpenedGrant, CoreError> {
+        self.checked_open(grant_id, host_path, SandboxTier::Container)
+    }
+
     pub(crate) fn apply_read_to(
         &self,
         grant_id: GrantId,
         host_path: &str,
         tier: SandboxTier,
         port: &mut dyn SandboxPort,
+    ) -> Result<OpenedGrant, CoreError> {
+        let opened = self.checked_open(grant_id, host_path, tier)?;
+        let plan = hold::bind_checked_fd(opened.plan, &opened.file).map_err(CoreError::Hold)?;
+        port.apply_granted_path(&plan)
+            .map_err(|_| CoreError::Adapter)?;
+        Ok(OpenedGrant {
+            plan,
+            file: opened.file,
+        })
+    }
+
+    fn checked_open(
+        &self,
+        grant_id: GrantId,
+        host_path: &str,
+        tier: SandboxTier,
     ) -> Result<OpenedGrant, CoreError> {
         let Some(record) = self.reads.get(&grant_id) else {
             return Err(CoreError::UnknownGrant);
@@ -342,9 +371,6 @@ impl Core {
             return Err(CoreError::HoldNotReadOnly);
         }
         let opened = host_file::open_granted_host(&host)?;
-        let plan = hold::bind_checked_fd(plan, &opened.file).map_err(CoreError::Hold)?;
-        port.apply_granted_path(&plan)
-            .map_err(|_| CoreError::Adapter)?;
         Ok(OpenedGrant {
             plan,
             file: opened.file,

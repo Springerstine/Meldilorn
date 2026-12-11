@@ -6,7 +6,6 @@
 //! The product file calls sit in the `meldi-store` adapter.
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -442,7 +441,7 @@ fn stage_with(
     max_bytes: u64,
 ) -> Result<StagedCopy, StageError> {
     fs.ensure_dir(dir)?;
-    let mut source_file = source.file().try_clone().map_err(|_| StageError::Failed)?;
+    let source_file = source.file().try_clone().map_err(|_| StageError::Failed)?;
     let len = fs.source_len(&source_file)?;
     if len > max_bytes {
         return Err(StageError::TooLarge);
@@ -455,7 +454,7 @@ fn stage_with(
     };
     {
         let mut file = fs.create_private(&path)?;
-        copy_from_start(&mut source_file, &mut file, max_bytes)?;
+        copy_from_start(&source_file, &mut file, max_bytes)?;
     }
     fs.private_mode(&path)?;
     file_protected(&path)?;
@@ -477,37 +476,39 @@ impl Drop for CreatedFile {
     }
 }
 
-fn copy_from_start(source: &mut File, dest: &mut File, max_bytes: u64) -> Result<(), StageError> {
-    let start = source.stream_position().map_err(|_| StageError::Failed)?;
-    let seek = source.seek(SeekFrom::Start(0));
-    let copied = seek.and_then(|_| copy_limited(source, dest, max_bytes));
-    let _ = source.seek(SeekFrom::Start(start));
-    copied.map_err(|err| match err.kind() {
-        std::io::ErrorKind::FileTooLarge => StageError::TooLarge,
-        _ => StageError::Failed,
-    })
-}
-
-fn copy_limited(source: &mut File, dest: &mut File, max_bytes: u64) -> std::io::Result<()> {
-    let mut buf = [0u8; 8192];
-    let mut total = 0u64;
-    loop {
-        let read = source.read(&mut buf)?;
-        if read == 0 {
-            return Ok(());
+/// Copy from byte 0.
+/// The read is positional. It does not move the shared file offset.
+/// Two copies of one fd do not race that offset.
+fn copy_from_start(source: &File, dest: &mut File, max_bytes: u64) -> Result<(), StageError> {
+    #[cfg(not(unix))]
+    {
+        let _ = (source, dest, max_bytes);
+        Err(StageError::Failed)
+    }
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::FileExt;
+        let mut buf = [0u8; 8192];
+        let mut offset = 0u64;
+        let mut total = 0u64;
+        loop {
+            let read = source
+                .read_at(&mut buf, offset)
+                .map_err(|_| StageError::Failed)?;
+            if read == 0 {
+                return Ok(());
+            }
+            let read = read as u64;
+            let next = total.checked_add(read).ok_or(StageError::TooLarge)?;
+            if next > max_bytes {
+                return Err(StageError::TooLarge);
+            }
+            dest.write_all(&buf[..read as usize])
+                .map_err(|_| StageError::Failed)?;
+            offset = offset.checked_add(read).ok_or(StageError::TooLarge)?;
+            total = next;
         }
-        let read = read as u64;
-        let next = total
-            .checked_add(read)
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::FileTooLarge, "size"))?;
-        if next > max_bytes {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::FileTooLarge,
-                "size",
-            ));
-        }
-        total = next;
-        dest.write_all(&buf[..read as usize])?;
     }
 }
 
@@ -918,6 +919,63 @@ mod tests {
         assert!(caught.is_err());
         let path = saved.lock().expect("path").clone();
         assert!(!path.as_os_str().is_empty());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_denied_or_missing_grant_does_not_open() {
+        use crate::grant::{Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest};
+        let manifest = Manifest::new(vec![FileRule {
+            path: "/granted/source.txt".to_string(),
+            read: true,
+            write: false,
+        }])
+        .expect("manifest");
+        let mut core = Core::new(manifest);
+        let id = core
+            .record_read(Approval::Deny, "/granted/source.txt", "/tmp/source.txt")
+            .expect("record");
+        let err = match core.open_checked_read(id, "/tmp/source.txt") {
+            Err(err) => err,
+            Ok(_) => panic!("deny"),
+        };
+        assert!(matches!(err, CoreError::Deny(CoreDeny::OwnerDenied)));
+        let missing = match core.open_checked_read(GrantId::from_raw(99), "/tmp/source.txt") {
+            Err(err) => err,
+            Ok(_) => panic!("missing"),
+        };
+        assert!(matches!(missing, CoreError::UnknownGrant));
+    }
+
+    #[test]
+    fn the_checked_grant_copy_keeps_a_later_edit_out_and_drop_deletes_it() {
+        use crate::grant::{Approval, Core, FileRule, Manifest};
+        use std::io::Write;
+        let scratch = Scratch::new();
+        let source_path = scratch.root.join("source.txt");
+        std::fs::write(&source_path, b"host-bytes").expect("source");
+        let host = source_path.to_str().expect("utf8");
+        let guest = "/granted/source.txt";
+        let manifest = Manifest::new(vec![FileRule {
+            path: guest.to_string(),
+            read: true,
+            write: false,
+        }])
+        .expect("manifest");
+        let mut core = Core::new(manifest);
+        let id = core
+            .record_read(Approval::Allow, guest, host)
+            .expect("record");
+        let grant = core.open_checked_read(id, host).expect("open");
+        let staged = stage_checked_fd(&grant, &scratch.dir(), 64).expect("stage");
+        let mut writer = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&source_path)
+            .expect("append");
+        writer.write_all(b"-more").expect("edit");
+        assert_eq!(std::fs::read(staged.path()).expect("staged"), b"host-bytes");
+        let path = staged.path().to_path_buf();
+        drop(staged);
         assert!(!path.exists());
     }
 }
