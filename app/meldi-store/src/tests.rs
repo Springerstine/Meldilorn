@@ -94,22 +94,15 @@ impl MemoryPort for FakePort {
         }
         Ok(rows)
     }
+}
 
-    fn stored_row_count(&self, profile_id: &str) -> Result<u64, MemoryError> {
-        let count = self.rows.get(profile_id).map(Vec::len).unwrap_or(0);
-        u64::try_from(count).map_err(|_| MemoryError::Store)
-    }
-
-    fn file_contains(&self, profile_id: &str, needle: &[u8]) -> Result<bool, MemoryError> {
-        if needle.is_empty() {
-            return Err(MemoryError::Store);
+fn file_has(root: &Path, profile: &str, needle: &[u8]) -> bool {
+    let path = root.join("memory").join(profile).join("memory.sqlite");
+    match std::fs::read(path) {
+        Ok(bytes) if needle.len() <= bytes.len() => {
+            bytes.windows(needle.len()).any(|window| window == needle)
         }
-        let rows = self.rows.get(profile_id).map(Vec::as_slice).unwrap_or(&[]);
-        Ok(rows.iter().any(|row| {
-            row.bytes()
-                .windows(needle.len())
-                .any(|window| window == needle)
-        }))
+        _ => false,
     }
 }
 
@@ -117,10 +110,6 @@ fn assert_modes(store: &mut MemoryStore) {
     store.set_mode("none-p", MemoryMode::None).expect("none");
     store.put("none-p", b"none-note").expect("put none");
     assert!(store.query(Some("none-p")).expect("q").is_empty());
-    assert_eq!(store.stored_row_count("none-p").expect("count"), 0);
-    assert!(!store
-        .durable_contains("none-p", b"none-note")
-        .expect("file"));
 
     store
         .set_mode("sess-p", MemoryMode::Session)
@@ -130,9 +119,6 @@ fn assert_modes(store: &mut MemoryStore) {
     assert_eq!(live.len(), 1);
     assert_eq!(live[0].bytes(), b"session-note");
     assert_eq!(live[0].owner_id(), store.owner_id());
-    assert!(!store
-        .durable_contains("sess-p", b"session-note")
-        .expect("file"));
     store.stop("sess-p").expect("stop");
     assert!(store.query(Some("sess-p")).expect("after stop").is_empty());
 
@@ -149,13 +135,13 @@ fn assert_modes(store: &mut MemoryStore) {
 fn assert_sqlite_modes(root: &Path) {
     let mut store = open(root).expect("open");
     assert_modes(&mut store);
+    assert!(!file_has(root, "none-p", b"none-note"));
+    assert!(!file_has(root, "sess-p", b"session-note"));
     drop(store);
 
     let store = open(root).expect("reopen");
     assert!(store.query(Some("sess-p")).expect("next").is_empty());
-    assert!(!store
-        .durable_contains("sess-p", b"session-note")
-        .expect("file"));
+    assert!(!file_has(root, "sess-p", b"session-note"));
     let rows = store.query(Some("long-p")).expect("kept");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].bytes(), b"kept-note");
@@ -254,9 +240,7 @@ fn stop_drops_session_notes_only() {
     store.put("sess-p", b"session-note").expect("put session");
     store.stop("sess-p").expect("stop session");
     assert!(store.query(Some("sess-p")).expect("gone").is_empty());
-    assert!(!store
-        .durable_contains("sess-p", b"session-note")
-        .expect("file"));
+    assert!(!file_has(&scratch.root, "sess-p", b"session-note"));
     assert_eq!(
         store.query(Some("long-p")).expect("still")[0].bytes(),
         b"kept-note"

@@ -5,6 +5,8 @@
 
 #![forbid(unsafe_code)]
 
+mod host_fs;
+mod owner_id;
 mod sqlite;
 
 #[cfg(test)]
@@ -15,7 +17,7 @@ use std::path::Path;
 use meldi_core::{MemoryError, MemoryStore};
 
 pub fn open(root: &Path) -> Result<MemoryStore, MemoryError> {
-    let owner_id = meldi_core::load_owner_id(root)?;
+    let owner_id = owner_id::load_owner_id(root)?;
     Ok(MemoryStore::from_port(
         owner_id,
         Box::new(sqlite::SqliteDurable::new(root, owner_id)),

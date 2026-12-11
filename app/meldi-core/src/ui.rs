@@ -21,7 +21,10 @@ pub struct ProfileEditor {
     pub offline_only: bool,
 }
 
-/// The page calls this trait. Adapters live outside the page crate.
+/// The page calls this trait.
+/// This slice only reads. `PageProfiles` in the page crate is a fixture.
+/// It does not save. The next slice: the shell owns the adapter.
+/// That adapter saves through the profile store.
 pub trait UiPort {
     fn profiles(&self) -> Vec<ProfileSummary>;
     fn editor(&self) -> Option<ProfileEditor>;

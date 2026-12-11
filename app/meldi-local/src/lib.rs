@@ -357,7 +357,7 @@ mod tests {
     #[test]
     fn ureq_requires_at_least_3_6_0() {
         let cargo = include_str!("../Cargo.toml");
-        assert!(cargo.contains(">=3.6.0"));
+        assert!(cargo.contains(">=3.6.0, <4"));
     }
 
     #[test]

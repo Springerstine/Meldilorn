@@ -23,7 +23,7 @@ mod hold;
 mod host_file;
 mod memory;
 mod model;
-pub mod owner_fs;
+mod owner_fs;
 mod port;
 mod profile;
 mod safety;
@@ -33,9 +33,7 @@ mod ui;
 
 pub use grant::{Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest, OpenedGrant};
 pub use hold::{HoldError, PathHold, PathHoldPlan, SandboxTier};
-pub use memory::{
-    ensure_dir, load_owner_id, MemoryError, MemoryMode, MemoryPort, MemoryRow, MemoryStore,
-};
+pub use memory::{MemoryError, MemoryMode, MemoryPort, MemoryRow, MemoryStore};
 pub use model::{ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget};
 pub use profile::{
     save_conflict_labels, PlainDiff, Profile, ProfileStore, SaveChoice, StoreError, Version,

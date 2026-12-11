@@ -5,8 +5,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use meldi_core::owner_fs;
-use meldi_core::{ensure_dir, MemoryError, MemoryMode, MemoryPort, MemoryRow};
+use crate::host_fs;
+use crate::owner_id::ensure_dir;
+use meldi_core::{MemoryError, MemoryMode, MemoryPort, MemoryRow};
 use rusqlite::{params, Connection, OpenFlags};
 
 pub(crate) struct SqliteDurable {
@@ -112,36 +113,6 @@ impl MemoryPort for SqliteDurable {
         }
         Ok(rows)
     }
-
-    fn stored_row_count(&self, profile_id: &str) -> Result<u64, MemoryError> {
-        let Some(conn) = self.connect_if_present(profile_id)? else {
-            return Ok(0);
-        };
-        let count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM memory_row WHERE profile_id = ?1",
-                params![profile_id],
-                |row| row.get(0),
-            )
-            .map_err(|_| MemoryError::Store)?;
-        u64::try_from(count).map_err(|_| MemoryError::Store)
-    }
-
-    fn file_contains(&self, profile_id: &str, needle: &[u8]) -> Result<bool, MemoryError> {
-        if needle.is_empty() {
-            return Err(MemoryError::Store);
-        }
-        let path = self.db_path(profile_id)?;
-        match fs::symlink_metadata(&path) {
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(_) => Err(MemoryError::Store),
-            Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => Err(MemoryError::Store),
-            Ok(_) => {
-                let bytes = fs::read(&path).map_err(|_| MemoryError::Store)?;
-                Ok(bytes.windows(needle.len()).any(|window| window == needle))
-            }
-        }
-    }
 }
 
 impl SqliteDurable {
@@ -204,7 +175,7 @@ impl SqliteDurable {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(_) => Err(MemoryError::Store),
             Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => Err(MemoryError::Store),
-            Ok(meta) if !owner_fs::single_link(&meta) => Err(MemoryError::Store),
+            Ok(meta) if !host_fs::single_link(&meta) => Err(MemoryError::Store),
             Ok(_) => self.connect(profile_id).map(Some),
         }
     }
@@ -280,14 +251,14 @@ fn reject_symlink(path: &Path) -> Result<(), MemoryError> {
 fn precreate_db(path: &Path) -> Result<(), MemoryError> {
     match fs::symlink_metadata(path) {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            owner_fs::create_private_file(path).map_err(|_| MemoryError::Store)?;
+            host_fs::create_private_file(path).map_err(|_| MemoryError::Store)?;
             Ok(())
         }
         Err(_) => Err(MemoryError::Store),
         Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => Err(MemoryError::Store),
-        Ok(meta) if !owner_fs::single_link(&meta) => Err(MemoryError::Store),
+        Ok(meta) if !host_fs::single_link(&meta) => Err(MemoryError::Store),
         Ok(_) => {
-            let file = owner_fs::open_regular(path).map_err(|_| MemoryError::Store)?;
+            let file = host_fs::open_regular(path).map_err(|_| MemoryError::Store)?;
             let meta = file.metadata().map_err(|_| MemoryError::Store)?;
             #[cfg(unix)]
             {
@@ -327,8 +298,8 @@ fn tighten_sidecars(path: &Path) -> Result<(), MemoryError> {
             Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => {
                 return Err(MemoryError::Store);
             }
-            Ok(meta) if !owner_fs::single_link(&meta) => return Err(MemoryError::Store),
-            Ok(_) => owner_fs::tighten_file(&side).map_err(|_| MemoryError::Store)?,
+            Ok(meta) if !host_fs::single_link(&meta) => return Err(MemoryError::Store),
+            Ok(_) => host_fs::tighten_file(&side).map_err(|_| MemoryError::Store)?,
         }
     }
     Ok(())

@@ -115,4 +115,15 @@ mod tests {
         assert!(!cargo.contains("rusqlite"));
         assert!(!cargo.contains("rustls"));
     }
+
+    #[test]
+    fn the_core_does_not_export_host_file_helpers() {
+        let lib = include_str!("lib.rs");
+        assert!(!lib.contains("pub mod owner_fs"));
+        assert!(!lib.contains("load_owner_id"));
+        assert!(!lib.contains("ensure_dir"));
+        let memory = include_str!("memory/mod.rs");
+        assert!(!memory.contains("fn stored_row_count"));
+        assert!(!memory.contains("fn file_contains"));
+    }
 }

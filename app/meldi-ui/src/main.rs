@@ -11,11 +11,24 @@ mod bind;
 use leptos as _;
 
 fn main() {
-    let _page = screen::simple_markup(&screen::simple_screen(&PageProfiles));
     #[cfg(target_arch = "wasm32")]
     mount();
     #[cfg(not(target_arch = "wasm32"))]
-    println!("meldi-ui: build this crate for wasm32-unknown-unknown.");
+    {
+        let screen = screen::simple_screen(&PageProfiles);
+        let _ = (
+            screen.list_label,
+            screen.list_help,
+            screen.profiles.len(),
+            screen.editor_label,
+            screen.editor_help,
+            screen.controls.len(),
+            screen.controls[0].label,
+            screen.controls[0].help,
+            screen.values.name.len(),
+        );
+        println!("meldi-ui: build this crate for wasm32-unknown-unknown.");
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -30,7 +43,7 @@ fn App() -> impl leptos::prelude::IntoView {
     use leptos::prelude::*;
     use wasm_bindgen_futures::spawn_local;
 
-    let markup = screen::simple_markup(&screen::simple_screen(&PageProfiles));
+    let screen = screen::simple_screen(&PageProfiles);
     let (version, set_version) = signal(String::new());
     spawn_local(async move {
         let text = match app_version().await {
@@ -39,14 +52,51 @@ fn App() -> impl leptos::prelude::IntoView {
         };
         set_version.set(text);
     });
+    let profiles = screen.profiles.clone();
+    let name = screen.values.name.clone();
+    let model = screen.values.model_name.clone();
+    let tools = screen.values.tools.clone();
+    let memory = screen.values.memory_mode.clone();
+    let offline = screen.values.offline_only;
     view! {
         <main>
-            <div id="simple-mode" inner_html=markup></div>
+            <section id="profile-list">
+                <h1>{screen.list_label}</h1>
+                <p>{screen.list_help}</p>
+                <ul>
+                    {profiles
+                        .into_iter()
+                        .map(|row| view! { <li>{row.name}</li> })
+                        .collect_view()}
+                </ul>
+            </section>
+            <section id="profile-editor">
+                <h1>{screen.editor_label}</h1>
+                <p>{screen.editor_help}</p>
+                <label for="name">{screen.controls[0].label}</label>
+                <input id="name" type="text" prop:value=name/>
+                <p>{screen.controls[0].help}</p>
+                <label for="model">{screen.controls[1].label}</label>
+                <input id="model" type="text" prop:value=model/>
+                <p>{screen.controls[1].help}</p>
+                <label for="tools">{screen.controls[2].label}</label>
+                <input id="tools" type="text" prop:value=tools/>
+                <p>{screen.controls[2].help}</p>
+                <label for="memory">{screen.controls[3].label}</label>
+                <input id="memory" type="text" prop:value=memory/>
+                <p>{screen.controls[3].help}</p>
+                <label for="stay">{screen.controls[4].label}</label>
+                <input id="stay" type="checkbox" prop:checked=offline/>
+                <p>{screen.controls[4].help}</p>
+            </section>
             <p id="version">{version}</p>
         </main>
     }
 }
 
+/// Read-only fixture for this slice. It is not the product profile store.
+/// The shell owns the real adapter in the next slice.
+/// That adapter saves through the profile store.
 struct PageProfiles;
 
 impl meldi_core::UiPort for PageProfiles {
