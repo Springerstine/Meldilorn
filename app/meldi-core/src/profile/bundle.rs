@@ -1,0 +1,412 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Module pins, profile export, and profile import.
+//! This slice caps a payload at 65536 bytes. That cap is a slice limit.
+
+use super::codec::{decode, encode, JsonValue};
+use super::sha384::sha384_hex;
+use super::{valid_profile_id, Profile};
+use crate::safety::{AuditPort, AuditRow, Outcome};
+use crate::share::{owner_id_from_bytes, parse_scope_name, sharing_text_ok};
+
+const PAYLOAD_CAP: usize = 65_536;
+
+/// One pinned module. The digest is SHA-384 in lowercase hex.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ModulePin {
+    id: String,
+    version: String,
+    digest: String,
+}
+
+impl ModulePin {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BundleError {
+    BadName,
+    BadPath,
+    TooLarge,
+    Codec,
+    Secret,
+    Unpinned,
+    Mismatch,
+    AuditFailed,
+}
+
+impl std::fmt::Display for BundleError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            Self::BadName => "the profile name is not allowed",
+            Self::BadPath => "the profile path is not allowed",
+            Self::TooLarge => "the profile payload is above the slice limit",
+            Self::Codec => "the profile bytes are not strict JSON",
+            Self::Secret => "the profile holds a secret value",
+            Self::Unpinned => "the module is not pinned",
+            Self::Mismatch => "the module pin does not match",
+            Self::AuditFailed => "the profile audit row was not written",
+        };
+        formatter.write_str(text)
+    }
+}
+
+/// Pin one module by id, version, and the SHA-384 digest of its bytes.
+pub fn pin_module(id: &str, version: &str, bytes: &[u8]) -> Result<ModulePin, BundleError> {
+    if bytes.len() > PAYLOAD_CAP {
+        return Err(BundleError::TooLarge);
+    }
+    checked_id(id)?;
+    checked_version(version)?;
+    Ok(ModulePin {
+        id: id.to_string(),
+        version: version.to_string(),
+        digest: sha384_hex(bytes),
+    })
+}
+
+/// Fail closed when the module is missing or the digest does not match.
+pub fn check_pin(
+    pins: &[ModulePin],
+    id: &str,
+    version: &str,
+    bytes: &[u8],
+) -> Result<(), BundleError> {
+    let Some(pin) = pins.iter().find(|pin| pin.id == id) else {
+        return Err(BundleError::Unpinned);
+    };
+    if pin.version != version || pin.digest != sha384_hex(bytes) {
+        return Err(BundleError::Mismatch);
+    }
+    Ok(())
+}
+
+/// Export the profile and its pins. Secret names may appear. Secret values may not.
+pub fn export_profile(
+    profile: &Profile,
+    pins: &[ModulePin],
+    secret_names: &[&str],
+    secret_values: &[&str],
+) -> Result<Vec<u8>, BundleError> {
+    checked_profile(profile)?;
+    for name in secret_names {
+        if !sharing_text_ok(name).is_ok() || name.is_empty() {
+            return Err(BundleError::BadName);
+        }
+        if secret_values.contains(name) {
+            return Err(BundleError::Secret);
+        }
+    }
+    for pin in pins {
+        checked_id(&pin.id)?;
+        checked_version(&pin.version)?;
+        if !is_sha384_hex(&pin.digest) {
+            return Err(BundleError::Mismatch);
+        }
+    }
+    let value = bundle_value(profile, pins, secret_names);
+    let bytes = encode(&value);
+    reject_secrets(&bytes, secret_values)?;
+    if bytes.len() > PAYLOAD_CAP {
+        return Err(BundleError::TooLarge);
+    }
+    Ok(bytes)
+}
+
+/// Import a profile. The owner id becomes the local 128-bit owner id.
+/// One audit row is written after the checks pass.
+pub fn import_profile(
+    bytes: &[u8],
+    local_owner: &[u8; 16],
+    secret_values: &[&str],
+    audit: &mut dyn AuditPort,
+) -> Result<Profile, BundleError> {
+    if bytes.len() > PAYLOAD_CAP {
+        return Err(BundleError::TooLarge);
+    }
+    reject_secrets(bytes, secret_values)?;
+    let value = decode(bytes).map_err(|_| BundleError::Codec)?;
+    let fields = value.object().map_err(|_| BundleError::Codec)?;
+    let schema = required(fields, "schema_version")?
+        .canonical_u64()
+        .map_err(|_| BundleError::Codec)?;
+    if schema != 0 {
+        return Err(BundleError::Codec);
+    }
+    let profile_id = required(fields, "profile_id")?
+        .string()
+        .map_err(|_| BundleError::Codec)?;
+    let name = required(fields, "name")?
+        .string()
+        .map_err(|_| BundleError::Codec)?;
+    let owner = required(fields, "owner_id")?
+        .string()
+        .map_err(|_| BundleError::Codec)?;
+    if crate::share::valid_owner_id(owner).is_err() {
+        return Err(BundleError::BadName);
+    }
+    if !valid_profile_id(profile_id) || parse_scope_name(profile_id).is_err() {
+        return Err(BundleError::BadPath);
+    }
+    if sharing_text_ok(name).is_err() || name.is_empty() {
+        return Err(BundleError::BadName);
+    }
+    let tools = string_list(required(fields, "tools")?)?;
+    for tool in &tools {
+        if tool.contains("..") || tool.contains('\\') || tool.starts_with('/') {
+            return Err(BundleError::BadPath);
+        }
+        if sharing_text_ok(tool).is_err() {
+            return Err(BundleError::BadName);
+        }
+    }
+    let _pins = pin_list(required(fields, "modules")?)?;
+    let _names = string_list(required(fields, "secret_names")?)?;
+    let local = owner_id_from_bytes(local_owner);
+    let profile =
+        Profile::new(profile_id, &local, name, tools).map_err(|_| BundleError::BadName)?;
+    let row = AuditRow::profile_import(&local, Outcome::Allow);
+    audit.append(row).map_err(|_| BundleError::AuditFailed)?;
+    Ok(profile)
+}
+
+fn bundle_value(profile: &Profile, pins: &[ModulePin], secret_names: &[&str]) -> JsonValue {
+    let tools = profile
+        .tools()
+        .iter()
+        .map(|tool| JsonValue::String(tool.clone()))
+        .collect();
+    let names = secret_names
+        .iter()
+        .map(|name| JsonValue::String((*name).to_string()))
+        .collect();
+    let modules = pins
+        .iter()
+        .map(|pin| {
+            JsonValue::Object(vec![
+                ("id".to_string(), JsonValue::String(pin.id.clone())),
+                (
+                    "version".to_string(),
+                    JsonValue::String(pin.version.clone()),
+                ),
+                ("digest".to_string(), JsonValue::String(pin.digest.clone())),
+            ])
+        })
+        .collect();
+    JsonValue::Object(vec![
+        ("schema_version".to_string(), JsonValue::number_u64(0)),
+        (
+            "profile_id".to_string(),
+            JsonValue::String(profile.id().to_string()),
+        ),
+        (
+            "owner_id".to_string(),
+            JsonValue::String(profile.owner_id().to_string()),
+        ),
+        (
+            "name".to_string(),
+            JsonValue::String(profile.name().to_string()),
+        ),
+        ("tools".to_string(), JsonValue::Array(tools)),
+        ("secret_names".to_string(), JsonValue::Array(names)),
+        ("modules".to_string(), JsonValue::Array(modules)),
+    ])
+}
+
+fn checked_profile(profile: &Profile) -> Result<(), BundleError> {
+    if !valid_profile_id(profile.id()) || parse_scope_name(profile.id()).is_err() {
+        return Err(BundleError::BadPath);
+    }
+    if sharing_text_ok(profile.name()).is_err() {
+        return Err(BundleError::BadName);
+    }
+    if crate::share::valid_owner_id(profile.owner_id()).is_err() {
+        return Err(BundleError::BadName);
+    }
+    for tool in profile.tools() {
+        if tool.contains("..") || tool.contains('\\') || tool.starts_with('/') {
+            return Err(BundleError::BadPath);
+        }
+    }
+    Ok(())
+}
+
+fn checked_id(id: &str) -> Result<(), BundleError> {
+    if parse_scope_name(id).is_err() {
+        Err(BundleError::BadName)
+    } else {
+        Ok(())
+    }
+}
+
+fn checked_version(version: &str) -> Result<(), BundleError> {
+    let mut parts = version.split('.');
+    let mut seen = false;
+    for part in parts.by_ref() {
+        if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(BundleError::BadName);
+        }
+        if part.len() > 1 && part.starts_with('0') {
+            return Err(BundleError::BadName);
+        }
+        seen = true;
+    }
+    if seen {
+        Ok(())
+    } else {
+        Err(BundleError::BadName)
+    }
+}
+
+fn is_sha384_hex(text: &str) -> bool {
+    text.len() == 96
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
+fn reject_secrets(bytes: &[u8], secret_values: &[&str]) -> Result<(), BundleError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| BundleError::Codec)?;
+    if text.contains("-----BEGIN") {
+        return Err(BundleError::Secret);
+    }
+    for value in secret_values {
+        if !value.is_empty() && text.contains(value) {
+            return Err(BundleError::Secret);
+        }
+    }
+    Ok(())
+}
+
+fn required<'a>(
+    fields: &'a [(String, JsonValue)],
+    key: &str,
+) -> Result<&'a JsonValue, BundleError> {
+    fields
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value)
+        .ok_or(BundleError::Codec)
+}
+
+fn string_list(value: &JsonValue) -> Result<Vec<String>, BundleError> {
+    let items = value.array().map_err(|_| BundleError::Codec)?;
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        out.push(item.string().map_err(|_| BundleError::Codec)?.to_string());
+    }
+    Ok(out)
+}
+
+fn pin_list(value: &JsonValue) -> Result<Vec<ModulePin>, BundleError> {
+    let items = value.array().map_err(|_| BundleError::Codec)?;
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let fields = item.object().map_err(|_| BundleError::Codec)?;
+        let id = required(fields, "id")?
+            .string()
+            .map_err(|_| BundleError::Codec)?;
+        let version = required(fields, "version")?
+            .string()
+            .map_err(|_| BundleError::Codec)?;
+        let digest = required(fields, "digest")?
+            .string()
+            .map_err(|_| BundleError::Codec)?;
+        checked_id(id)?;
+        checked_version(version)?;
+        if !is_sha384_hex(digest) {
+            return Err(BundleError::Mismatch);
+        }
+        out.push(ModulePin {
+            id: id.to_string(),
+            version: version.to_string(),
+            digest: digest.to_string(),
+        });
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{check_pin, export_profile, import_profile, pin_module, BundleError};
+    use crate::profile::Profile;
+    use crate::safety::{AuditError, AuditPort, AuditRow};
+    use crate::share::owner_id_from_bytes;
+
+    struct Rec(Vec<String>);
+
+    impl AuditPort for Rec {
+        fn append(&mut self, row: AuditRow) -> Result<(), AuditError> {
+            self.0.push(row.action().to_string());
+            Ok(())
+        }
+    }
+
+    fn owner() -> [u8; 16] {
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    }
+
+    #[test]
+    fn a_pin_matches_the_bytes_and_rejects_a_change() {
+        let pin = pin_module("search", "1.2.3", b"module-bytes").expect("pin");
+        assert_eq!(pin.digest().len(), 96);
+        check_pin(
+            std::slice::from_ref(&pin),
+            "search",
+            "1.2.3",
+            b"module-bytes",
+        )
+        .expect("match");
+        assert_eq!(
+            check_pin(
+                std::slice::from_ref(&pin),
+                "other",
+                "1.2.3",
+                b"module-bytes"
+            ),
+            Err(BundleError::Unpinned)
+        );
+        assert_eq!(
+            check_pin(
+                std::slice::from_ref(&pin),
+                "search",
+                "1.2.3",
+                b"other-bytes"
+            ),
+            Err(BundleError::Mismatch)
+        );
+    }
+
+    #[test]
+    fn import_rewrites_the_owner_and_rejects_a_secret_value() {
+        let local = owner_id_from_bytes(&owner());
+        let profile =
+            Profile::new("home", &local, "Home", vec!["search".to_string()]).expect("profile");
+        let pin = pin_module("search", "1", b"bytes").expect("pin");
+        let bytes =
+            export_profile(&profile, &[pin], &["API_TOKEN"], &["raw-secret"]).expect("export");
+        let text = std::str::from_utf8(&bytes).expect("utf8");
+        assert!(text.contains("API_TOKEN"));
+        assert!(!text.contains("raw-secret"));
+        assert!(export_profile(&profile, &[], &[], &["Home"]).is_err());
+        let other = [9u8; 16];
+        let mut audit = Rec(Vec::new());
+        let loaded = import_profile(&bytes, &other, &["raw-secret"], &mut audit).expect("import");
+        assert_eq!(loaded.owner_id(), &owner_id_from_bytes(&other));
+        assert_ne!(loaded.owner_id(), profile.owner_id());
+        assert_eq!(audit.0, vec!["profile-import".to_string()]);
+        let mut dirty = bytes.clone();
+        dirty.extend_from_slice(b"-----BEGIN");
+        assert!(import_profile(&dirty, &other, &[], &mut audit).is_err());
+    }
+}

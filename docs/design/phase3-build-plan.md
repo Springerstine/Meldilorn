@@ -188,7 +188,7 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 
 ### P3-11. Other P1 product work
 
-- Scope, after the slices above: MCP tools (R-TOOL-2, https://modelcontextprotocol.io/), module pinning (R-PROF-6), export and import (R-PROF-5), starter templates (R-PROF-7), the product sandbox adapters (R-SAFE-6, R-SAFE-7, R-SAFE-8), and the localhost browser UI (R-UI-5). ADR-0016 picks JSON-RPC 2.0 over stdio for modules that are not MCP tools. Phase 3 Q13 says this phase does not add protocol code. P3-11 does not implement that host protocol. The MCP requirement stays in the PRD. The code waits with the rest of the protocol.
+- Scope, after the slices above: MCP tools (R-TOOL-2, https://modelcontextprotocol.io/), module pinning (R-PROF-6), export and import (R-PROF-5), starter templates (R-PROF-7), the product sandbox adapters (R-SAFE-6, R-SAFE-7, R-SAFE-8), and the localhost browser UI (R-UI-5). This slice implements pinning, export and import, and the starter templates. It does not add MCP or stdio protocol code. Phase 3 Q13 says this phase does not add protocol code. The sandbox adapters and the localhost browser UI stay out. ADR-0016 picks JSON-RPC 2.0 over stdio for modules that are not MCP tools. The MCP requirement stays in the PRD.
 - Exit test: the matching rows in the design docs. Escape tests pass before an adapter is called shipped (ADR-0008).
 - Carries closed: none of the sharing gate beyond what P3-8 and P3-9 already close.
 

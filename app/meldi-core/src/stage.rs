@@ -6,7 +6,6 @@
 //! The product file calls sit in the `meldi-store` adapter.
 
 use std::fs::File;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -442,7 +441,7 @@ fn stage_with(
     max_bytes: u64,
 ) -> Result<StagedCopy, StageError> {
     fs.ensure_dir(dir)?;
-    let mut source_file = source.file().try_clone().map_err(|_| StageError::Failed)?;
+    let source_file = source.file().try_clone().map_err(|_| StageError::Failed)?;
     let len = fs.source_len(&source_file)?;
     if len > max_bytes {
         return Err(StageError::TooLarge);
@@ -488,6 +487,7 @@ fn copy_from_start(source: &File, dest: &mut File, max_bytes: u64) -> Result<(),
     }
     #[cfg(unix)]
     {
+        use std::io::Write;
         use std::os::unix::fs::FileExt;
         let mut buf = [0u8; 8192];
         let mut offset = 0u64;

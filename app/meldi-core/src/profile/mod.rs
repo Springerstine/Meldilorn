@@ -3,13 +3,18 @@
 //! Profile save, diff, rollback, and copy.
 //! The codec sits behind a port. Callers do not parse JSON.
 
+mod bundle;
 mod codec;
+mod sha384;
 mod store;
+mod templates;
 
 use std::fmt;
 use std::path::{Component, Path};
 
+pub use bundle::{check_pin, export_profile, import_profile, pin_module, BundleError, ModulePin};
 pub use store::{PlainDiff, ProfileStore, Version};
+pub use templates::{instantiate, starter_templates, StarterTemplate};
 
 /// Labels for an outside edit at save. The order is fixed.
 pub fn save_conflict_labels() -> [&'static str; 3] {

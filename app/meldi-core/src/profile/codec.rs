@@ -138,7 +138,7 @@ fn exact_keys(fields: &[(String, JsonValue)], keys: &[&str]) -> Result<(), Codec
 }
 
 #[derive(Clone, PartialEq, Eq)]
-enum JsonValue {
+pub(crate) enum JsonValue {
     Null,
     Bool(bool),
     Number(String),
@@ -148,32 +148,32 @@ enum JsonValue {
 }
 
 impl JsonValue {
-    fn number_u64(value: u64) -> Self {
+    pub(crate) fn number_u64(value: u64) -> Self {
         Self::Number(value.to_string())
     }
 
-    fn object(&self) -> Result<&[(String, JsonValue)], CodecError> {
+    pub(crate) fn object(&self) -> Result<&[(String, JsonValue)], CodecError> {
         match self {
             Self::Object(fields) => Ok(fields),
             _ => Err(CodecError::Rejected),
         }
     }
 
-    fn array(&self) -> Result<&[JsonValue], CodecError> {
+    pub(crate) fn array(&self) -> Result<&[JsonValue], CodecError> {
         match self {
             Self::Array(items) => Ok(items),
             _ => Err(CodecError::Rejected),
         }
     }
 
-    fn string(&self) -> Result<&str, CodecError> {
+    pub(crate) fn string(&self) -> Result<&str, CodecError> {
         match self {
             Self::String(text) => Ok(text),
             _ => Err(CodecError::Rejected),
         }
     }
 
-    fn canonical_u64(&self) -> Result<u64, CodecError> {
+    pub(crate) fn canonical_u64(&self) -> Result<u64, CodecError> {
         let Self::Number(text) = self else {
             return Err(CodecError::Rejected);
         };
@@ -187,7 +187,7 @@ impl JsonValue {
     }
 }
 
-fn encode(value: &JsonValue) -> Vec<u8> {
+pub(crate) fn encode(value: &JsonValue) -> Vec<u8> {
     let mut out = Vec::new();
     write_value(&mut out, value);
     out
@@ -249,7 +249,7 @@ fn write_string(out: &mut Vec<u8>, text: &str) {
     out.push(b'"');
 }
 
-fn decode(bytes: &[u8]) -> Result<JsonValue, CodecError> {
+pub(crate) fn decode(bytes: &[u8]) -> Result<JsonValue, CodecError> {
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         return Err(CodecError::Rejected);
     }
