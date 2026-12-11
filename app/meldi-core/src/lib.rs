@@ -29,6 +29,7 @@ mod profile;
 mod safety;
 mod stage;
 mod stage_fs;
+mod ui;
 
 pub use grant::{Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest, OpenedGrant};
 pub use hold::{HoldError, PathHold, PathHoldPlan, SandboxTier};
@@ -47,6 +48,7 @@ pub use stage::{
     init_staging, owner_data_dir, stage_checked_fd, staging_dir, startup_sweep, StageError,
     StagedCopy,
 };
+pub use ui::{ProfileEditor, ProfileSummary, UiPort};
 
 #[cfg(test)]
 mod tests;

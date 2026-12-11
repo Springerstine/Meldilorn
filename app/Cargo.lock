@@ -2496,6 +2496,7 @@ name = "meldi-ui"
 version = "0.0.0"
 dependencies = [
  "leptos",
+ "meldi-core",
  "wasm-bindgen",
  "wasm-bindgen-futures",
 ]

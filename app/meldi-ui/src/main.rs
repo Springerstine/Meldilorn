@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+mod screen;
+
 #[cfg(target_arch = "wasm32")]
 mod bind;
 
@@ -9,6 +11,7 @@ mod bind;
 use leptos as _;
 
 fn main() {
+    let _page = screen::simple_markup(&screen::simple_screen(&PageProfiles));
     #[cfg(target_arch = "wasm32")]
     mount();
     #[cfg(not(target_arch = "wasm32"))]
@@ -27,6 +30,7 @@ fn App() -> impl leptos::prelude::IntoView {
     use leptos::prelude::*;
     use wasm_bindgen_futures::spawn_local;
 
+    let markup = screen::simple_markup(&screen::simple_screen(&PageProfiles));
     let (version, set_version) = signal(String::new());
     spawn_local(async move {
         let text = match app_version().await {
@@ -37,8 +41,31 @@ fn App() -> impl leptos::prelude::IntoView {
     });
     view! {
         <main>
+            <div id="simple-mode" inner_html=markup></div>
             <p id="version">{version}</p>
         </main>
+    }
+}
+
+struct PageProfiles;
+
+impl meldi_core::UiPort for PageProfiles {
+    fn profiles(&self) -> Vec<meldi_core::ProfileSummary> {
+        vec![meldi_core::ProfileSummary {
+            id: "home".to_string(),
+            name: "Home".to_string(),
+        }]
+    }
+
+    fn editor(&self) -> Option<meldi_core::ProfileEditor> {
+        Some(meldi_core::ProfileEditor {
+            id: "home".to_string(),
+            name: "Home".to_string(),
+            model_name: "local".to_string(),
+            tools: "read".to_string(),
+            memory_mode: "session".to_string(),
+            offline_only: true,
+        })
     }
 }
 
@@ -100,6 +127,21 @@ mod tests {
                 offenders.push(path.display().to_string());
             }
         }
+    }
+
+    #[test]
+    fn the_page_crate_does_not_pull_the_model_client_or_the_file_store() {
+        let cargo = include_str!("../Cargo.toml");
+        assert!(cargo.contains("meldi-core"));
+        assert!(!cargo.contains("meldi-local"));
+        assert!(!cargo.contains("meldi-store"));
+        assert!(!cargo.contains("ureq"));
+        assert!(!cargo.contains("rusqlite"));
+        assert!(!cargo.contains("rustls"));
+        let source = include_str!("screen.rs");
+        assert!(source.contains("UiPort"));
+        assert!(!source.contains("LocalClient"));
+        assert!(!source.contains("MemoryStore"));
     }
 
     #[test]

@@ -977,6 +977,7 @@ fn crate_sources_do_not_open_a_socket() {
         include_str!("safety.rs"),
         include_str!("stage.rs"),
         include_str!("stage_fs.rs"),
+        include_str!("ui.rs"),
     ];
     let banned = [
         "TcpListener",
