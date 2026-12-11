@@ -101,19 +101,53 @@ fn short_label(label: &str) -> bool {
 }
 
 fn char_allowed(ch: char) -> bool {
-    if matches!(
-        ch,
-        '\u{202A}'..='\u{202E}'
-            | '\u{2066}'..='\u{2069}'
-            | '\u{200B}'
-            | '\u{0085}'
-            | '\u{2028}'
-            | '\u{2029}'
-    ) {
-        return false;
-    }
-    !ch.is_control()
+    !(ch.is_control() || is_line_separator(ch) || is_format(ch))
 }
+
+fn is_line_separator(ch: char) -> bool {
+    matches!(ch, '\u{2028}' | '\u{2029}')
+}
+
+/// Unicode General Category Cf, Unicode 16.0.0.
+/// Source: https://www.unicode.org/Public/16.0.0/ucd/extracted/DerivedGeneralCategory.txt
+fn is_format(ch: char) -> bool {
+    let n = ch as u32;
+    FORMAT
+        .binary_search_by(|&(start, end)| {
+            if end < n {
+                std::cmp::Ordering::Less
+            } else if start > n {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
+}
+
+const FORMAT: &[(u32, u32)] = &[
+    (0x00AD, 0x00AD),
+    (0x0600, 0x0605),
+    (0x061C, 0x061C),
+    (0x06DD, 0x06DD),
+    (0x070F, 0x070F),
+    (0x0890, 0x0891),
+    (0x08E2, 0x08E2),
+    (0x180E, 0x180E),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x2064),
+    (0x2066, 0x206F),
+    (0xFEFF, 0xFEFF),
+    (0xFFF9, 0xFFFB),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x13430, 0x1343F),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0001, 0xE0001),
+    (0xE0020, 0xE007F),
+];
 
 /// The decision for one action. The names match `Rule`.
 #[derive(Clone, PartialEq, Eq)]
@@ -223,23 +257,34 @@ pub struct SafetyProfile {
 }
 
 impl SafetyProfile {
-    pub fn new(owner_id: &str) -> Self {
-        Self {
+    pub fn new(owner_id: &str) -> Result<Self, SafetyError> {
+        if !short_label(owner_id) {
+            return Err(SafetyError::BadLabel);
+        }
+        Ok(Self {
             owner_id: owner_id.to_string(),
             declared: BTreeSet::new(),
             files: BTreeSet::new(),
             secret_names: Vec::new(),
             weaker_override: false,
             runs: 0,
+        })
+    }
+
+    pub fn declare(&mut self, action: &str) -> Result<(), SafetyError> {
+        if !short_label(action) {
+            return Err(SafetyError::BadLabel);
         }
-    }
-
-    pub fn declare(&mut self, action: &str) {
         self.declared.insert(action.to_string());
+        Ok(())
     }
 
-    pub fn declare_file(&mut self, path: &str) {
+    pub fn declare_file(&mut self, path: &str) -> Result<(), SafetyError> {
+        if !short_label(path) {
+            return Err(SafetyError::BadLabel);
+        }
         self.files.insert(path.to_string());
+        Ok(())
     }
 
     pub fn set_weaker_override(&mut self, enabled: bool) {
@@ -342,10 +387,10 @@ mod tests {
     }
 
     fn fixture() -> (SafetyProfile, MemoryPolicy) {
-        let mut profile = SafetyProfile::new("owner-1");
-        profile.declare("read");
-        profile.declare("write");
-        profile.declare("delete");
+        let mut profile = SafetyProfile::new("owner-1").expect("owner");
+        profile.declare("read").expect("read");
+        profile.declare("write").expect("write");
+        profile.declare("delete").expect("delete");
         let mut policy = MemoryPolicy::new();
         policy.set_rule("read", Rule::Allow);
         policy.set_rule("write", Rule::Ask);
@@ -475,8 +520,8 @@ mod tests {
 
     #[test]
     fn no_matching_rule_denies_and_logs() {
-        let mut profile = SafetyProfile::new("owner-1");
-        profile.declare("read");
+        let mut profile = SafetyProfile::new("owner-1").expect("owner");
+        profile.declare("read").expect("read");
         let policy = MemoryPolicy::new();
         let mut audit = MemoryAudit::new();
         let decision = profile
@@ -491,7 +536,8 @@ mod tests {
 
     fn rejected_label(label: &str) {
         let (mut profile, mut policy) = fixture();
-        profile.declare(label);
+        assert_eq!(err_of(profile.declare(label)), SafetyError::BadLabel);
+        assert!(!profile.declared.contains(label));
         policy.set_rule(label, Rule::Allow);
         let mut audit = MemoryAudit::new();
         assert_eq!(
@@ -510,7 +556,7 @@ mod tests {
     fn a_label_stores_256_bytes_and_rejects_hidden_characters() {
         let long = "a".repeat(256);
         let (mut profile, mut policy) = fixture();
-        profile.declare(&long);
+        profile.declare(&long).expect("label");
         policy.set_rule(&long, Rule::Allow);
         let mut audit = MemoryAudit::new();
         profile
@@ -530,6 +576,14 @@ mod tests {
             "a\u{202E}b",
             "a\u{2066}b",
             "a\u{2069}b",
+            "a\u{200C}b",
+            "a\u{200D}b",
+            "a\u{200E}b",
+            "a\u{200F}b",
+            "a\u{061C}b",
+            "a\u{FEFF}b",
+            "a\u{2060}b",
+            "a\u{00AD}b",
         ] {
             rejected_label(label);
         }
@@ -539,7 +593,8 @@ mod tests {
     fn a_long_label_still_writes_a_deny_row() {
         let too_long = "a".repeat(257);
         let (mut profile, mut policy) = fixture();
-        profile.declare(&too_long);
+        assert_eq!(err_of(profile.declare(&too_long)), SafetyError::BadLabel);
+        assert!(!profile.declared.contains(&too_long));
         policy.set_rule(&too_long, Rule::Allow);
         let mut audit = MemoryAudit::new();
         assert_eq!(
@@ -557,7 +612,11 @@ mod tests {
     fn a_control_label_still_writes_a_deny_row() {
         let (mut profile, _) = fixture();
         let mut audit = MemoryAudit::new();
-        profile.declare_file("/tmp/a\nb");
+        assert_eq!(
+            err_of(profile.declare_file("/tmp/a\nb")),
+            SafetyError::BadLabel
+        );
+        assert!(!profile.files.contains("/tmp/a\nb"));
         assert_eq!(
             err_of(profile.check_file(&mut audit, "/tmp/a\nb")),
             SafetyError::BadLabel
@@ -571,8 +630,8 @@ mod tests {
     #[test]
     fn the_audit_row_uses_the_profile_owner_id() {
         for owner in ["owner-1", "owner-9"] {
-            let mut profile = SafetyProfile::new(owner);
-            profile.declare("read");
+            let mut profile = SafetyProfile::new(owner).expect("owner");
+            profile.declare("read").expect("read");
             let mut policy = MemoryPolicy::new();
             policy.set_rule("read", Rule::Allow);
             let mut audit = MemoryAudit::new();
@@ -625,7 +684,7 @@ mod tests {
     fn a_weaker_override_still_denies_a_file_outside_the_manifest() {
         let (mut profile, _) = fixture();
         let mut audit = MemoryAudit::new();
-        profile.declare_file("/granted/ok.txt");
+        profile.declare_file("/granted/ok.txt").expect("file");
         profile.set_weaker_override(true);
         let err = err_of(profile.check_file(&mut audit, "/other/secret.txt"));
         assert_eq!(err, SafetyError::NotDeclared);
@@ -648,5 +707,46 @@ mod tests {
         assert_eq!(policy.rule("delete"), Some(Rule::Deny));
         assert_eq!(profile.runs(), 0);
         assert_eq!(audit.rows()[0].outcome(), Outcome::Deny);
+    }
+
+    #[test]
+    fn owner_id_uses_the_label_filter_and_the_length_cap() {
+        assert_eq!(err_of(SafetyProfile::new("own\ner")), SafetyError::BadLabel);
+        assert_eq!(
+            err_of(SafetyProfile::new("a\u{200C}b")),
+            SafetyError::BadLabel
+        );
+        assert_eq!(
+            err_of(SafetyProfile::new(&"a".repeat(257))),
+            SafetyError::BadLabel
+        );
+        let profile = SafetyProfile::new(&"a".repeat(256)).expect("cap");
+        assert_eq!(profile.owner_id, "a".repeat(256));
+    }
+
+    #[test]
+    fn a_bad_label_never_becomes_a_stored_rule() {
+        let mut profile = SafetyProfile::new("owner-1").expect("owner");
+        assert_eq!(err_of(profile.declare("read\n")), SafetyError::BadLabel);
+        assert!(!profile.declared.contains("read\n"));
+        assert_eq!(
+            err_of(profile.declare_file("/tmp/a\u{200D}b")),
+            SafetyError::BadLabel
+        );
+        assert!(!profile.files.contains("/tmp/a\u{200D}b"));
+        profile.declare("read").expect("read");
+        assert!(profile.declared.contains("read"));
+    }
+
+    #[test]
+    fn a_failed_placeholder_append_is_audit_failed() {
+        let mut profile = SafetyProfile::new("owner-1").expect("owner");
+        let policy = MemoryPolicy::new();
+        let mut audit = FailingAudit;
+        assert_eq!(
+            err_of(profile.check(&policy, &mut audit, "read\n", "read")),
+            SafetyError::AuditFailed
+        );
+        assert_eq!(profile.runs(), 0);
     }
 }
