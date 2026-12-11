@@ -15,12 +15,32 @@ fn main() {
     if let Err(err) = meldi_core::init_staging(&staging) {
         fail_startup(&err);
     }
+    composition_root();
     #[cfg(feature = "shell")]
     run_shell();
     #[cfg(not(feature = "shell"))]
     {
         println!("{}", app_version());
     }
+}
+
+/// Composition root. The shell builds the adapters. The page does not.
+/// Startup names the constructors. It does not open a model socket.
+/// It does not open memory files. A later slice calls them for a run.
+fn composition_root() {
+    let _model = model_client as fn() -> meldi_local::LocalClient;
+    let _memory = memory_store
+        as fn(&std::path::Path) -> Result<meldi_core::MemoryStore, meldi_core::MemoryError>;
+}
+
+fn model_client() -> meldi_local::LocalClient {
+    meldi_local::LocalClient::new()
+}
+
+fn memory_store(
+    root: &std::path::Path,
+) -> Result<meldi_core::MemoryStore, meldi_core::MemoryError> {
+    meldi_store::open(root)
 }
 
 fn fail_startup(err: &meldi_core::StageError) -> ! {
@@ -39,6 +59,19 @@ fn run_shell() {
 #[cfg(test)]
 mod tests {
     use super::app_version;
+
+    #[test]
+    fn the_shell_wires_the_adapters() {
+        let _client = super::model_client();
+        let _open = super::memory_store;
+        super::composition_root();
+        let cargo = include_str!("../Cargo.toml");
+        assert!(cargo.contains("meldi-local"));
+        assert!(cargo.contains("meldi-store"));
+        let ui = include_str!("../../meldi-ui/Cargo.toml");
+        assert!(!ui.contains("meldi-local"));
+        assert!(!ui.contains("meldi-store"));
+    }
 
     #[test]
     fn version_matches_the_package() {

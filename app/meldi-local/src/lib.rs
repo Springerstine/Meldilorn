@@ -4,64 +4,18 @@
 //! The host must be `127.0.0.1` or `::1`.
 //! `new` does not open a socket.
 //! TLS 1.3 uses rustls. The only key exchange is X25519MLKEM768.
-//! This module does not sign. It does not name a weight file.
+//! The only cipher suite is TLS13_AES_256_GCM_SHA384.
+//! This crate does not sign. It does not name a weight file.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustls::crypto::aws_lc_rs::cipher_suite::{
-    TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256,
-};
+use rustls::crypto::aws_lc_rs::cipher_suite::TLS13_AES_256_GCM_SHA384;
 use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768;
 use rustls::crypto::CryptoProvider;
 
-/// Ollama or llama.cpp. Sources: https://ollama.com/ and https://github.com/ggml-org/llama.cpp
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LocalKind {
-    Ollama,
-    LlamaCpp,
-}
-
-/// One local call. `fallback_model` is set only when the profile names one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LocalTarget<'a> {
-    pub base: &'a str,
-    pub kind: LocalKind,
-    pub model: &'a str,
-    pub fallback_model: Option<&'a str>,
-    pub prompt: &'a str,
-}
-
-/// The text from the local server.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocalAnswer {
-    pub text: String,
-    pub used_fallback: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClientError {
-    HostBlocked,
-    Unreachable,
-    TlsFailed,
-    BodyTooLarge,
-    BodyLimit,
-    TlsRootsMissing,
-}
-
-impl std::fmt::Display for ClientError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ClientError::HostBlocked => f.write_str("the host is not loopback"),
-            ClientError::Unreachable => f.write_str("the model is unreachable"),
-            ClientError::TlsFailed => f.write_str("tls negotiation failed"),
-            ClientError::BodyTooLarge => f.write_str("the response is too large"),
-            ClientError::BodyLimit => f.write_str("the body cap is above 16 MiB"),
-            ClientError::TlsRootsMissing => f.write_str("tls roots are not configured"),
-        }
-    }
-}
+pub use meldi_core::{ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget};
 
 /// Default response cap. 16 MiB.
 const DEFAULT_BODY_LIMIT: u64 = 16 * 1024 * 1024;
@@ -89,9 +43,14 @@ impl LocalClient {
         Ok(Self::build(limit, Duration::from_secs(2), Vec::new()))
     }
 
-    /// Sets the request budget. The default is 2 seconds. `new` does not open a socket.
-    pub fn with_timeout(timeout: Duration) -> Self {
-        Self::build(DEFAULT_BODY_LIMIT, timeout, Vec::new())
+    /// Sets the request budget. The default is 2 seconds.
+    /// The budget must be above zero and at most 2 seconds.
+    /// `new` does not open a socket.
+    pub fn with_timeout(timeout: Duration) -> Result<Self, ClientError> {
+        if timeout.is_zero() || timeout > Duration::from_secs(2) {
+            return Err(ClientError::TimeoutBound);
+        }
+        Ok(Self::build(DEFAULT_BODY_LIMIT, timeout, Vec::new()))
     }
 
     /// Trusts these PEM certificates for a local TLS model server.
@@ -104,7 +63,7 @@ impl LocalClient {
         let mut roots = Vec::new();
         for pem in certs {
             let cert = ureq::tls::Certificate::from_pem(pem.as_ref())
-                .map_err(|_| ClientError::TlsRootsMissing)?;
+                .map_err(|_| ClientError::TlsRootsInvalid)?;
             roots.push(cert);
         }
         if roots.is_empty() {
@@ -195,6 +154,12 @@ impl LocalClient {
     }
 }
 
+impl LocalModelPort for LocalClient {
+    fn complete(&self, target: &LocalTarget<'_>) -> Result<LocalAnswer, ClientError> {
+        LocalClient::complete(self, target)
+    }
+}
+
 impl Default for LocalClient {
     fn default() -> Self {
         Self::new()
@@ -216,32 +181,30 @@ fn map_error(err: ureq::Error, https: bool) -> ClientError {
 
 fn local_provider() -> CryptoProvider {
     CryptoProvider {
-        cipher_suites: vec![TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256],
+        cipher_suites: vec![TLS13_AES_256_GCM_SHA384],
         kx_groups: vec![X25519MLKEM768],
         ..default_provider()
     }
 }
 
 pub(crate) fn host_is_loopback(url: &str) -> bool {
-    let Some(rest) = url
-        .strip_prefix("http://")
-        .or_else(|| url.strip_prefix("https://"))
-    else {
-        return false;
-    };
-    let hostport = rest.split('/').next().unwrap_or("");
-    if hostport.is_empty() || hostport.contains('@') {
+    if url.contains('\\') || url.contains('@') || url.contains('?') || url.contains('#') {
         return false;
     }
-    let host = if let Some(inner) = hostport.strip_prefix('[') {
-        let Some((host, _)) = inner.split_once(']') else {
-            return false;
-        };
-        host
-    } else {
-        hostport.split(':').next().unwrap_or("")
+    let Ok(uri) = ureq::http::Uri::try_from(url) else {
+        return false;
     };
-    host == "127.0.0.1" || host == "::1"
+    if uri.query().is_some() {
+        return false;
+    }
+    match uri.scheme_str() {
+        Some("http") | Some("https") => {}
+        _ => return false,
+    }
+    if uri.port_u16().is_none() {
+        return false;
+    }
+    matches!(uri.host(), Some("127.0.0.1") | Some("::1") | Some("[::1]"))
 }
 
 fn endpoint(base: &str, kind: LocalKind) -> String {
@@ -282,7 +245,9 @@ fn json_string(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{host_is_loopback, ClientError, LocalClient, LocalKind, LocalTarget};
+    use super::{
+        host_is_loopback, ClientError, LocalClient, LocalKind, LocalModelPort, LocalTarget,
+    };
     use rustls::CipherSuite;
     use rustls::NamedGroup;
 
@@ -327,23 +292,80 @@ mod tests {
     }
 
     #[test]
+    fn the_client_is_the_model_port() {
+        fn assert_port<T: LocalModelPort>(_: &T) {}
+        assert_port(&LocalClient::new());
+    }
+
+    #[test]
     fn the_provider_offers_only_x25519mlkem768_and_tls_1_3() {
         let client = LocalClient::new();
         let provider = client.provider();
         assert_eq!(provider.kx_groups.len(), 1);
         assert_eq!(provider.kx_groups[0].name(), NamedGroup::X25519MLKEM768);
-        assert_eq!(provider.cipher_suites.len(), 2);
-        let suites: Vec<CipherSuite> = provider
-            .cipher_suites
-            .iter()
-            .map(|suite| suite.suite())
-            .collect();
-        assert!(suites.contains(&CipherSuite::TLS13_AES_256_GCM_SHA384));
-        assert!(suites.contains(&CipherSuite::TLS13_CHACHA20_POLY1305_SHA256));
-        assert!(provider
-            .cipher_suites
-            .iter()
-            .all(|suite| suite.tls13().is_some()));
+        assert_eq!(provider.cipher_suites.len(), 1);
+        assert_eq!(
+            provider.cipher_suites[0].suite(),
+            CipherSuite::TLS13_AES_256_GCM_SHA384
+        );
+        assert!(provider.cipher_suites[0].tls13().is_some());
+    }
+
+    #[test]
+    fn loopback_urls_use_http_uri_and_a_numeric_port() {
+        assert!(host_is_loopback("http://127.0.0.1:9/api/generate"));
+        assert!(host_is_loopback("https://[::1]:9/v1/chat/completions"));
+        assert!(!host_is_loopback("https://[::1]/v1/chat/completions"));
+        assert!(!host_is_loopback("http://127.0.0.1:abc/"));
+        assert!(!host_is_loopback("http://127.0.0.1:9/api?x=1"));
+        assert!(!host_is_loopback("http://127.0.0.1:9/api#frag"));
+        assert!(!host_is_loopback("http://127.0.0.1:9/a\\b"));
+        assert!(!host_is_loopback("http://localhost:9/"));
+        assert!(!host_is_loopback("http://user@127.0.0.1:9/"));
+    }
+
+    #[test]
+    fn a_bad_pem_is_not_a_missing_root() {
+        match LocalClient::new().with_tls_roots([b"not-a-certificate".as_slice()]) {
+            Err(ClientError::TlsRootsInvalid) => {}
+            Err(err) => panic!("{err}"),
+            Ok(_) => panic!("accepted"),
+        }
+        match LocalClient::new().with_tls_roots(std::iter::empty::<Vec<u8>>()) {
+            Err(ClientError::TlsRootsMissing) => {}
+            Err(err) => panic!("{err}"),
+            Ok(_) => panic!("accepted"),
+        }
+    }
+
+    #[test]
+    fn with_timeout_stays_inside_two_seconds() {
+        assert!(LocalClient::with_timeout(std::time::Duration::from_millis(200)).is_ok());
+        assert!(LocalClient::with_timeout(std::time::Duration::from_secs(2)).is_ok());
+        match LocalClient::with_timeout(std::time::Duration::ZERO) {
+            Err(ClientError::TimeoutBound) => {}
+            Err(err) => panic!("{err}"),
+            Ok(_) => panic!("accepted"),
+        }
+        match LocalClient::with_timeout(std::time::Duration::from_secs(3)) {
+            Err(ClientError::TimeoutBound) => {}
+            Err(err) => panic!("{err}"),
+            Ok(_) => panic!("accepted"),
+        }
+    }
+
+    #[test]
+    fn ureq_requires_at_least_3_6_0() {
+        let cargo = include_str!("../Cargo.toml");
+        assert!(cargo.contains(">=3.6.0, <4"));
+    }
+
+    #[test]
+    fn the_design_records_classical_cert_checks() {
+        let design = include_str!("../../../docs/changes/local-model-clients/design.md");
+        assert!(design.contains(
+            "rustls TLS certificate signature verification stays classical (ECDSA, RSA, or Ed25519)"
+        ));
     }
 
     #[test]
@@ -360,7 +382,7 @@ mod tests {
     #[test]
     fn only_loopback_hosts_are_allowed() {
         assert!(host_is_loopback("http://127.0.0.1:9/api/generate"));
-        assert!(host_is_loopback("https://[::1]/v1/chat/completions"));
+        assert!(host_is_loopback("https://[::1]:9/v1/chat/completions"));
         assert!(!host_is_loopback("http://localhost/"));
         assert!(!host_is_loopback("http://example.com/"));
         assert!(!host_is_loopback("http://8.8.8.8/"));

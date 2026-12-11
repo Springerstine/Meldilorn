@@ -3,7 +3,7 @@
 # meldi-core is the first kernel crate. It takes no Tauri dependency. Spikes stay apart.
 [workspace]
 resolver = "2"
-members = ["meldi-core", "meldi-ui", "meldi-shell"]
+members = ["meldi-core", "meldi-local", "meldi-store", "meldi-ui", "meldi-shell"]
 
 [workspace.package]
 edition = "2021"

@@ -112,6 +112,7 @@ impl StageFs for StdStageFs {
         fresh_id()
     }
 
+    #[cfg(target_os = "linux")]
     fn runtime_base_ok(&self, path: &Path) -> bool {
         let Ok(meta) = fs::symlink_metadata(path) else {
             return false;
@@ -188,10 +189,5 @@ fn current_euid() -> Option<u32> {
         let _real = parts.next()?;
         return parts.next()?.parse().ok();
     }
-    None
-}
-
-#[cfg(not(target_os = "linux"))]
-fn current_euid() -> Option<u32> {
     None
 }

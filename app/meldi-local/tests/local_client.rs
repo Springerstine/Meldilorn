@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use meldi_core::{ClientError, LocalClient, LocalKind, LocalTarget};
+use meldi_local::{ClientError, LocalClient, LocalKind, LocalTarget};
 
 fn read_request(sock: &mut TcpStream) -> String {
     let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
@@ -226,6 +226,7 @@ fn https_timeout_runs_the_fallback() {
         }
     });
     let client = LocalClient::with_timeout(Duration::from_millis(200))
+        .expect("budget")
         .with_tls_roots([any_root_pem()])
         .expect("roots");
     let err = client
@@ -354,7 +355,7 @@ fn https_without_roots_fails_before_a_socket() {
 #[test]
 fn a_loopback_tls_handshake_negotiates_x25519mlkem768() {
     let (ca_pem, cert_der, key_der) = mint_loopback_cert();
-    let (port, group) = pq_server(cert_der, key_der, true);
+    let (port, group, _hits) = pq_server(cert_der, key_der, true);
     let client = LocalClient::new().with_tls_roots([ca_pem]).expect("roots");
     let answer = client
         .complete(&LocalTarget {
@@ -374,7 +375,7 @@ fn a_loopback_tls_handshake_negotiates_x25519mlkem768() {
 #[test]
 fn a_classical_group_is_rejected() {
     let (ca_pem, cert_der, key_der) = mint_loopback_cert();
-    let (port, _group) = pq_server(cert_der, key_der, false);
+    let (port, _group, hits) = pq_server(cert_der, key_der, false);
     let client = LocalClient::new().with_tls_roots([ca_pem]).expect("roots");
     let err = client
         .complete(&LocalTarget {
@@ -386,6 +387,7 @@ fn a_classical_group_is_rejected() {
         })
         .expect_err("classical");
     assert_eq!(err, ClientError::TlsFailed);
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
 }
 
 fn pq_server(
@@ -395,6 +397,7 @@ fn pq_server(
 ) -> (
     u16,
     std::sync::mpsc::Receiver<(rustls::ProtocolVersion, rustls::NamedGroup)>,
+    Arc<AtomicUsize>,
 ) {
     use rustls::crypto::aws_lc_rs::cipher_suite::{
         TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256,
@@ -426,11 +429,14 @@ fn pq_server(
         .expect("cert");
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits2 = Arc::clone(&hits);
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let Ok((mut sock, _)) = listener.accept() else {
             return;
         };
+        hits2.fetch_add(1, Ordering::SeqCst);
         let mut conn = ServerConnection::new(Arc::new(server_cfg)).expect("server");
         if conn.complete_io(&mut sock).is_err() {
             return;
@@ -458,7 +464,7 @@ fn pq_server(
         );
         let _ = tls.write_all(resp.as_bytes());
     });
-    (port, rx)
+    (port, rx, hits)
 }
 
 struct EnvGuard {

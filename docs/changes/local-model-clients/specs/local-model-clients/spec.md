@@ -21,7 +21,7 @@ WHEN the profile uses a local model, THE SYSTEM SHALL send one HTTP request to a
 
 ### Requirement: Other hosts are blocked
 
-WHEN the host is not `127.0.0.1` or `::1`, THE SYSTEM SHALL fail closed. THE SYSTEM SHALL NOT call that host.
+WHEN the host is not `127.0.0.1` or `::1`, THE SYSTEM SHALL fail closed. THE SYSTEM SHALL NOT call that host. THE SYSTEM SHALL parse the URL with `http::Uri`. THE SYSTEM SHALL require a numeric port. THE SYSTEM SHALL reject a query, a fragment, and a backslash.
 
 #### Scenario: Blocked host
 
@@ -29,6 +29,8 @@ WHEN the host is not `127.0.0.1` or `::1`, THE SYSTEM SHALL fail closed. THE SYS
 - THEN `only_loopback_hosts_are_allowed` passes
 - AND the result is `HostBlocked`
 - AND the error text does not contain the host
+- WHEN the URL has a query, a fragment, a backslash, or no numeric port
+- THEN `loopback_urls_use_http_uri_and_a_numeric_port` passes
 
 ### Requirement: A missing fallback follows R-MDL-6
 
@@ -51,7 +53,7 @@ WHEN a model is unreachable, THE SYSTEM SHALL show an error. THE SYSTEM SHALL us
 
 ### Requirement: TLS is post-quantum only
 
-Loopback may use plain http. WHEN the client opens TLS, THE SYSTEM SHALL use TLS 1.3 only. THE SYSTEM SHALL offer only `X25519MLKEM768` (IANA `0x11EC`, RFC 10024, https://www.rfc-editor.org/rfc/rfc10024). THE SYSTEM SHALL offer AES-256-GCM and ChaCha20-Poly1305 only. Any TLS connection is post-quantum only. WHEN the server cannot negotiate that group, THE SYSTEM SHALL fail closed. THE SYSTEM SHALL NOT fall back to a classical group.
+Loopback may use plain http. WHEN the client opens TLS, THE SYSTEM SHALL use TLS 1.3 only. THE SYSTEM SHALL offer only `X25519MLKEM768` (IANA `0x11EC`, RFC 10024, https://www.rfc-editor.org/rfc/rfc10024). THE SYSTEM SHALL offer `TLS13_AES_256_GCM_SHA384` only. Any TLS connection is post-quantum only. WHEN the server cannot negotiate that group, THE SYSTEM SHALL fail closed. THE SYSTEM SHALL NOT fall back to a classical group.
 
 #### Scenario: Provider
 
@@ -59,7 +61,8 @@ Loopback may use plain http. WHEN the client opens TLS, THE SYSTEM SHALL use TLS
 - THEN `the_provider_offers_only_x25519mlkem768_and_tls_1_3` passes
 - AND the key exchange list has one group
 - AND that group is `X25519MLKEM768`
-- AND each cipher suite is TLS 1.3
+- AND the cipher suite list has one suite
+- AND that suite is `TLS13_AES_256_GCM_SHA384`
 
 ### Requirement: Startup stays offline
 
@@ -82,6 +85,9 @@ WHEN the caller uses https, THE SYSTEM SHALL trust only the PEM roots the caller
 - AND the client has no roots
 - THEN `https_without_roots_fails_before_a_socket` passes
 - AND the listener accepts no connection
+- WHEN the PEM is not a certificate
+- THEN `a_bad_pem_is_not_a_missing_root` passes
+- AND the result is `TlsRootsInvalid`
 
 #### Scenario: Loopback handshake
 
@@ -96,6 +102,7 @@ WHEN the caller uses https, THE SYSTEM SHALL trust only the PEM roots the caller
 - WHEN the server offers only X25519
 - THEN `a_classical_group_is_rejected` passes
 - AND the result is `TlsFailed`
+- AND the server accepts one connection
 
 ### Requirement: The body cap and the redirect rules
 

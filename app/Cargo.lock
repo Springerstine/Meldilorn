@@ -2460,9 +2460,13 @@ dependencies = [
 [[package]]
 name = "meldi-core"
 version = "0.0.0"
+
+[[package]]
+name = "meldi-local"
+version = "0.0.0"
 dependencies = [
+ "meldi-core",
  "rcgen",
- "rusqlite",
  "rustls",
  "ureq",
 ]
@@ -2472,9 +2476,19 @@ name = "meldi-shell"
 version = "0.0.0"
 dependencies = [
  "meldi-core",
+ "meldi-local",
+ "meldi-store",
  "serde_json",
  "tauri",
  "tauri-build",
+]
+
+[[package]]
+name = "meldi-store"
+version = "0.0.0"
+dependencies = [
+ "meldi-core",
+ "rusqlite",
 ]
 
 [[package]]
@@ -2482,6 +2496,7 @@ name = "meldi-ui"
 version = "0.0.0"
 dependencies = [
  "leptos",
+ "meldi-core",
  "wasm-bindgen",
  "wasm-bindgen-futures",
 ]

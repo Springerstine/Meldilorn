@@ -6,17 +6,7 @@ edition.workspace = true
 license = "Apache-2.0 OR MIT"
 publish.workspace = true
 rust-version.workspace = true
-description = "Meldilorn core. It checks one read grant, opens one granted host file, stores profiles, stores memory, and calls a local model on loopback. The container tier emits no mount."
-
-[dependencies]
-# SQLite is the product memory store (ADR-0012). The workspace has no SQLite crate.
-# `bundled` compiles the SQLite C library. This crate does not depend on `libc` directly.
-rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
-rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
-ureq = { version = "3", default-features = false, features = ["rustls-no-provider"] }
+description = "Meldilorn core. It checks one read grant, opens one granted host file, and keeps the profile and memory ports. The container tier emits no mount."
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-rcgen = { version = "0.14.12", default-features = false, features = ["pem", "aws_lc_rs"] }
