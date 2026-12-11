@@ -24,6 +24,7 @@ use std::fs::File;
 use std::fs::{self, Metadata, OpenOptions};
 #[cfg(unix)]
 use std::io::ErrorKind;
+#[cfg(any(unix, test))]
 use std::path::Path;
 #[cfg(unix)]
 use std::path::{Component, PathBuf};
@@ -124,7 +125,7 @@ pub(crate) fn open_granted_host(approved: &str) -> Result<OpenedHost, CoreError>
     #[cfg(not(unix))]
     {
         let _ = approved;
-        return Err(CoreError::HostPlatformUnsupported);
+        Err(CoreError::HostPlatformUnsupported)
     }
     #[cfg(unix)]
     {
@@ -223,6 +224,7 @@ fn walk_components(path: &Path) -> Result<Walked, CoreError> {
 /// The compare is textual. `/a/bc` does not start with `/a/b`.
 /// The root is not a granted file.
 /// A case-only mismatch fails closed.
+#[cfg(unix)]
 pub(crate) fn canonical_matches(canonical: &Path, walked: &Path, grant_root: &Path) -> bool {
     canonical.starts_with(grant_root) && canonical != grant_root && canonical == walked
 }
@@ -260,12 +262,8 @@ fn extra_link(meta: &Metadata) -> bool {
     meta.nlink() > 1
 }
 
+#[cfg(any(unix, test))]
 pub(crate) fn open_read_only(path: &Path) -> Result<File, CoreError> {
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        return Err(CoreError::HostPlatformUnsupported);
-    }
     #[cfg(unix)]
     {
         let mut options = OpenOptions::new();
@@ -273,6 +271,11 @@ pub(crate) fn open_read_only(path: &Path) -> Result<File, CoreError> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(open_flags());
         options.open(path).map_err(io_error)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Err(CoreError::HostPlatformUnsupported)
     }
 }
 

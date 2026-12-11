@@ -55,6 +55,7 @@ pub(crate) trait StageFs {
     fn private_mode(&self, path: &Path) -> Result<(), StageError>;
     fn new_name(&self) -> Result<String, StageError>;
     fn new_id(&self) -> Result<String, StageError>;
+    #[cfg(target_os = "linux")]
     fn runtime_base_ok(&self, path: &Path) -> bool;
 }
 
@@ -262,6 +263,9 @@ fn reap(fs: &dyn StageFs, item: Reaped) -> Result<(), StageError> {
     }
     fs.remove(&item.dir.join("lock"))?;
     fs.remove_dir(&item.dir)?;
+    // Close the lock file before the directory goes away.
+    // On wasm the file stub does not implement Drop.
+    #[cfg_attr(target_arch = "wasm32", allow(clippy::drop_non_drop))]
     drop(item.lock);
     Ok(())
 }
