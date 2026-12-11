@@ -7,6 +7,7 @@
 
 mod host_fs;
 mod owner_id;
+mod share_file;
 mod sqlite;
 
 #[cfg(test)]
@@ -15,6 +16,8 @@ mod tests;
 use std::path::Path;
 
 use meldi_core::{MemoryError, MemoryStore};
+
+pub use share_file::{load_share_gate, load_share_state, save_share_state};
 
 pub fn open(root: &Path) -> Result<MemoryStore, MemoryError> {
     let owner_id = owner_id::load_owner_id(root)?;

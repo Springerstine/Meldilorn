@@ -97,6 +97,11 @@ impl AuditRow {
     pub fn trust_revoke(owner_id: &str) -> Self {
         Self::from_profile(owner_id, Outcome::Allow, "trust-revoke")
     }
+
+    /// One sharing row. The label is a fixed static string. It holds no raw text.
+    pub fn share_event(owner_id: &str, outcome: Outcome, label: &'static str) -> Self {
+        Self::from_profile(owner_id, outcome, label)
+    }
 }
 
 fn short_label(label: &str) -> bool {
@@ -120,6 +125,10 @@ fn is_line_separator(ch: char) -> bool {
 
 /// Unicode General Category Cf, Unicode 16.0.0.
 /// Source: https://www.unicode.org/Public/16.0.0/ucd/extracted/DerivedGeneralCategory.txt
+pub(crate) fn is_unicode_format(ch: char) -> bool {
+    is_format(ch)
+}
+
 fn is_format(ch: char) -> bool {
     let n = ch as u32;
     FORMAT
