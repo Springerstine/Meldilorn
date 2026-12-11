@@ -51,8 +51,8 @@ pub use share::{
     TURN_SHARING_BACK_ON,
 };
 pub use stage::{
-    init_staging, owner_data_dir, stage_checked_fd, staging_dir, startup_sweep, StageError,
-    StagedCopy,
+    init_staging, init_with, owner_data_dir, stage_checked_fd, stage_with_port, staged_mount_plan,
+    staging_dir, startup_sweep, sweep_with_port, NodeKind, StageError, StageFs, StagedCopy,
 };
 pub use trust::{
     parse_envelope, parse_keyset, parse_revocation_ids, signed_message, EnvelopeKind,
@@ -60,7 +60,9 @@ pub use trust::{
     DIGEST_LEN, ENVELOPE_LEN, KEY_ID_LEN,
 };
 pub use ui::{ProfileEditor, ProfileSummary, UiPort};
-pub use workflow::{visible_diff, DiffRow, VisibleDiff, WorkflowDeny, WorkflowGraph, WorkflowNode};
+pub use workflow::{
+    visible_diff, DiffRow, VisibleDiff, WorkflowDeny, WorkflowGate, WorkflowGraph, WorkflowNode,
+};
 
 #[cfg(test)]
 mod tests;

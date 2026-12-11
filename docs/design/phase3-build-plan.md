@@ -213,12 +213,13 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 
 This section is its own later slice. It is not part of the profile store. It is not part of memory modes.
 
-- Status: ACCEPTED by ADR-0019. This plan does not build the slice.
+- Status: ACCEPTED by ADR-0019. This slice builds the private copy and the staged mount plan.
 - Scope: a private staging directory with owner-only permissions. The core copies bytes from the checked source fd. The staged file has its own protection. The slice sets a size limit and fails closed above that limit. Drop deletes the staged file on a normal return and on unwind. SIGTERM, SIGKILL, abort, and `process::exit` leave the file until the next startup sweep. A source edit after the copy is not in the staged file. Any failed check emits no mount (Option D).
 - ADR-0019 accepts Option A with Option D. Zachary approved the long-term recommendation; that recommendation is A + D (Dec 10, 2026, 2:24 PM CT). Option C stays deferred. It may return as a Linux-only add-on outside `meldi-core`. `meldi-core` keeps `forbid(unsafe_code)`.
 - This slice adds no crypto. It adds no endpoint. It adds no listener.
-- Exit test: a later change folder proves the mount. P3-1 / PR3-3 stays open until this slice proves the mount.
-- Carries closed: none of P3-1 / PR3-3 in this plan.
+- Exit test: a staged file that passes every check has a read-only mount plan. A failed check has no plan. A later source edit is not in the staged file.
+- P3-1 / PR3-3 stays open until a live container run mounts the staged file. P3-14 proves the staged copy and the mount plan. It does not prove a live container mount.
+- Carries closed: none of the live container mount.
 
 ## Phase 3 answers (2026-12-05)
 

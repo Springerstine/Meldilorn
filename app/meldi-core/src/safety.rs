@@ -102,6 +102,11 @@ impl AuditRow {
     pub fn share_event(owner_id: &str, outcome: Outcome, label: &'static str) -> Self {
         Self::from_profile(owner_id, outcome, label)
     }
+
+    /// One workflow row. The label is a fixed static string.
+    pub fn workflow_event(owner_id: &str, outcome: Outcome, label: &'static str) -> Self {
+        Self::from_profile(owner_id, outcome, label)
+    }
 }
 
 fn short_label(label: &str) -> bool {

@@ -2,7 +2,8 @@
 
 //! Private staging copy. This module is the domain.
 //! It reads a checked grant and decides the copy, the limit, and the sweep.
-//! File calls sit in `stage_fs`. This module emits no mount.
+//! A passed check returns a read-only mount plan. A failed check returns no plan.
+//! The product file calls sit in the `meldi-store` adapter.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -10,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::grant::OpenedGrant;
-use crate::stage_fs::{try_lock_file, unlink_staged, StdStageFs};
+use crate::stage_fs::{unlink_staged, StdStageFs};
 
 /// A staging check failed, or the copy is above the caller limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,7 +34,7 @@ impl std::fmt::Display for StageError {
 
 impl std::error::Error for StageError {}
 
-pub(crate) enum NodeKind {
+pub enum NodeKind {
     Missing,
     Symlink,
     Directory,
@@ -41,7 +42,7 @@ pub(crate) enum NodeKind {
     Other,
 }
 
-pub(crate) trait StageFs {
+pub trait StageFs {
     fn kind(&self, path: &Path) -> Result<NodeKind, StageError>;
     fn list(&self, dir: &Path) -> Result<Vec<PathBuf>, StageError>;
     fn remove(&self, path: &Path) -> Result<(), StageError>;
@@ -55,6 +56,7 @@ pub(crate) trait StageFs {
     fn private_mode(&self, path: &Path) -> Result<(), StageError>;
     fn new_name(&self) -> Result<String, StageError>;
     fn new_id(&self) -> Result<String, StageError>;
+    fn try_lock(&self, path: &Path) -> Result<Option<File>, StageError>;
     #[cfg(target_os = "linux")]
     fn runtime_base_ok(&self, path: &Path) -> bool;
 }
@@ -193,6 +195,90 @@ pub fn stage_checked_fd(
     stage_with(&StdStageFs, source, dir, max_bytes)
 }
 
+/// Copy through the host adapter. The shell passes the store adapter.
+pub fn stage_with_port(
+    fs: &dyn StageFs,
+    source: &OpenedGrant,
+    dir: &Path,
+    max_bytes: u64,
+) -> Result<StagedCopy, StageError> {
+    stage_with(fs, source, dir, max_bytes)
+}
+
+/// Create the directory and sweep through the host adapter.
+pub fn init_with(fs: &dyn StageFs, dir: &Path) -> Result<(), StageError> {
+    fs.ensure_dir(dir)?;
+    sweep_with(fs, dir)
+}
+
+/// Sweep through the host adapter.
+pub fn sweep_with_port(fs: &dyn StageFs, dir: &Path) -> Result<(), StageError> {
+    sweep_with(fs, dir)
+}
+
+/// A read-only mount plan for a staged file that still passes every check.
+/// A failed check returns an error and no plan.
+pub fn staged_mount_plan(
+    staged: &StagedCopy,
+    guest: &str,
+) -> Result<crate::hold::PathHoldPlan, StageError> {
+    file_protected(staged.path())?;
+    let host = staged.path().to_str().ok_or(StageError::Failed)?;
+    crate::hold::plan_staged_mount(host, guest).map_err(|_| StageError::Failed)
+}
+
+fn file_protected(path: &Path) -> Result<(), StageError> {
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Err(StageError::Failed)
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let file = crate::owner_fs::open_nofollow(path).map_err(|_| StageError::Failed)?;
+        let meta = file.metadata().map_err(|_| StageError::Failed)?;
+        if meta.file_type().is_symlink() || !meta.is_file() || !crate::owner_fs::single_link(&meta)
+        {
+            return Err(StageError::Failed);
+        }
+        let mode = meta.permissions().mode() & 0o777;
+        if mode != 0o600 && mode != 0o400 {
+            return Err(StageError::Failed);
+        }
+        let parent = path.parent().ok_or(StageError::Failed)?;
+        let parent_meta = std::fs::symlink_metadata(parent).map_err(|_| StageError::Failed)?;
+        if parent_meta.file_type().is_symlink()
+            || !parent_meta.is_dir()
+            || meta.uid() != parent_meta.uid()
+        {
+            return Err(StageError::Failed);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let euid = linux_euid().ok_or(StageError::Failed)?;
+            if meta.uid() != euid {
+                return Err(StageError::Failed);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_euid() -> Option<u32> {
+    let text = std::fs::read_to_string("/proc/self/status").ok()?;
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("Uid:") else {
+            continue;
+        };
+        let mut parts = rest.split_whitespace();
+        let _real = parts.next()?;
+        return parts.next()?.parse().ok();
+    }
+    None
+}
+
 struct Reaped {
     lock: File,
     dir: PathBuf,
@@ -299,7 +385,7 @@ fn collect_owned(
 }
 
 fn lock_instance(fs: &dyn StageFs, dir: &Path) -> Result<Option<Reaped>, StageError> {
-    let Some(lock) = try_lock_file(&dir.join("lock"))? else {
+    let Some(lock) = fs.try_lock(&dir.join("lock"))? else {
         return Ok(None);
     };
     let mut files = Vec::new();
@@ -372,6 +458,7 @@ fn stage_with(
         copy_from_start(&mut source_file, &mut file, max_bytes)?;
     }
     fs.private_mode(&path)?;
+    file_protected(&path)?;
     fs.fsync_dir(&inst)?;
     created.armed = false;
     Ok(StagedCopy { path })
@@ -780,30 +867,57 @@ mod tests {
     }
 
     #[test]
-    fn a_staged_copy_does_not_emit_a_mount() {
+    fn a_staged_file_has_a_read_only_mount_plan_and_a_failed_check_has_none() {
         let scratch = Scratch::new();
         let source_path = scratch.root.join("source.txt");
         std::fs::write(&source_path, b"ok").expect("source");
         let source = grant(&source_path);
+        let started = std::time::Instant::now();
         let staged = stage_checked_fd(&source, &scratch.dir(), 64).expect("stage");
-        let plan = crate::hold::plan_granted_path(
-            crate::hold::SandboxTier::Container,
-            "/var/grant/ok.txt",
-            "/granted/ok.txt",
-        )
-        .expect("plan");
-        let err = match crate::hold::bind_checked_fd(plan, source.file()) {
+        let elapsed_us = started.elapsed().as_micros();
+        let plan = super::staged_mount_plan(&staged, "/granted/ok.txt").expect("plan");
+        assert!(plan.holds_granted_path_read_only());
+        assert_eq!(plan.host_file(), staged.path().to_str().expect("utf8"));
+        assert!(plan.args().iter().any(|arg| arg.contains("readonly")));
+        let err = match crate::hold::bind_checked_fd(
+            crate::hold::plan_granted_path(
+                crate::hold::SandboxTier::Container,
+                "/var/grant/ok.txt",
+                "/granted/ok.txt",
+            )
+            .expect("plan"),
+            source.file(),
+        ) {
             Err(err) => err,
-            Ok(_) => panic!("bind"),
+            Ok(_) => panic!("fd bind"),
         };
         assert_eq!(err, crate::hold::HoldError::NoHandoff);
-        assert!(staged.path().is_file());
-        let again = crate::hold::plan_granted_path(
-            crate::hold::SandboxTier::Container,
-            "/var/grant/ok.txt",
-            "/granted/ok.txt",
-        )
-        .expect("plan");
-        assert!(again.args().is_empty());
+        assert!(super::staged_mount_plan(&staged, "relative").is_err());
+        drop(staged);
+        let big = scratch.root.join("big.txt");
+        std::fs::write(&big, b"abcdef").expect("big");
+        let source = grant(&big);
+        assert!(stage_checked_fd(&source, &scratch.dir(), 3).is_err());
+        eprintln!("measured_stage_copy_us={elapsed_us}");
+    }
+
+    #[test]
+    fn drop_deletes_the_staged_file_on_unwind() {
+        let scratch = Scratch::new();
+        let source_path = scratch.root.join("source.txt");
+        std::fs::write(&source_path, b"ok").expect("source");
+        let source = grant(&source_path);
+        let saved = std::sync::Arc::new(std::sync::Mutex::new(std::path::PathBuf::new()));
+        let slot = saved.clone();
+        let dir = scratch.dir();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let staged = stage_checked_fd(&source, &dir, 64).expect("stage");
+            *slot.lock().expect("path") = staged.path().to_path_buf();
+            panic!("unwind");
+        }));
+        assert!(caught.is_err());
+        let path = saved.lock().expect("path").clone();
+        assert!(!path.as_os_str().is_empty());
+        assert!(!path.exists());
     }
 }

@@ -43,18 +43,28 @@ pub struct WorkflowGraph {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkflowDeny {
     UnknownNode,
+    DuplicateNode,
+    BadName,
+    Capped,
+    NotOwner,
     NotRunning,
     Paused,
     Stopped,
     ToolDenied,
     BudgetSpent,
+    AuditFailed,
 }
 
 impl std::fmt::Display for WorkflowDeny {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let text = match self {
             Self::UnknownNode => "the workflow step is missing",
+            Self::DuplicateNode => "the workflow step already exists",
+            Self::BadName => "the workflow name is not allowed",
+            Self::Capped => "the workflow limit is reached",
+            Self::NotOwner => "the caller is not the owner",
             Self::NotRunning => "the workflow is not running",
+            Self::AuditFailed => "the workflow audit row was not written",
             Self::Paused => "the workflow is paused",
             Self::Stopped => "the workflow is stopped",
             Self::ToolDenied => "the tool is not in the step list",
@@ -75,11 +85,11 @@ impl WorkflowGraph {
         }
     }
 
-    pub fn add_step(&mut self, id: &str) -> Result<(), WorkflowDeny> {
+    pub(crate) fn add_step(&mut self, id: &str) -> Result<(), WorkflowDeny> {
         self.add(id, NodeKind::Step, Vec::new(), 0)
     }
 
-    pub fn add_agent_loop(
+    pub(crate) fn add_agent_loop(
         &mut self,
         id: &str,
         tools: &[&str],
@@ -93,7 +103,7 @@ impl WorkflowGraph {
         )
     }
 
-    pub fn connect(&mut self, from: &str, to: &str) -> Result<(), WorkflowDeny> {
+    pub(crate) fn connect(&mut self, from: &str, to: &str) -> Result<(), WorkflowDeny> {
         if self.node(from).is_none() || self.node(to).is_none() {
             return Err(WorkflowDeny::UnknownNode);
         }
@@ -101,13 +111,15 @@ impl WorkflowGraph {
         Ok(())
     }
 
-    pub fn start(&mut self, id: &str) -> Result<(), WorkflowDeny> {
+    pub(crate) fn start(&mut self, id: &str) -> Result<(), WorkflowDeny> {
+        if self.stopped {
+            return Err(WorkflowDeny::Stopped);
+        }
         if self.node(id).is_none() {
             return Err(WorkflowDeny::UnknownNode);
         }
         self.current = Some(id.to_string());
         self.paused = false;
-        self.stopped = false;
         Ok(())
     }
 
@@ -115,7 +127,7 @@ impl WorkflowGraph {
         self.current.as_deref()
     }
 
-    pub fn pause(&mut self) -> Result<(), WorkflowDeny> {
+    pub(crate) fn pause(&mut self) -> Result<(), WorkflowDeny> {
         if self.current.is_none() {
             return Err(WorkflowDeny::NotRunning);
         }
@@ -123,7 +135,7 @@ impl WorkflowGraph {
         Ok(())
     }
 
-    pub fn stop(&mut self) {
+    pub(crate) fn stop(&mut self) {
         self.stopped = true;
         self.paused = false;
         self.current = None;
@@ -141,7 +153,7 @@ impl WorkflowGraph {
         self.nodes.iter().map(|node| node.id.as_str()).collect()
     }
 
-    pub fn call_tool(&mut self, tool: &str) -> Result<(), WorkflowDeny> {
+    pub(crate) fn call_tool(&mut self, tool: &str) -> Result<(), WorkflowDeny> {
         self.running()?;
         let id = self.current.clone().ok_or(WorkflowDeny::NotRunning)?;
         let node = self
@@ -166,8 +178,24 @@ impl WorkflowGraph {
         tools: Vec<String>,
         budget: u32,
     ) -> Result<(), WorkflowDeny> {
+        if crate::share::parse_scope_name(id).is_err() {
+            return Err(WorkflowDeny::BadName);
+        }
+        if self.nodes.len() >= NODE_CAP {
+            return Err(WorkflowDeny::Capped);
+        }
+        if kind == NodeKind::AgentLoop && budget > BUDGET_CAP {
+            return Err(WorkflowDeny::Capped);
+        }
+        for tool in &tools {
+            if crate::share::parse_scope_name(tool).is_err()
+                || crate::share::sharing_text_ok(tool).is_err()
+            {
+                return Err(WorkflowDeny::BadName);
+            }
+        }
         if self.node(id).is_some() {
-            return Err(WorkflowDeny::UnknownNode);
+            return Err(WorkflowDeny::DuplicateNode);
         }
         self.nodes.push(WorkflowNode {
             id: id.to_string(),
@@ -217,8 +245,115 @@ pub struct VisibleDiff {
     pub rows: Vec<DiffRow>,
 }
 
+const NODE_CAP: usize = 32;
+const BUDGET_CAP: u32 = 64;
+const DIFF_WINDOW_CAP: usize = 64;
+
+/// The owner path for a workflow. A caller who is not the owner is refused.
+/// Tool deny, stop, and a spent budget each write one audit row.
+pub struct WorkflowGate {
+    owner_id: String,
+    graph: WorkflowGraph,
+    audit: Box<dyn crate::safety::AuditPort>,
+}
+
+impl WorkflowGate {
+    pub fn new(
+        owner_id: &str,
+        audit: Box<dyn crate::safety::AuditPort>,
+    ) -> Result<Self, WorkflowDeny> {
+        crate::share::valid_owner_id(owner_id).map_err(|_| WorkflowDeny::NotOwner)?;
+        Ok(Self {
+            owner_id: owner_id.to_string(),
+            graph: WorkflowGraph::new(),
+            audit,
+        })
+    }
+
+    pub fn graph(&self) -> &WorkflowGraph {
+        &self.graph
+    }
+
+    pub fn add_step(&mut self, caller: &str, id: &str) -> Result<(), WorkflowDeny> {
+        self.owner(caller)?;
+        self.graph.add_step(id)
+    }
+
+    pub fn add_agent_loop(
+        &mut self,
+        caller: &str,
+        id: &str,
+        tools: &[&str],
+        budget: u32,
+    ) -> Result<(), WorkflowDeny> {
+        self.owner(caller)?;
+        self.graph.add_agent_loop(id, tools, budget)
+    }
+
+    pub fn start(&mut self, caller: &str, id: &str) -> Result<(), WorkflowDeny> {
+        self.owner(caller)?;
+        self.graph.start(id)
+    }
+
+    pub fn pause(&mut self, caller: &str) -> Result<(), WorkflowDeny> {
+        self.owner(caller)?;
+        self.graph.pause()
+    }
+
+    pub fn connect(&mut self, caller: &str, from: &str, to: &str) -> Result<(), WorkflowDeny> {
+        self.owner(caller)?;
+        self.graph.connect(from, to)
+    }
+
+    pub fn stop(&mut self, caller: &str) -> Result<(), WorkflowDeny> {
+        self.owner(caller)?;
+        if self.graph.is_stopped() {
+            return Ok(());
+        }
+        self.graph.stop();
+        self.audit_one(crate::safety::Outcome::Allow, "workflow-stop")?;
+        Ok(())
+    }
+
+    pub fn call_tool(&mut self, caller: &str, tool: &str) -> Result<(), WorkflowDeny> {
+        self.owner(caller)?;
+        match self.graph.call_tool(tool) {
+            Err(WorkflowDeny::ToolDenied) => {
+                self.audit_one(crate::safety::Outcome::Deny, "workflow-tool-deny")?;
+                Err(WorkflowDeny::ToolDenied)
+            }
+            Err(WorkflowDeny::BudgetSpent) => {
+                self.audit_one(crate::safety::Outcome::Deny, "workflow-budget-spent")?;
+                Err(WorkflowDeny::BudgetSpent)
+            }
+            other => other,
+        }
+    }
+
+    fn owner(&self, caller: &str) -> Result<(), WorkflowDeny> {
+        if caller == self.owner_id {
+            Ok(())
+        } else {
+            Err(WorkflowDeny::NotOwner)
+        }
+    }
+
+    fn audit_one(
+        &mut self,
+        outcome: crate::safety::Outcome,
+        label: &'static str,
+    ) -> Result<(), WorkflowDeny> {
+        let row = crate::safety::AuditRow::workflow_event(&self.owner_id, outcome, label);
+        self.audit
+            .append(row)
+            .map_err(|_| WorkflowDeny::AuditFailed)
+    }
+}
+
 /// Return only the rows inside the window. Rows outside the window are not copied.
+/// The window is capped at 64 rows. That cap is a slice limit.
 pub fn visible_diff(rows: &[DiffRow], start: usize, window: usize) -> VisibleDiff {
+    let window = window.min(DIFF_WINDOW_CAP);
     let total = rows.len();
     if window == 0 || start >= total {
         return VisibleDiff {
@@ -237,8 +372,10 @@ pub fn visible_diff(rows: &[DiffRow], start: usize, window: usize) -> VisibleDif
 
 #[cfg(test)]
 mod tests {
-    use super::{visible_diff, DiffRow, WorkflowDeny, WorkflowGraph};
+    use super::{visible_diff, DiffRow, WorkflowDeny, WorkflowGate, WorkflowGraph};
     use std::time::Instant;
+
+    const OWNER: &str = "0123456789abcdef0123456789abcdef";
 
     fn row(index: usize) -> DiffRow {
         DiffRow {
@@ -293,6 +430,89 @@ mod tests {
         assert_eq!(view.rows[0].line, "row-10");
         assert_eq!(view.rows[23].line, "row-33");
         assert!(view.rows.len() < view.total);
+        let wide = visible_diff(&rows, 0, 1000);
+        assert_eq!(wide.rows.len(), 64);
         eprintln!("measured_visible_diff_us={elapsed_us}");
+    }
+
+    #[test]
+    fn stop_is_terminal_and_a_duplicate_name_is_its_own_error() {
+        let mut graph = WorkflowGraph::new();
+        graph.add_step("read").expect("step");
+        assert_eq!(graph.add_step("read"), Err(WorkflowDeny::DuplicateNode));
+        assert_eq!(graph.add_step("Read"), Err(WorkflowDeny::BadName));
+        assert_eq!(
+            graph.add_agent_loop("loop", &["Search"], 1),
+            Err(WorkflowDeny::BadName)
+        );
+        assert_eq!(
+            graph.add_agent_loop("loop", &["search"], 65),
+            Err(WorkflowDeny::Capped)
+        );
+        graph.start("read").expect("start");
+        graph.stop();
+        assert_eq!(graph.start("read"), Err(WorkflowDeny::Stopped));
+        assert!(graph.is_stopped());
+    }
+
+    #[test]
+    fn the_owner_gate_writes_one_audit_row_for_deny_stop_and_budget() {
+        use crate::safety::{AuditError, AuditPort, AuditRow};
+        use std::sync::{Arc, Mutex};
+        struct Rec(Arc<Mutex<Vec<String>>>);
+        impl AuditPort for Rec {
+            fn append(&mut self, row: AuditRow) -> Result<(), AuditError> {
+                self.0.lock().expect("rows").push(row.action().to_string());
+                Ok(())
+            }
+        }
+        let rows = Arc::new(Mutex::new(Vec::new()));
+        let mut gate = WorkflowGate::new(OWNER, Box::new(Rec(rows.clone()))).expect("owner");
+        assert!(WorkflowGate::new("owner", Box::new(Rec(rows.clone()))).is_err());
+        assert_eq!(gate.add_step("other", "read"), Err(WorkflowDeny::NotOwner));
+        gate.add_agent_loop(OWNER, "loop", &["search"], 1)
+            .expect("loop");
+        gate.connect(OWNER, "loop", "loop").expect("edge");
+        gate.start(OWNER, "loop").expect("start");
+        gate.pause("other").expect_err("not owner");
+        gate.pause(OWNER).expect("pause");
+        gate.start(OWNER, "loop").expect("resume");
+        assert_eq!(
+            gate.call_tool(OWNER, "write"),
+            Err(WorkflowDeny::ToolDenied)
+        );
+        gate.call_tool(OWNER, "search").expect("once");
+        assert_eq!(
+            gate.call_tool(OWNER, "search"),
+            Err(WorkflowDeny::BudgetSpent)
+        );
+        gate.stop(OWNER).expect("stop");
+        assert!(gate.graph().is_stopped());
+        assert_eq!(gate.graph().current_step(), None);
+        assert_eq!(
+            rows.lock().expect("rows").clone(),
+            vec![
+                "workflow-tool-deny".to_string(),
+                "workflow-budget-spent".to_string(),
+                "workflow-stop".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_stop_audit_still_leaves_the_run_stopped() {
+        use crate::safety::{AuditError, AuditPort, AuditRow};
+        struct Boom;
+        impl AuditPort for Boom {
+            fn append(&mut self, _row: AuditRow) -> Result<(), AuditError> {
+                Err(AuditError)
+            }
+        }
+        let mut gate = WorkflowGate::new(OWNER, Box::new(Boom)).expect("owner");
+        gate.add_step(OWNER, "read").expect("step");
+        gate.start(OWNER, "read").expect("start");
+        assert_eq!(gate.stop(OWNER), Err(WorkflowDeny::AuditFailed));
+        assert!(gate.graph().is_stopped());
+        assert_eq!(gate.graph().current_step(), None);
     }
 }

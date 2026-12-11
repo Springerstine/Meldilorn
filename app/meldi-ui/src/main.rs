@@ -17,8 +17,7 @@ fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let screen = screen::simple_screen(&PageProfiles);
-        let mut graph = meldi_core::WorkflowGraph::new();
-        let _ = graph.add_step("read");
+        let graph = advanced::page_graph();
         let rows = advanced::large_diff_fixture();
         let advanced = advanced::advanced_screen(&graph, &rows, 0, 24);
         let _ = (
@@ -40,6 +39,8 @@ fn main() {
             advanced.current_step.len(),
             advanced.node_ids.len(),
             advanced.diff_total,
+            advanced::section_ids(false).len(),
+            advanced.current_step.len(),
         );
         println!("meldi-ui: build this crate for wasm32-unknown-unknown.");
     }
@@ -58,11 +59,12 @@ fn App() -> impl leptos::prelude::IntoView {
     use wasm_bindgen_futures::spawn_local;
 
     let screen = screen::simple_screen(&PageProfiles);
-    let mut graph = meldi_core::WorkflowGraph::new();
-    let _ = graph.add_step("read");
+    let graph = advanced::page_graph();
     let diff_rows = advanced::large_diff_fixture();
     let advanced = advanced::advanced_screen(&graph, &diff_rows, 0, 24);
     let diff_lines = advanced.diff_lines.clone();
+    let simple_ids = advanced::section_ids(false);
+    let (advanced_on, set_advanced) = signal(false);
     let (version, set_version) = signal(String::new());
     spawn_local(async move {
         let text = match app_version().await {
@@ -79,23 +81,30 @@ fn App() -> impl leptos::prelude::IntoView {
     let offline = screen.values.offline_only;
     view! {
         <main>
-            <section id="workflow">
-                <h1>{advanced.graph_label}</h1>
-                <p>{advanced.graph_help}</p>
-                <p>{advanced.current_step}</p>
-                <p>{advanced.node_ids.len()}</p>
-                <p>{advanced.diff_total}</p>
-            </section>
-            <section id="diff">
-                <h1>{advanced.diff_label}</h1>
-                <p>{advanced.diff_help}</p>
-                <ul>
-                    {diff_lines
-                        .into_iter()
-                        .map(|line| view! { <li>{line}</li> })
-                        .collect_view()}
-                </ul>
-            </section>
+            <button id="mode" on:click=move |_| set_advanced.update(|on| *on = !*on)>
+                "Advanced"
+            </button>
+            <p id="mode-sections">{simple_ids.len()}</p>
+            <Show when=move || advanced_on.get()>
+                <section id="workflow">
+                    <h1>{advanced.graph_label}</h1>
+                    <p>{advanced.graph_help}</p>
+                    <p>{advanced.current_step.clone()}</p>
+                    <p>{advanced.node_ids.len()}</p>
+                    <p>{advanced.diff_total}</p>
+                </section>
+                <section id="diff">
+                    <h1>{advanced.diff_label}</h1>
+                    <p>{advanced.diff_help}</p>
+                    <ul>
+                        {diff_lines
+                            .clone()
+                            .into_iter()
+                            .map(|line| view! { <li>{line}</li> })
+                            .collect_view()}
+                    </ul>
+                </section>
+            </Show>
             <section id="profile-list">
                 <h1>{screen.list_label}</h1>
                 <p>{screen.list_help}</p>

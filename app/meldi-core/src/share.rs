@@ -269,6 +269,26 @@ impl ShareGate {
                 return Err(ShareDeny::NotOwner);
             }
         }
+        if self.pending.is_some() {
+            let stored = self
+                .receivers
+                .iter()
+                .find(|party| party.profile == profile)
+                .map(|party| party.owner_id.clone());
+            let pending_owner = self.pending.as_ref().and_then(|pending| {
+                pending
+                    .receivers
+                    .iter()
+                    .find(|party| party.profile == profile)
+                    .map(|party| party.owner_id.clone())
+            });
+            if stored.as_deref() != Some(owner_id.as_str())
+                && pending_owner.as_deref() != Some(owner_id.as_str())
+                && (stored.is_some() || pending_owner.is_some())
+            {
+                return Err(ShareDeny::NotOwner);
+            }
+        }
         self.audit(AUDIT_APPROVE, 0, &profile)?;
         self.unapproved.retain(|party| party.profile != profile);
         if let Some(party) = self
@@ -276,12 +296,25 @@ impl ShareGate {
             .iter_mut()
             .find(|party| party.profile == profile)
         {
-            party.owner_id = owner_id;
+            party.owner_id = owner_id.clone();
         } else {
-            self.receivers.push(Party { profile, owner_id });
+            self.receivers.push(Party {
+                profile: profile.clone(),
+                owner_id: owner_id.clone(),
+            });
+        }
+        if let Some(pending) = self.pending.as_mut() {
+            for party in &mut pending.receivers {
+                if party.profile == profile {
+                    party.owner_id = owner_id;
+                    break;
+                }
+            }
         }
         self.approved = true;
-        self.live = true;
+        if self.pending.is_none() {
+            self.live = true;
+        }
         Ok(())
     }
 
@@ -789,9 +822,18 @@ impl ShareGate {
                 }
             }
         }
+        if !row_ids_fit(&rows, next_row) {
+            return Err(ShareDeny::RulesUnreadable);
+        }
         if let Some(pending) = pending.as_ref() {
             validate_rows(&pending.snapshot)?;
             validate_parties(&pending.receivers)?;
+            if pending.id == 0
+                || pending.id >= next_pending
+                || !row_ids_fit(&pending.snapshot, next_row)
+            {
+                return Err(ShareDeny::RulesUnreadable);
+            }
         }
         for row in &kept {
             checked_id(&row.receiver_profile)?;
@@ -1028,6 +1070,16 @@ fn push_strs(out: &mut Vec<u8>, texts: &[String]) -> Result<(), ShareDeny> {
     Ok(())
 }
 
+fn row_ids_fit(rows: &[Row], next_row: u64) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    for row in rows {
+        if row.id == 0 || row.id >= next_row || !seen.insert(row.id) {
+            return false;
+        }
+    }
+    true
+}
+
 fn validate_rows(rows: &[Row]) -> Result<(), ShareDeny> {
     for row in rows {
         sharing_text_ok(&row.text)?;
@@ -1056,7 +1108,7 @@ fn validate_parties(parties: &[Party]) -> Result<(), ShareDeny> {
     Ok(())
 }
 
-fn valid_owner_id(raw: &str) -> Result<(), ShareDeny> {
+pub(crate) fn valid_owner_id(raw: &str) -> Result<(), ShareDeny> {
     let bytes = raw.as_bytes();
     if bytes.len() != 32
         || !bytes
@@ -1789,6 +1841,79 @@ mod tests {
         gate.fail_audit();
         assert_eq!(gate.turn_off(&owner), Err(ShareDeny::AuditFailed));
         assert!(!gate.pending_open());
+    }
+
+    #[test]
+    fn approve_during_pending_stays_loadable_and_rejects_an_owner_swap() {
+        let mut gate = opened();
+        let source = oid(&owner());
+        gate.put(&source, "fixed").expect("put");
+        gate.add_receiver(&source, "receiver", &recv_owner())
+            .expect("add");
+        gate.approve(&source, "receiver", &recv_owner())
+            .expect("approve");
+        gate.turn_off(&source).expect("off");
+        assert_eq!(
+            gate.approve(&source, "receiver", &other_owner()),
+            Err(ShareDeny::NotOwner)
+        );
+        gate.approve(&source, "receiver", &recv_owner())
+            .expect("same owner");
+        let loaded =
+            ShareGate::from_bytes(&gate.to_bytes().expect("bytes"), allow_audit()).expect("load");
+        assert!(loaded.pending_open());
+        assert!(ShareGate::from_bytes(&forged_row(1, 5), allow_audit()).is_err());
+        assert!(ShareGate::from_bytes(&forged_pending_id(1, 1), allow_audit()).is_err());
+    }
+
+    fn forged_row(next_row: u64, row_id: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"MSH1");
+        super::push_str(&mut out, &oid(&owner())).unwrap();
+        super::push_str(&mut out, "source").unwrap();
+        super::push_str(&mut out, "notes").unwrap();
+        out.push(1);
+        out.push(0);
+        out.push(1);
+        out.extend_from_slice(&0u64.to_be_bytes());
+        out.extend_from_slice(&next_row.to_be_bytes());
+        out.extend_from_slice(&1u64.to_be_bytes());
+        super::push_u16(&mut out, 1).unwrap();
+        out.extend_from_slice(&row_id.to_be_bytes());
+        super::push_str(&mut out, "fixed").unwrap();
+        super::push_u16(&mut out, 0).unwrap();
+        super::push_u16(&mut out, 0).unwrap();
+        out.push(0);
+        super::push_u16(&mut out, 0).unwrap();
+        super::push_u16(&mut out, 0).unwrap();
+        super::push_u16(&mut out, 0).unwrap();
+        out
+    }
+
+    fn forged_pending_id(next_pending: u64, pending_id: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"MSH1");
+        super::push_str(&mut out, &oid(&owner())).unwrap();
+        super::push_str(&mut out, "source").unwrap();
+        super::push_str(&mut out, "notes").unwrap();
+        out.push(1);
+        out.push(0);
+        out.push(1);
+        out.extend_from_slice(&0u64.to_be_bytes());
+        out.extend_from_slice(&1u64.to_be_bytes());
+        out.extend_from_slice(&next_pending.to_be_bytes());
+        super::push_u16(&mut out, 0).unwrap();
+        super::push_u16(&mut out, 0).unwrap();
+        super::push_u16(&mut out, 0).unwrap();
+        out.push(1);
+        out.extend_from_slice(&pending_id.to_be_bytes());
+        out.push(0);
+        super::push_u16(&mut out, 0).unwrap();
+        super::push_u16(&mut out, 0).unwrap();
+        super::push_u16(&mut out, 0).unwrap();
+        super::push_u16(&mut out, 0).unwrap();
+        super::push_u16(&mut out, 0).unwrap();
+        out
     }
 
     #[test]

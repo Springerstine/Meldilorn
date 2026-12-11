@@ -92,6 +92,14 @@ struct ReadRecord {
 ///     needs_debug::<meldi_core::OpenedGrant>();
 /// }
 /// ```
+///
+/// A normal build has no `from_checked_file`.
+///
+/// ```compile_fail
+/// fn sneak(file: std::fs::File) {
+///     let _grant = meldi_core::OpenedGrant::from_checked_file(file);
+/// }
+/// ```
 pub struct OpenedGrant {
     plan: PathHoldPlan,
     file: File,
