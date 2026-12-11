@@ -168,10 +168,10 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 ### P3-8. P1 sharing gate
 
 - Scope: the accepted turn-off path in ADR-0011 and the PRD R-MEM-5 updates. Hidden snapshot. The outcomes are Keep, Delete, Cancel, and no answer. The labels are the phase 3 Q9 strings. The R-ML2 rows in the table above, including R-ML2-11. Tests 1, 2, 3, 5, 7, 8, 12, 13, 14, and 15. The delete and read parts of tests 4 and 6. Test 8 asserts the Q9 labels.
-- The owner id is a random 128-bit owner id (phase 3 Q7). Zachary approved Option A on 2026-12-11 for the scope name. The name is ASCII. The pattern is `^[a-z0-9]+([-_][a-z0-9]+)*$`. The length is 1 to 128 raw bytes. P3-8 will check that rule. P3-7 does not.
+- The owner id is a random 128-bit owner id (phase 3 Q7). Zachary approved Option A on 2026-12-11 at 11:21 CT. The approval is an owner chat decision. The name is ASCII. The pattern is `^[a-z0-9]+([-_][a-z0-9]+)*$`. The length is 1 to 128 raw bytes. P3-8 will check that rule. P3-7 does not.
 - Exit test: the tests named in this slice pass with the network blocked (R-OFF-1). C-8 passes when a new source write after turn-off is absent from the kept copy and the live read has ended.
 - Carries closed when the slice passes: C-8. R-ML2-11, R-ML2-15, R-ML2-16, R-ML2-17, R-ML2-19, R-ML2-20, R-ML2-21, R-ML2-22, R-ML2-23, R-ML2-24, R-ML2-25. Tests 1, 2, 3, 5, 7, 8, 12, 13, 14, and 15. The delete and read parts of tests 4 and 6.
-- Carries still open until P3-9: tests 9, 10, and 11. The source-deleted part of test 4. The view, export, and receiver-write parts of test 6. Those rules are a selected option (team pick). The allow-list and the bidi list for test 7 are OPEN. Owner: Dev Security.
+- Carries still open until P3-9: tests 9, 10, and 11. The source-deleted part of test 4. The view, export, and receiver-write parts of test 6. Those rules are a selected option (team pick). The old allow-list and bidi list for test 7 are superseded by ADR-0021. Owner: Dev Security.
 
 ### P3-9. Proposed sharing rules
 

@@ -2,7 +2,7 @@
 
 ## Why
 
-A plug-in load needs an offline check. ADR-0015 requires Ed25519 and ML-DSA-65. Both must pass. The envelope was open. Zachary approved Option A on 2026-12-11.
+A plug-in load needs an offline check. ADR-0015 requires Ed25519 and ML-DSA-65. Both must pass. The envelope was open. Zachary approved Option A on 2026-12-11 at 11:21 CT. The approval is an owner chat decision.
 
 ## What changes
 

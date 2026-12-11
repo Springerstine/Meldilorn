@@ -47,7 +47,7 @@ Zachary approved Option A on 2026-12-11 at 11:21 CT. The approval is an owner ch
 
 Kind values are 1 plugin, 2 manifest, 3 keyset, and 4 revocation. The key id is SHA-384 of `meldilorn.keyid.v1`, the Ed25519 public key, and the ML-DSA-65 public key. Both signatures cover the same message. The digest is SHA-384 of the artifact. The envelope cannot select another hash or another signature.
 
-A keyset body is a big-endian count and then raw public keys. The project root key signs that body. A revocation body is the sorted key ids. The owner writes that set, then one audit row. The highest generation seen is a 0600 file. A lower generation is denied. The check runs on every call.
+A keyset body is a big-endian count, a minimum revocation generation, and then raw public keys. The project root key signs that body. Only the root key may sign kind Keyset. A revocation body is the sorted key ids. The owner writes that set, then one audit row. Artifact generation is one 0600 file per key id and kind. The revocation generation counter is a separate 0600 file. A lower generation is denied. The check runs on every call. Deleting both revocation files does not restore an empty set when that signed minimum is above zero. A higher-generation revocation list replaces the previous set. The root may omit a key. That omission un-revokes the key. Only the root can sign that list.
 
 The same approval covers the P3-8 and P3-9 scope-name rule. The name is ASCII. The pattern is `^[a-z0-9]+([-_][a-z0-9]+)*$`. The length is 1 to 128 raw bytes. This slice records the rule. It does not implement it.
 

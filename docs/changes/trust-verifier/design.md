@@ -16,7 +16,7 @@ The envelope is 3484 bytes. It is big-endian. A short buffer or a trailing byte 
 
 The check order is: exact length, known version and kind, expected kind, key id in the pinned keyset, revocation generation, key id not revoked, artifact generation for that key id and kind, SHA-384 compare, Ed25519, then ML-DSA-65. Both signatures must pass. `verify` does not accept a revocation list.
 
-The keyset body is a count and raw public keys. An empty set is rejected. A repeated key is rejected. The project root key signs that body. The root key must be in the set. The revocation body is strictly sorted unique key ids. Only the root key may sign that body. A revoked key may not sign it.
+The keyset body is a count, a minimum revocation generation, and raw public keys. An empty set is rejected. A repeated key is rejected. The project root key signs that body. Only the root key may sign kind Keyset. The root key must be in the set. Deleting both revocation files does not restore an empty set when that minimum is above zero. A higher-generation list may omit a key. That omission un-revokes the key. The revocation body is strictly sorted unique key ids. Only the root key may sign that body. A revoked key may not sign it.
 
 Artifact generation is one 0600 file per key id and kind. The revocation generation counter is a different 0600 file. A higher generation for one key does not deny another key. The files are read on every call. A read uses `O_NOFOLLOW` and then fstat. The checks are owner, regular file, and mode 0600.
 

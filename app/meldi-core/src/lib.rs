@@ -49,8 +49,8 @@ pub use stage::{
 };
 pub use trust::{
     parse_envelope, parse_keyset, parse_revocation_ids, signed_message, EnvelopeKind,
-    ParsedEnvelope, TrustDeny, TrustKey, TrustKind, TrustSigner, TrustVerifier, DIGEST_LEN,
-    ENVELOPE_LEN, KEY_ID_LEN,
+    ParsedEnvelope, ParsedKeyset, TrustDeny, TrustKey, TrustKind, TrustSigner, TrustVerifier,
+    DIGEST_LEN, ENVELOPE_LEN, KEY_ID_LEN,
 };
 pub use ui::{ProfileEditor, ProfileSummary, UiPort};
 

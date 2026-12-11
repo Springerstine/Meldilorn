@@ -196,7 +196,7 @@ impl<A: AuditPort> AwsLcVerifier<A> {
             parsed.ed25519_sig(),
             parsed.mldsa_sig(),
         )?;
-        parse_keyset(&self.keyset_artifact)
+        Ok(parse_keyset(&self.keyset_artifact)?.keys)
     }
 
     fn artifact_gen_path(&self, key_id: &[u8; KEY_ID_LEN], kind: TrustKind) -> PathBuf {
@@ -249,10 +249,14 @@ impl<A: AuditPort> AwsLcVerifier<A> {
     /// Read the persisted list. Equal generation is the recorded state.
     /// A lower generation is denied. A higher generation is not live yet.
     fn read_revoked(&self) -> Result<Vec<[u8; KEY_ID_LEN]>, TrustDeny> {
+        let floor = parse_keyset(&self.keyset_artifact)?.min_revocation_generation;
         let (recorded, stored) = self.revocation_counter()?;
+        if recorded && stored < floor {
+            return Err(TrustDeny::RevocationUnreadable);
+        }
         let Some(bytes) = read_checked(&self.paths.revocation, TrustDeny::RevocationUnreadable)?
         else {
-            if recorded || stored > 0 {
+            if recorded || stored > 0 || floor > 0 {
                 return Err(TrustDeny::RevocationUnreadable);
             }
             return Ok(Vec::new());
@@ -321,6 +325,9 @@ impl<A: AuditPort> AwsLcVerifier<A> {
         parsed: &ParsedEnvelope,
         artifact: &[u8],
     ) -> Result<(), TrustDeny> {
+        if parsed.kind() == TrustKind::Keyset && !same(parsed.key_id(), &self.root_id()) {
+            return Err(TrustDeny::UnknownKey);
+        }
         let keys = self.trusted_keys()?;
         let (ed_pub, mldsa_pub) = self.lookup(&keys, parsed.key_id())?;
         let ed_pub = ed_pub.as_slice();
@@ -771,6 +778,10 @@ mod tests {
     }
 
     fn fixture() -> Fixture {
+        fixture_floor(0)
+    }
+
+    fn fixture_floor(floor: u64) -> Fixture {
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let n = SEQ.fetch_add(1, Ordering::Relaxed);
         let nanos = SystemTime::now()
@@ -793,6 +804,7 @@ mod tests {
         };
         let mut body = Vec::new();
         body.extend_from_slice(&2u16.to_be_bytes());
+        body.extend_from_slice(&floor.to_be_bytes());
         for key in [&owner, &leaf_key] {
             body.extend_from_slice(&key.ed25519);
             body.extend_from_slice(&key.mldsa65);
@@ -1168,6 +1180,33 @@ mod tests {
         let err = verify_plugin(&mut fix).expect_err("list");
         assert_eq!(err, TrustDeny::RevocationUnreadable);
         assert_one_deny(&fix.rows, TrustDeny::RevocationUnreadable);
+    }
+
+    #[test]
+    fn a_signed_floor_blocks_a_deleted_revocation_state() {
+        let mut fix = fixture_floor(3);
+        let err = verify_plugin(&mut fix).expect_err("floor");
+        assert_eq!(err, TrustDeny::RevocationUnreadable);
+        assert_one_deny(&fix.rows, TrustDeny::RevocationUnreadable);
+    }
+
+    #[test]
+    fn only_the_root_may_sign_a_keyset() {
+        let mut fix = fixture();
+        let sealed = seal_kind(
+            TrustKind::Keyset,
+            fix.leaf.signer_key_id(),
+            1,
+            b"leaf-keyset",
+            &fix.leaf,
+        )
+        .expect("seal");
+        let err = fix
+            .verifier
+            .verify(TrustKind::Keyset, &sealed[..ENVELOPE_LEN], b"leaf-keyset")
+            .expect_err("leaf keyset");
+        assert_eq!(err, TrustDeny::UnknownKey);
+        assert_one_deny(&fix.rows, TrustDeny::UnknownKey);
     }
 
     #[test]

@@ -280,23 +280,33 @@ pub fn signed_message(envelope: &ParsedEnvelope) -> Vec<u8> {
     message
 }
 
-/// A keyset body is a big-endian count and then raw public keys.
+/// One pinned keyset. The minimum revocation generation is signed with the keys.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ParsedKeyset {
+    pub keys: Vec<TrustKey>,
+    pub min_revocation_generation: u64,
+}
+
+/// A keyset body is a big-endian count, a minimum revocation generation, then raw public keys.
 /// An empty set is rejected. A repeated key is rejected.
-pub fn parse_keyset(body: &[u8]) -> Result<Vec<TrustKey>, TrustDeny> {
-    if body.len() < 2 {
+pub fn parse_keyset(body: &[u8]) -> Result<ParsedKeyset, TrustDeny> {
+    if body.len() < 10 {
         return Err(TrustDeny::BadEnvelope);
     }
     let count = u16::from_be_bytes([body[0], body[1]]) as usize;
     if count == 0 {
         return Err(TrustDeny::BadEnvelope);
     }
+    let mut floor_bytes = [0u8; 8];
+    floor_bytes.copy_from_slice(&body[2..10]);
+    let min_revocation_generation = u64::from_be_bytes(floor_bytes);
     let entry = ED25519_PUB_LEN + MLDSA65_PUB_LEN;
-    if body.len() != 2 + count * entry {
+    if body.len() != 10 + count * entry {
         return Err(TrustDeny::BadEnvelope);
     }
     let mut keys = Vec::with_capacity(count);
     for index in 0..count {
-        let start = 2 + index * entry;
+        let start = 10 + index * entry;
         let mut ed25519 = [0u8; ED25519_PUB_LEN];
         ed25519.copy_from_slice(&body[start..start + ED25519_PUB_LEN]);
         let mut mldsa65 = [0u8; MLDSA65_PUB_LEN];
@@ -307,7 +317,10 @@ pub fn parse_keyset(body: &[u8]) -> Result<Vec<TrustKey>, TrustDeny> {
         }
         keys.push(key);
     }
-    Ok(keys)
+    Ok(ParsedKeyset {
+        keys,
+        min_revocation_generation,
+    })
 }
 
 /// The revocation body is strictly sorted unique key ids, each 48 bytes.
@@ -403,6 +416,7 @@ mod tests {
     fn keyset_body(keys: &[TrustKey]) -> Vec<u8> {
         let mut body = Vec::new();
         body.extend_from_slice(&(keys.len() as u16).to_be_bytes());
+        body.extend_from_slice(&0u64.to_be_bytes());
         for key in keys {
             body.extend_from_slice(&key.ed25519);
             body.extend_from_slice(&key.mldsa65);
