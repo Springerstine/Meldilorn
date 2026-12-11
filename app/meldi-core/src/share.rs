@@ -3,7 +3,7 @@
 //! Sharing gate. Default deny. The owner approves a scope before a receiver can read it.
 //! This module does not open a file and it does not listen.
 
-use crate::safety::is_unicode_format;
+use crate::safety::{is_unicode_format, AuditError, AuditPort, AuditRow, Outcome};
 
 /// Dialog label for Keep. Phase 3 Q9.
 pub const GIVE_A_COPY: &str = "Give a copy";
@@ -23,6 +23,8 @@ const AUDIT_CANCEL: &str = "share-cancel";
 const AUDIT_NO_ANSWER: &str = "share-no-answer";
 const AUDIT_SOURCE_DELETED: &str = "share-source-deleted";
 const AUDIT_RECEIVER_DELETED: &str = "share-receiver-deleted";
+const AUDIT_ADD_RECEIVER: &str = "share-add-receiver";
+const AUDIT_CHANGE_SCOPE: &str = "share-change-scope";
 
 const RESIDUE: &str =
     "SQLite free pages, the WAL, and backups can keep bytes. This is not a secure erase.";
@@ -37,6 +39,7 @@ pub enum ShareDeny {
     NotOwner,
     AlreadyTerminal,
     BadOwner,
+    AuditFailed,
 }
 
 impl ShareDeny {
@@ -49,6 +52,7 @@ impl ShareDeny {
             Self::NotOwner => "share-deny-not-owner",
             Self::AlreadyTerminal => "share-deny-terminal",
             Self::BadOwner => "share-deny-bad-owner",
+            Self::AuditFailed => "share-deny-audit-failed",
         }
     }
 }
@@ -165,6 +169,7 @@ pub struct ShareGate {
     kept: Vec<Kept>,
     indexes: Vec<String>,
     audits: Vec<ShareAudit>,
+    audit_port: Box<dyn AuditPort>,
 }
 
 impl ShareGate {
@@ -188,6 +193,7 @@ impl ShareGate {
             kept: Vec::new(),
             indexes: Vec::new(),
             audits: Vec::new(),
+            audit_port: allow_audit(),
         })
     }
 
@@ -208,7 +214,13 @@ impl ShareGate {
             kept: Vec::new(),
             indexes: Vec::new(),
             audits: Vec::new(),
+            audit_port: allow_audit(),
         }
+    }
+
+    /// Install an audit port that rejects every append. The next write fails closed.
+    pub fn fail_audit(&mut self) {
+        self.audit_port = Box::new(FailAudit);
     }
 
     pub fn audits(&self) -> &[ShareAudit] {
@@ -232,22 +244,31 @@ impl ShareGate {
         ]
     }
 
-    pub fn approve(&mut self, profile: &str, owner: &[u8; 16]) -> Result<(), ShareDeny> {
+    pub fn approve(
+        &mut self,
+        caller_owner: &str,
+        profile: &str,
+        owner: &[u8; 16],
+    ) -> Result<(), ShareDeny> {
         self.ready()?;
+        self.source_only(caller_owner)?;
         let profile = checked_id(profile)?;
         let owner_id = owner_id_from_bytes(owner);
+        self.audit(AUDIT_APPROVE, 0, &profile)?;
         if !self.receivers.iter().any(|party| party.profile == profile) {
             self.receivers.push(Party { profile, owner_id });
         }
         self.approved = true;
         self.live = true;
-        self.audit(AUDIT_APPROVE, 0, "");
         Ok(())
     }
 
     pub fn put(&mut self, caller_owner: &str, text: &str) -> Result<u64, ShareDeny> {
         self.ready()?;
         self.source_only(caller_owner)?;
+        if text.len() > u16::MAX as usize {
+            return Err(ShareDeny::BadText);
+        }
         sharing_text_ok(text)?;
         let id = self.next_row;
         self.next_row += 1;
@@ -268,11 +289,11 @@ impl ShareGate {
             return Ok(self.rows.iter().map(|row| row.text.clone()).collect());
         }
         if !self.approved || !self.live || self.pending.is_some() {
-            self.audit(AUDIT_DENY, self.pending_id(), caller_profile);
+            self.audit(AUDIT_DENY, self.pending_id(), caller_profile)?;
             return Err(ShareDeny::Denied);
         }
         if !self.receiver_matches(caller_owner, caller_profile) {
-            self.audit(AUDIT_DENY, 0, caller_profile);
+            self.audit(AUDIT_DENY, 0, caller_profile)?;
             return Err(ShareDeny::Denied);
         }
         Ok(self.rows.iter().map(|row| row.text.clone()).collect())
@@ -281,7 +302,7 @@ impl ShareGate {
     pub fn in_flight_read(&mut self, caller_profile: &str) -> Result<(), ShareDeny> {
         self.ready()?;
         if self.pending.is_some() || !self.live {
-            self.audit(AUDIT_DENY, self.pending_id(), caller_profile);
+            self.audit(AUDIT_DENY, self.pending_id(), caller_profile)?;
             return Err(ShareDeny::Denied);
         }
         Ok(())
@@ -291,19 +312,20 @@ impl ShareGate {
         self.ready()?;
         self.source_only(caller_owner)?;
         if !self.approved {
-            self.audit(AUDIT_DENY, 0, "");
+            self.audit(AUDIT_DENY, 0, "")?;
             return Err(ShareDeny::Denied);
         }
         if self.pending.is_some() {
             return Ok(());
         }
         let id = self.next_pending;
-        self.next_pending += 1;
         let receiver = self
             .receivers
             .first()
             .map(|party| party.profile.clone())
             .unwrap_or_default();
+        self.audit(AUDIT_TURN_OFF, id, &receiver)?;
+        self.next_pending += 1;
         self.pending = Some(Pending {
             id,
             snapshot: self.rows.clone(),
@@ -312,7 +334,6 @@ impl ShareGate {
         });
         self.live = false;
         self.indexes = vec!["cache".to_string(), "embedding".to_string()];
-        self.audit(AUDIT_TURN_OFF, id, &receiver);
         Ok(())
     }
 
@@ -320,7 +341,7 @@ impl ShareGate {
         self.ready()?;
         self.source_only(caller_owner)?;
         if choice == ShareChoice::NoAnswer {
-            return self.no_answer();
+            return self.no_answer(caller_owner);
         }
         let Some(pending) = self.pending.clone() else {
             return Err(ShareDeny::AlreadyTerminal);
@@ -332,6 +353,7 @@ impl ShareGate {
             .unwrap_or_default();
         match choice {
             ShareChoice::Keep => {
+                self.audit(AUDIT_KEEP, pending.id, &receiver)?;
                 for party in &pending.receivers {
                     for row in &pending.snapshot {
                         self.kept.push(Kept {
@@ -344,53 +366,60 @@ impl ShareGate {
                 self.pending = None;
                 self.live = false;
                 self.indexes.clear();
-                self.audit(AUDIT_KEEP, pending.id, &receiver);
             }
             ShareChoice::Delete => {
+                self.audit(AUDIT_DELETE, pending.id, &receiver)?;
                 self.pending = None;
                 self.kept.clear();
                 self.indexes.clear();
                 self.live = false;
-                self.audit(AUDIT_DELETE, pending.id, &receiver);
             }
             ShareChoice::Cancel => {
+                self.audit(AUDIT_CANCEL, pending.id, &receiver)?;
                 self.pending = None;
                 self.indexes.clear();
                 self.live = true;
-                self.audit(AUDIT_CANCEL, pending.id, &receiver);
             }
             ShareChoice::NoAnswer => {}
         }
         Ok(())
     }
 
-    pub fn esc(&mut self) -> Result<(), ShareDeny> {
-        self.no_answer()
-    }
-
-    pub fn dialog_close(&mut self) -> Result<(), ShareDeny> {
-        self.no_answer()
-    }
-
-    pub fn open_again(&mut self) -> Result<(), ShareDeny> {
+    pub fn esc(&mut self, caller_owner: &str) -> Result<(), ShareDeny> {
         self.ready()?;
-        let Some(pending) = self.pending.as_mut() else {
+        self.source_only(caller_owner)?;
+        self.no_answer(caller_owner)
+    }
+
+    pub fn dialog_close(&mut self, caller_owner: &str) -> Result<(), ShareDeny> {
+        self.ready()?;
+        self.source_only(caller_owner)?;
+        self.no_answer(caller_owner)
+    }
+
+    pub fn open_again(&mut self, caller_owner: &str) -> Result<(), ShareDeny> {
+        self.ready()?;
+        self.source_only(caller_owner)?;
+        let Some(pending) = &self.pending else {
             return Ok(());
         };
         if pending.no_answer_written {
             return Ok(());
         }
-        pending.no_answer_written = true;
         let id = pending.id;
         let receiver = pending
             .receivers
             .first()
             .map(|party| party.profile.clone())
             .unwrap_or_default();
-        self.audit(AUDIT_NO_ANSWER, id, &receiver);
+        self.audit(AUDIT_NO_ANSWER, id, &receiver)?;
+        if let Some(pending) = self.pending.as_mut() {
+            pending.no_answer_written = true;
+        }
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn forget_no_answer_audit(&mut self) {
         if let Some(pending) = self.pending.as_mut() {
             pending.no_answer_written = false;
@@ -431,101 +460,149 @@ impl ShareGate {
             .collect())
     }
 
-    pub fn export_snapshot(&mut self, _caller_owner: &str) -> Result<Vec<String>, ShareDeny> {
+    pub fn export_snapshot(&mut self, caller_owner: &str) -> Result<Vec<String>, ShareDeny> {
         self.ready()?;
-        self.audit(AUDIT_DENY, self.pending_id(), "");
+        self.source_only(caller_owner)?;
+        self.audit(AUDIT_DENY, self.pending_id(), "")?;
         Err(ShareDeny::Denied)
     }
 
-    pub fn non_owner_path(&mut self, caller_owner: &str, path: &str) -> Result<(), ShareDeny> {
-        self.ready()?;
-        if caller_owner == self.owner_id {
-            return Ok(());
-        }
-        let _ = path;
-        self.audit(AUDIT_DENY, self.pending_id(), "");
-        Err(ShareDeny::NotOwner)
+    pub fn diff_snapshot(&mut self, caller_owner: &str, target: &str) -> Result<(), ShareDeny> {
+        self.owner_surface(caller_owner, target)
     }
 
-    pub fn export_kept(&self, receiver_profile: &str) -> Result<Vec<String>, ShareDeny> {
+    pub fn search_snapshot(&mut self, caller_owner: &str, target: &str) -> Result<(), ShareDeny> {
+        self.owner_surface(caller_owner, target)
+    }
+
+    pub fn embeddings_snapshot(
+        &mut self,
+        caller_owner: &str,
+        target: &str,
+    ) -> Result<(), ShareDeny> {
+        self.owner_surface(caller_owner, target)
+    }
+
+    pub fn backup_listing(&mut self, caller_owner: &str, target: &str) -> Result<(), ShareDeny> {
+        self.owner_surface(caller_owner, target)
+    }
+
+    pub fn export_kept(
+        &self,
+        caller_owner: &str,
+        receiver_profile: &str,
+    ) -> Result<Vec<String>, ShareDeny> {
         if !self.rules_ok {
             return Err(ShareDeny::RulesUnreadable);
         }
-        Ok(self
+        let rows: Vec<String> = self
             .kept
             .iter()
-            .filter(|row| row.receiver_profile == receiver_profile)
+            .filter(|row| {
+                row.receiver_profile == receiver_profile && row.receiver_owner == caller_owner
+            })
             .map(|row| row.row.text.clone())
-            .collect())
+            .collect();
+        if rows.is_empty() {
+            return Err(ShareDeny::NotOwner);
+        }
+        Ok(rows)
     }
 
-    pub fn kept_owner(&self, receiver_profile: &str) -> Option<&str> {
+    pub fn kept_owner(
+        &self,
+        caller_owner: &str,
+        receiver_profile: &str,
+    ) -> Result<&str, ShareDeny> {
+        if !self.rules_ok {
+            return Err(ShareDeny::RulesUnreadable);
+        }
         self.kept
             .iter()
-            .find(|row| row.receiver_profile == receiver_profile)
+            .find(|row| {
+                row.receiver_profile == receiver_profile && row.receiver_owner == caller_owner
+            })
             .map(|row| row.receiver_owner.as_str())
+            .ok_or(ShareDeny::NotOwner)
     }
 
-    pub fn receiver_write(&mut self, caller_profile: &str) -> Result<(), ShareDeny> {
+    pub fn receiver_write(
+        &mut self,
+        caller_owner: &str,
+        caller_profile: &str,
+    ) -> Result<(), ShareDeny> {
         self.ready()?;
-        if self.pending.is_some() || caller_profile != self.source_profile {
-            self.audit(AUDIT_DENY, self.pending_id(), caller_profile);
+        if caller_owner != self.owner_id
+            || caller_profile != self.source_profile
+            || self.pending.is_some()
+        {
+            self.audit(AUDIT_DENY, self.pending_id(), caller_profile)?;
             return Err(ShareDeny::Denied);
         }
         Ok(())
     }
 
-    pub fn change_scope(&mut self, scope: &str) -> Result<(), ShareDeny> {
+    pub fn change_scope(&mut self, caller_owner: &str, scope: &str) -> Result<(), ShareDeny> {
         self.ready()?;
-        let _ = parse_scope_name(scope)?;
-        if self.pending.is_some() {
-            return Ok(());
+        self.source_only(caller_owner)?;
+        let name = parse_scope_name(scope)?;
+        self.audit(AUDIT_CHANGE_SCOPE, self.pending_id(), "")?;
+        if self.pending.is_none() {
+            self.scope = name.0;
         }
-        self.scope = scope.to_string();
         Ok(())
     }
 
-    pub fn add_receiver(&mut self, profile: &str, owner: &[u8; 16]) -> Result<(), ShareDeny> {
+    pub fn add_receiver(
+        &mut self,
+        caller_owner: &str,
+        profile: &str,
+        owner: &[u8; 16],
+    ) -> Result<(), ShareDeny> {
         self.ready()?;
+        self.source_only(caller_owner)?;
         let profile = checked_id(profile)?;
-        if self.pending.is_some() {
-            return Ok(());
-        }
-        let owner_id = owner_id_from_bytes(owner);
-        self.receivers.push(Party { profile, owner_id });
+        let _owner_id = owner_id_from_bytes(owner);
+        self.audit(AUDIT_ADD_RECEIVER, self.pending_id(), &profile)?;
         Ok(())
     }
 
-    pub fn delete_receiver(&mut self, profile: &str) -> Result<(), ShareDeny> {
+    pub fn delete_receiver(&mut self, caller_owner: &str, profile: &str) -> Result<(), ShareDeny> {
         self.ready()?;
+        self.source_only(caller_owner)?;
         let profile = checked_id(profile)?;
+        let id = self.pending_id();
+        self.audit(AUDIT_RECEIVER_DELETED, id, &profile)?;
         self.receivers.retain(|party| party.profile != profile);
         let Some(pending) = self.pending.as_mut() else {
             return Ok(());
         };
         pending.receivers.retain(|party| party.profile != profile);
-        let id = pending.id;
         let empty = pending.receivers.is_empty();
         if empty {
             self.pending = None;
             self.indexes.clear();
         }
-        self.audit(AUDIT_RECEIVER_DELETED, id, &profile);
         Ok(())
     }
 
-    pub fn delete_source_profile(&mut self) -> Result<(), ShareDeny> {
+    pub fn delete_source_profile(&mut self, caller_owner: &str) -> Result<(), ShareDeny> {
         self.ready()?;
+        self.source_only(caller_owner)?;
         let id = self.pending_id();
+        self.audit(AUDIT_SOURCE_DELETED, id, "")?;
         self.pending = None;
         self.indexes.clear();
         self.live = false;
-        self.audit(AUDIT_SOURCE_DELETED, id, "");
         Ok(())
     }
 
-    pub fn source_rows(&self) -> Vec<String> {
-        self.rows.iter().map(|row| row.text.clone()).collect()
+    pub fn source_rows(&self, caller_owner: &str) -> Result<Vec<String>, ShareDeny> {
+        if !self.rules_ok {
+            return Err(ShareDeny::RulesUnreadable);
+        }
+        self.source_only(caller_owner)?;
+        Ok(self.rows.iter().map(|row| row.text.clone()).collect())
     }
 
     pub fn indexes(&self) -> &[String] {
@@ -548,49 +625,49 @@ impl ShareGate {
             .collect()
     }
 
-    pub fn to_bytes(&self) -> Vec<u8> {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, ShareDeny> {
         let mut out = Vec::new();
         out.extend_from_slice(b"MSH1");
-        push_str(&mut out, &self.owner_id);
-        push_str(&mut out, &self.source_profile);
-        push_str(&mut out, &self.scope);
+        push_str(&mut out, &self.owner_id)?;
+        push_str(&mut out, &self.source_profile)?;
+        push_str(&mut out, &self.scope)?;
         out.push(u8::from(self.approved));
         out.push(u8::from(self.live));
         out.push(u8::from(self.rules_ok));
         out.extend_from_slice(&self.clock.to_be_bytes());
         out.extend_from_slice(&self.next_row.to_be_bytes());
         out.extend_from_slice(&self.next_pending.to_be_bytes());
-        push_rows(&mut out, &self.rows);
-        push_parties(&mut out, &self.receivers);
+        push_rows(&mut out, &self.rows)?;
+        push_parties(&mut out, &self.receivers)?;
         match &self.pending {
             None => out.push(0),
             Some(pending) => {
                 out.push(1);
                 out.extend_from_slice(&pending.id.to_be_bytes());
                 out.push(u8::from(pending.no_answer_written));
-                push_rows(&mut out, &pending.snapshot);
-                push_parties(&mut out, &pending.receivers);
+                push_rows(&mut out, &pending.snapshot)?;
+                push_parties(&mut out, &pending.receivers)?;
             }
         }
-        push_u16(&mut out, self.kept.len());
+        push_u16(&mut out, self.kept.len())?;
         for kept in &self.kept {
-            push_str(&mut out, &kept.receiver_profile);
-            push_str(&mut out, &kept.receiver_owner);
+            push_str(&mut out, &kept.receiver_profile)?;
+            push_str(&mut out, &kept.receiver_owner)?;
             out.extend_from_slice(&kept.row.id.to_be_bytes());
-            push_str(&mut out, &kept.row.text);
+            push_str(&mut out, &kept.row.text)?;
         }
-        push_strs(&mut out, &self.indexes);
-        push_u16(&mut out, self.audits.len());
+        push_strs(&mut out, &self.indexes)?;
+        push_u16(&mut out, self.audits.len())?;
         for row in &self.audits {
-            push_str(&mut out, &row.owner_id);
+            push_str(&mut out, &row.owner_id)?;
             out.extend_from_slice(&row.time.to_be_bytes());
-            push_str(&mut out, &row.state);
+            push_str(&mut out, &row.state)?;
             out.extend_from_slice(&row.pending_id.to_be_bytes());
-            push_str(&mut out, &row.source_profile);
-            push_str(&mut out, &row.receiver_profile);
-            push_str(&mut out, &row.scope);
+            push_str(&mut out, &row.source_profile)?;
+            push_str(&mut out, &row.receiver_profile)?;
+            push_str(&mut out, &row.scope)?;
         }
-        out
+        Ok(out)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, ShareDeny> {
@@ -648,6 +725,31 @@ impl ShareGate {
         if !cur.done() || !rules_ok {
             return Err(ShareDeny::RulesUnreadable);
         }
+        valid_owner_id(&owner_id)?;
+        checked_id(&source_profile)?;
+        parse_scope_name(&scope)?;
+        validate_rows(&rows)?;
+        validate_parties(&receivers)?;
+        if let Some(pending) = pending.as_ref() {
+            validate_rows(&pending.snapshot)?;
+            validate_parties(&pending.receivers)?;
+        }
+        for row in &kept {
+            checked_id(&row.receiver_profile)?;
+            valid_owner_id(&row.receiver_owner)?;
+            sharing_text_ok(&row.row.text)?;
+        }
+        for row in &audits {
+            valid_owner_id(&row.owner_id)?;
+            if !known_state(&row.state) {
+                return Err(ShareDeny::RulesUnreadable);
+            }
+            if !row.receiver_profile.is_empty() {
+                checked_id(&row.receiver_profile)?;
+            }
+            checked_id(&row.source_profile)?;
+            parse_scope_name(&row.scope)?;
+        }
         Ok(Self {
             owner_id,
             source_profile,
@@ -664,15 +766,17 @@ impl ShareGate {
             kept,
             indexes,
             audits,
+            audit_port: allow_audit(),
         })
     }
 
-    fn no_answer(&mut self) -> Result<(), ShareDeny> {
+    fn no_answer(&mut self, caller_owner: &str) -> Result<(), ShareDeny> {
         self.ready()?;
+        self.source_only(caller_owner)?;
         if self.pending.is_none() {
             return Err(ShareDeny::AlreadyTerminal);
         }
-        self.open_again()
+        self.open_again(caller_owner)
     }
 
     fn ready(&self) -> Result<(), ShareDeny> {
@@ -701,7 +805,30 @@ impl ShareGate {
         self.pending.as_ref().map(|pending| pending.id).unwrap_or(0)
     }
 
-    fn audit(&mut self, state: &str, pending_id: u64, receiver: &str) {
+    fn owner_surface(&mut self, caller_owner: &str, target: &str) -> Result<(), ShareDeny> {
+        self.ready()?;
+        sharing_text_ok(target)?;
+        if caller_owner != self.owner_id {
+            self.audit(AUDIT_DENY, self.pending_id(), "")?;
+            return Err(ShareDeny::NotOwner);
+        }
+        Ok(())
+    }
+
+    fn audit(
+        &mut self,
+        state: &'static str,
+        pending_id: u64,
+        receiver: &str,
+    ) -> Result<(), ShareDeny> {
+        let outcome = if state.starts_with("share-deny") {
+            Outcome::Deny
+        } else {
+            Outcome::Allow
+        };
+        self.audit_port
+            .append(AuditRow::share_event(&self.owner_id, outcome, state))
+            .map_err(|_| ShareDeny::AuditFailed)?;
         self.clock += 1;
         self.audits.push(ShareAudit {
             owner_id: self.owner_id.clone(),
@@ -712,6 +839,7 @@ impl ShareGate {
             receiver_profile: receiver.to_string(),
             scope: self.scope.clone(),
         });
+        Ok(())
     }
 }
 
@@ -788,36 +916,113 @@ fn is_noncharacter(n: u32) -> bool {
     (0xFDD0..=0xFDEF).contains(&n) || n & 0xFFFF == 0xFFFE || n & 0xFFFF == 0xFFFF
 }
 
-fn push_u16(out: &mut Vec<u8>, len: usize) {
-    out.extend_from_slice(&(len as u16).to_be_bytes());
+fn push_u16(out: &mut Vec<u8>, len: usize) -> Result<(), ShareDeny> {
+    let len = u16::try_from(len).map_err(|_| ShareDeny::BadText)?;
+    out.extend_from_slice(&len.to_be_bytes());
+    Ok(())
 }
 
-fn push_str(out: &mut Vec<u8>, text: &str) {
-    push_u16(out, text.len());
+fn push_str(out: &mut Vec<u8>, text: &str) -> Result<(), ShareDeny> {
+    push_u16(out, text.len())?;
     out.extend_from_slice(text.as_bytes());
+    Ok(())
 }
 
-fn push_rows(out: &mut Vec<u8>, rows: &[Row]) {
-    push_u16(out, rows.len());
+fn push_rows(out: &mut Vec<u8>, rows: &[Row]) -> Result<(), ShareDeny> {
+    push_u16(out, rows.len())?;
     for row in rows {
         out.extend_from_slice(&row.id.to_be_bytes());
-        push_str(out, &row.text);
+        push_str(out, &row.text)?;
     }
+    Ok(())
 }
 
-fn push_parties(out: &mut Vec<u8>, parties: &[Party]) {
-    push_u16(out, parties.len());
+fn push_parties(out: &mut Vec<u8>, parties: &[Party]) -> Result<(), ShareDeny> {
+    push_u16(out, parties.len())?;
     for party in parties {
-        push_str(out, &party.profile);
-        push_str(out, &party.owner_id);
+        push_str(out, &party.profile)?;
+        push_str(out, &party.owner_id)?;
+    }
+    Ok(())
+}
+
+fn push_strs(out: &mut Vec<u8>, texts: &[String]) -> Result<(), ShareDeny> {
+    push_u16(out, texts.len())?;
+    for text in texts {
+        push_str(out, text)?;
+    }
+    Ok(())
+}
+
+fn validate_rows(rows: &[Row]) -> Result<(), ShareDeny> {
+    for row in rows {
+        sharing_text_ok(&row.text)?;
+    }
+    Ok(())
+}
+
+fn validate_parties(parties: &[Party]) -> Result<(), ShareDeny> {
+    for party in parties {
+        checked_id(&party.profile)?;
+        valid_owner_id(&party.owner_id)?;
+    }
+    Ok(())
+}
+
+fn valid_owner_id(raw: &str) -> Result<(), ShareDeny> {
+    let bytes = raw.as_bytes();
+    if bytes.len() != 32
+        || !bytes
+            .iter()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
+    {
+        return Err(ShareDeny::BadOwner);
+    }
+    Ok(())
+}
+
+fn known_state(state: &str) -> bool {
+    matches!(
+        state,
+        AUDIT_APPROVE
+            | AUDIT_DENY
+            | AUDIT_TURN_OFF
+            | AUDIT_KEEP
+            | AUDIT_DELETE
+            | AUDIT_CANCEL
+            | AUDIT_NO_ANSWER
+            | AUDIT_SOURCE_DELETED
+            | AUDIT_RECEIVER_DELETED
+            | AUDIT_ADD_RECEIVER
+            | AUDIT_CHANGE_SCOPE
+            | "share-deny-bad-scope"
+            | "share-deny-bad-text"
+            | "share-deny-rules-unreadable"
+            | "share-deny-not-owner"
+            | "share-deny-terminal"
+            | "share-deny-bad-owner"
+            | "share-deny-audit-failed"
+    )
+}
+
+struct AllowAudit;
+
+impl AuditPort for AllowAudit {
+    fn append(&mut self, _row: AuditRow) -> Result<(), AuditError> {
+        Ok(())
     }
 }
 
-fn push_strs(out: &mut Vec<u8>, texts: &[String]) {
-    push_u16(out, texts.len());
-    for text in texts {
-        push_str(out, text);
+struct FailAudit;
+
+impl AuditPort for FailAudit {
+    fn append(&mut self, _row: AuditRow) -> Result<(), AuditError> {
+        Err(AuditError)
     }
+}
+
+fn allow_audit() -> Box<dyn AuditPort> {
+    Box::new(AllowAudit)
 }
 
 struct Cursor<'a> {
@@ -930,7 +1135,8 @@ mod tests {
             scope: "notes".to_string(),
         })
         .expect("gate");
-        gate.approve("receiver", &recv_owner()).expect("approve");
+        gate.approve(&oid(&owner()), "receiver", &recv_owner())
+            .expect("approve");
         gate
     }
 
@@ -992,6 +1198,13 @@ mod tests {
         }
         assert!(sharing_text_ok(&char::from_u32(0x1FFFE).unwrap().to_string()).is_err());
         assert!(sharing_text_ok(&char::from_u32(0x10FFFF).unwrap().to_string()).is_err());
+        for name in ["\u{E0041}", "\u{FF41}", "\u{0430}", "e\u{0301}"] {
+            assert!(parse_scope_name(name).is_err(), "{name:?}");
+        }
+        assert!(sharing_text_ok("\u{E0041}").is_err());
+        assert!(sharing_text_ok("\u{FF41}").is_ok());
+        assert!(sharing_text_ok("\u{0430}").is_ok());
+        assert!(sharing_text_ok("e\u{0301}").is_ok());
     }
 
     #[test]
@@ -1006,7 +1219,8 @@ mod tests {
             .read_live(&oid(&recv_owner()), "receiver")
             .expect_err("deny");
         assert_eq!(err, ShareDeny::Denied);
-        gate.approve("receiver", &recv_owner()).expect("approve");
+        gate.approve(&oid(&owner()), "receiver", &recv_owner())
+            .expect("approve");
         assert!(gate
             .read_live(&oid(&recv_owner()), "receiver")
             .expect("live")
@@ -1026,7 +1240,7 @@ mod tests {
             gate.read_live(&recv, "receiver").expect("restored"),
             vec!["live".to_string()]
         );
-        let mut again = ShareGate::from_bytes(&gate.to_bytes()).expect("restart");
+        let mut again = ShareGate::from_bytes(&gate.to_bytes().expect("bytes")).expect("restart");
         again.turn_off(&owner).expect("off");
         again.choose(&owner, ShareChoice::Cancel).expect("cancel");
         assert!(!again.pending_open());
@@ -1042,13 +1256,13 @@ mod tests {
         let owner = oid(&owner());
         gate.put(&owner, "held").expect("put");
         gate.turn_off(&owner).expect("off");
-        gate.esc().expect("esc");
-        let mut again = ShareGate::from_bytes(&gate.to_bytes()).expect("restart");
+        gate.esc(&owner).expect("esc");
+        let mut again = ShareGate::from_bytes(&gate.to_bytes().expect("bytes")).expect("restart");
         assert!(again.pending_open());
         assert!(again.view_snapshot(&owner).expect("snap") == vec!["held".to_string()]);
         again.forget_no_answer_audit();
-        again.open_again().expect("once");
-        again.open_again().expect("again");
+        again.open_again(&owner).expect("once");
+        again.open_again(&owner).expect("again");
         assert_eq!(
             again
                 .audits()
@@ -1064,6 +1278,7 @@ mod tests {
     fn test_3_keep_hands_the_old_text_and_skips_later_writes() {
         let mut gate = opened();
         let owner = oid(&owner());
+        let recv = oid(&recv_owner());
         let old = gate.put(&owner, "old").expect("put");
         let dropped = gate.put(&owner, "drop-me").expect("drop");
         gate.turn_off(&owner).expect("off");
@@ -1071,19 +1286,21 @@ mod tests {
         gate.put(&owner, "later").expect("later");
         gate.delete_row(&owner, dropped).expect("del");
         gate.choose(&owner, ShareChoice::Keep).expect("keep");
-        let exported = gate.export_kept("receiver").expect("export");
+        let exported = gate.export_kept(&recv, "receiver").expect("export");
         assert_eq!(exported, vec!["old".to_string()]);
         assert!(!exported
             .iter()
             .any(|text| text == "redacted" || text == "later"));
-        assert!(gate.source_rows().iter().any(|text| text == "later"));
-        assert!(gate.source_rows().iter().any(|text| text == "redacted"));
+        let live = gate.source_rows(&owner).expect("rows");
+        assert!(live.iter().any(|text| text == "later"));
+        assert!(live.iter().any(|text| text == "redacted"));
     }
 
     #[test]
     fn test_4_delete_during_pending_and_source_profile_deleted() {
         let mut gate = opened();
         let owner = oid(&owner());
+        let recv = oid(&recv_owner());
         let id = gate.put(&owner, "gone").expect("put");
         gate.put(&owner, "stay").expect("stay");
         gate.turn_off(&owner).expect("off");
@@ -1094,32 +1311,39 @@ mod tests {
             .contains(&"gone".to_string()));
         gate.choose(&owner, ShareChoice::Keep).expect("keep");
         assert!(!gate
-            .export_kept("receiver")
+            .export_kept(&recv, "receiver")
             .expect("kept")
             .contains(&"gone".to_string()));
         let mut gate = opened();
         gate.put(&owner, "src").expect("put");
         gate.turn_off(&owner).expect("off");
-        gate.delete_source_profile().expect("src del");
+        gate.delete_source_profile(&owner).expect("src del");
         assert!(!gate.pending_open());
-        assert!(gate.export_kept("receiver").expect("none").is_empty());
+        assert!(gate.export_kept(&recv, "receiver").is_err());
         assert!(gate
             .audits()
             .iter()
             .any(|row| row.state() == AUDIT_SOURCE_DELETED));
-        assert_eq!(gate.source_rows(), vec!["src".to_string()]);
+        assert_eq!(
+            gate.source_rows(&owner).expect("rows"),
+            vec!["src".to_string()]
+        );
     }
 
     #[test]
     fn test_5_delete_purges_the_snapshot_and_leaves_source_rows() {
         let mut gate = opened();
         let owner = oid(&owner());
+        let recv = oid(&recv_owner());
         gate.put(&owner, "source-row").expect("put");
         gate.turn_off(&owner).expect("off");
         gate.choose(&owner, ShareChoice::Delete).expect("del");
-        assert!(gate.export_kept("receiver").expect("none").is_empty());
+        assert!(gate.export_kept(&recv, "receiver").is_err());
         assert!(gate.indexes().is_empty());
-        assert_eq!(gate.source_rows(), vec!["source-row".to_string()]);
+        assert_eq!(
+            gate.source_rows(&owner).expect("rows"),
+            vec!["source-row".to_string()]
+        );
         assert!(ShareGate::residue_note().contains("not a secure erase"));
     }
 
@@ -1133,7 +1357,7 @@ mod tests {
         assert!(gate.view_snapshot(&owner).is_ok());
         assert!(gate.view_snapshot(&recv).is_err());
         assert!(gate.export_snapshot(&owner).is_err());
-        assert!(gate.receiver_write("receiver").is_err());
+        assert!(gate.receiver_write(&recv, "receiver").is_err());
     }
 
     #[test]
@@ -1188,18 +1412,20 @@ mod tests {
     fn test_10_pending_scope_and_opt_in_do_not_change_the_snapshot() {
         let mut gate = opened();
         let owner = oid(&owner());
+        let recv = oid(&recv_owner());
         gate.put(&owner, "fixed").expect("put");
         gate.turn_off(&owner).expect("off");
-        gate.change_scope("other-scope").expect("scope");
-        gate.add_receiver("late", &other_owner()).expect("late");
+        gate.change_scope(&owner, "other-scope").expect("scope");
+        gate.add_receiver(&owner, "late", &other_owner())
+            .expect("late");
         assert_eq!(
             gate.view_snapshot(&owner).expect("snap"),
             vec!["fixed".to_string()]
         );
         gate.choose(&owner, ShareChoice::Keep).expect("keep");
-        assert!(gate.export_kept("late").expect("late").is_empty());
+        assert!(gate.export_kept(&oid(&other_owner()), "late").is_err());
         assert_eq!(
-            gate.export_kept("receiver").expect("recv"),
+            gate.export_kept(&recv, "receiver").expect("recv"),
             vec!["fixed".to_string()]
         );
     }
@@ -1208,15 +1434,19 @@ mod tests {
     fn test_11_one_choice_and_one_receiver_delete_leaves_the_snapshot() {
         let mut gate = opened();
         let owner = oid(&owner());
-        gate.approve("other", &other_owner()).expect("other");
+        gate.approve(&owner, "other", &other_owner())
+            .expect("other");
         gate.put(&owner, "shared").expect("put");
         gate.turn_off(&owner).expect("off");
         assert_eq!(gate.confirm_lines().len(), 2);
-        gate.delete_receiver("other").expect("one");
+        gate.delete_receiver(&owner, "other").expect("one");
         assert!(gate.pending_open());
-        gate.delete_receiver("receiver").expect("last");
+        gate.delete_receiver(&owner, "receiver").expect("last");
         assert!(!gate.pending_open());
-        assert_eq!(gate.source_rows(), vec!["shared".to_string()]);
+        assert_eq!(
+            gate.source_rows(&owner).expect("rows"),
+            vec!["shared".to_string()]
+        );
     }
 
     #[test]
@@ -1224,9 +1454,9 @@ mod tests {
         let mut gate = opened();
         let owner = oid(&owner());
         gate.turn_off(&owner).expect("off");
-        gate.esc().expect("esc");
+        gate.esc(&owner).expect("esc");
         assert!(gate.pending_open());
-        gate.dialog_close().expect("close");
+        gate.dialog_close(&owner).expect("close");
         assert!(gate.pending_open());
         assert_ne!(gate.audits().last().expect("row").state(), AUDIT_CANCEL);
     }
@@ -1257,35 +1487,44 @@ mod tests {
         let owner = oid(&owner());
         let other = oid(&other_owner());
         gate.turn_off(&owner).expect("off");
-        for path in ["export", "diff", "search", "embedding", "backup"] {
-            assert_eq!(
-                gate.non_owner_path(&other, path),
-                Err(ShareDeny::NotOwner),
-                "{path}"
-            );
-        }
-        assert!(gate.non_owner_path(&owner, "export").is_ok());
+        assert_eq!(gate.view_snapshot(&other), Err(ShareDeny::NotOwner));
+        assert_eq!(gate.export_snapshot(&other), Err(ShareDeny::NotOwner));
+        assert_eq!(gate.diff_snapshot(&other, "diff"), Err(ShareDeny::NotOwner));
+        assert_eq!(
+            gate.search_snapshot(&other, "search"),
+            Err(ShareDeny::NotOwner)
+        );
+        assert_eq!(
+            gate.embeddings_snapshot(&other, "embed"),
+            Err(ShareDeny::NotOwner)
+        );
+        assert_eq!(
+            gate.backup_listing(&other, "backup"),
+            Err(ShareDeny::NotOwner)
+        );
+        assert!(gate.view_snapshot(&owner).is_ok());
     }
 
     #[test]
     fn test_15_kept_copy_survives_source_delete_and_cancel_shows_pending_writes() {
         let mut gate = opened();
         let owner = oid(&owner());
+        let recv = oid(&recv_owner());
         gate.put(&owner, "kept").expect("put");
         gate.turn_off(&owner).expect("off");
         gate.put(&owner, "during").expect("during");
         gate.choose(&owner, ShareChoice::Keep).expect("keep");
         assert_eq!(
-            gate.export_kept("receiver").expect("exp"),
+            gate.export_kept(&recv, "receiver").expect("exp"),
             vec!["kept".to_string()]
         );
         assert_eq!(
-            gate.kept_owner("receiver"),
-            Some(oid(&recv_owner()).as_str())
+            gate.kept_owner(&recv, "receiver").expect("owner"),
+            recv.as_str()
         );
         gate.delete_row(&owner, 1).expect("src del");
         assert_eq!(
-            gate.export_kept("receiver").expect("still"),
+            gate.export_kept(&recv, "receiver").expect("still"),
             vec!["kept".to_string()]
         );
         let mut gate = opened();
@@ -1306,6 +1545,113 @@ mod tests {
             Err(ShareDeny::RulesUnreadable)
         );
         assert!(ShareGate::from_bytes(b"nope").is_err());
+    }
+
+    #[test]
+    fn a_non_owner_is_denied_on_each_owner_method() {
+        let mut gate = opened();
+        let owner = oid(&owner());
+        let other = oid(&other_owner());
+        assert_eq!(
+            gate.approve(&other, "extra", &other_owner()),
+            Err(ShareDeny::NotOwner)
+        );
+        assert_eq!(
+            gate.add_receiver(&other, "extra", &other_owner()),
+            Err(ShareDeny::NotOwner)
+        );
+        assert_eq!(gate.change_scope(&other, "other"), Err(ShareDeny::NotOwner));
+        assert_eq!(
+            gate.delete_receiver(&other, "receiver"),
+            Err(ShareDeny::NotOwner)
+        );
+        assert_eq!(gate.delete_source_profile(&other), Err(ShareDeny::NotOwner));
+        gate.turn_off(&owner).expect("off");
+        assert_eq!(gate.esc(&other), Err(ShareDeny::NotOwner));
+        assert_eq!(gate.dialog_close(&other), Err(ShareDeny::NotOwner));
+        assert_eq!(gate.open_again(&other), Err(ShareDeny::NotOwner));
+    }
+
+    #[test]
+    fn an_unapproved_receiver_cannot_read() {
+        let mut gate = ShareGate::new(ShareParts {
+            owner: owner(),
+            source_profile: "source".to_string(),
+            scope: "notes".to_string(),
+        })
+        .expect("gate");
+        let owner = oid(&owner());
+        let recv = oid(&recv_owner());
+        gate.add_receiver(&owner, "receiver", &recv_owner())
+            .expect("add");
+        assert_eq!(gate.read_live(&recv, "receiver"), Err(ShareDeny::Denied));
+        assert_eq!(
+            gate.audits()
+                .iter()
+                .filter(|row| row.state() == "share-add-receiver")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_different_owner_with_the_same_profile_is_denied() {
+        let mut gate = opened();
+        let owner = oid(&owner());
+        let recv = oid(&recv_owner());
+        let other = oid(&other_owner());
+        gate.put(&owner, "kept").expect("put");
+        gate.turn_off(&owner).expect("off");
+        gate.choose(&owner, ShareChoice::Keep).expect("keep");
+        assert_eq!(
+            gate.export_kept(&other, "receiver"),
+            Err(ShareDeny::NotOwner)
+        );
+        assert_eq!(
+            gate.kept_owner(&other, "receiver"),
+            Err(ShareDeny::NotOwner)
+        );
+        assert!(gate.receiver_write(&other, "receiver").is_err());
+        assert_eq!(gate.source_rows(&other), Err(ShareDeny::NotOwner));
+        assert!(gate.export_kept(&recv, "receiver").is_ok());
+    }
+
+    #[test]
+    fn oversized_text_and_a_tampered_record_fail_closed() {
+        let mut gate = opened();
+        let owner = oid(&owner());
+        let huge = "a".repeat((u16::MAX as usize) + 1);
+        assert_eq!(gate.put(&owner, &huge), Err(ShareDeny::BadText));
+        gate.put(&owner, "held").expect("put");
+        let mut bytes = gate.to_bytes().expect("bytes");
+        let notes = bytes
+            .windows(5)
+            .position(|window| window == b"notes")
+            .expect("scope");
+        bytes[notes] = b'N';
+        assert!(ShareGate::from_bytes(&bytes).is_err());
+        let mut bytes = gate.to_bytes().expect("bytes");
+        let text = bytes
+            .windows(4)
+            .position(|window| window == b"held")
+            .expect("text");
+        bytes[text] = 0x0A;
+        assert!(ShareGate::from_bytes(&bytes).is_err());
+        bytes = gate.to_bytes().expect("bytes");
+        bytes.push(0);
+        assert!(matches!(
+            ShareGate::from_bytes(&bytes),
+            Err(ShareDeny::RulesUnreadable)
+        ));
+    }
+
+    #[test]
+    fn an_audit_append_failure_fails_closed() {
+        let mut gate = opened();
+        let owner = oid(&owner());
+        gate.fail_audit();
+        assert_eq!(gate.turn_off(&owner), Err(ShareDeny::AuditFailed));
+        assert!(!gate.pending_open());
     }
 
     #[test]

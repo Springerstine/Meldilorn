@@ -10,6 +10,10 @@ The gate starts denied. The owner approves a receiver before that receiver can r
 
 A scope name matches `^[a-z0-9]+([-_][a-z0-9]+)*$`. The length is 1 to 128 raw bytes. The check does not fold and it does not truncate. Free text rejects C0, DEL, C1, Unicode 16.0.0 format characters, bidi controls, U+2028, U+2029, and non-characters.
 
-Audit rows use fixed labels. They hold ids and a time. They do not hold snapshot text. An invalid scope name and an unreadable rule file fail closed.
+Audit rows go through `AuditPort`. A failed append fails closed and does not apply the step. The time field is a counter. The gate adds one on each row. It does not read a wall clock.
+
+These steps write one row: approve (`share-approve`), turn-off (`share-turn-off`), add receiver (`share-add-receiver`), change scope (`share-change-scope`), Keep (`share-keep`), Delete (`share-delete`), Cancel (`share-cancel`), and No answer (`share-no-answer`). A source-profile delete writes `share-source-deleted`. A receiver delete writes `share-receiver-deleted`. A denied read writes `share-deny`. A second turn-off does not write a second row.
+
+An invalid scope name, a tampered record, and an unreadable rule file fail closed. A text longer than 65535 bytes is rejected. The store read stops at 1 MiB.
 
 The store writes the gate bytes. `meldi-ui` does not depend on that store.

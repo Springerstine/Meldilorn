@@ -5,7 +5,12 @@
 use std::io::{self, Read};
 use std::path::Path;
 
+use meldi_core::{ShareDeny, ShareGate};
+
 use crate::host_fs::{self, open_regular};
+
+/// The share file read stops at this size. A longer file is unreadable.
+const SHARE_STATE_CAP: usize = 1_048_576;
 
 pub fn save_share_state(dir: &Path, bytes: &[u8]) -> io::Result<()> {
     host_fs::ensure_owner_dir(dir)?;
@@ -15,8 +20,27 @@ pub fn save_share_state(dir: &Path, bytes: &[u8]) -> io::Result<()> {
 pub fn load_share_state(dir: &Path) -> io::Result<Vec<u8>> {
     let mut file = open_regular(&dir.join("share-state"))?;
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
+    let mut buf = [0u8; 8192];
+    loop {
+        let read = file.read(&mut buf)?;
+        if read == 0 {
+            break;
+        }
+        if bytes.len().saturating_add(read) > SHARE_STATE_CAP {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "share state is too large",
+            ));
+        }
+        bytes.extend_from_slice(&buf[..read]);
+    }
     Ok(bytes)
+}
+
+/// A missing file, a long file, or a bad record is `RulesUnreadable`.
+pub fn load_share_gate(dir: &Path) -> Result<ShareGate, ShareDeny> {
+    let bytes = load_share_state(dir).map_err(|_| ShareDeny::RulesUnreadable)?;
+    ShareGate::from_bytes(&bytes)
 }
 
 #[cfg(test)]
@@ -38,10 +62,11 @@ mod tests {
         })
         .expect("gate");
         let owner = meldi_core::owner_id_from_bytes(&[9u8; 16]);
-        gate.approve("receiver", &[8u8; 16]).expect("approve");
+        gate.approve(&owner, "receiver", &[8u8; 16])
+            .expect("approve");
         gate.put(&owner, "held").expect("put");
         gate.turn_off(&owner).expect("off");
-        save_share_state(&dir, &gate.to_bytes()).expect("save");
+        save_share_state(&dir, &gate.to_bytes().expect("bytes")).expect("save");
         let loaded = load_share_state(&dir).expect("load");
         let mut again = ShareGate::from_bytes(&loaded).expect("bytes");
         again.choose(&owner, ShareChoice::Cancel).expect("cancel");

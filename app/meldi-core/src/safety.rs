@@ -97,6 +97,11 @@ impl AuditRow {
     pub fn trust_revoke(owner_id: &str) -> Self {
         Self::from_profile(owner_id, Outcome::Allow, "trust-revoke")
     }
+
+    /// One sharing row. The label is a fixed static string. It holds no raw text.
+    pub fn share_event(owner_id: &str, outcome: Outcome, label: &'static str) -> Self {
+        Self::from_profile(owner_id, outcome, label)
+    }
 }
 
 fn short_label(label: &str) -> bool {

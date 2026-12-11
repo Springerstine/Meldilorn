@@ -262,6 +262,12 @@ impl<A: AuditPort> AwsLcVerifier<A> {
             return Ok(Vec::new());
         };
         let (parsed, ids) = self.parse_revocation_bytes(&bytes)?;
+        if !recorded && parsed.generation() < floor {
+            return Err(TrustDeny::LowGeneration);
+        }
+        if parsed.generation() < floor {
+            return Err(TrustDeny::LowGeneration);
+        }
         if parsed.generation() < stored {
             return Err(TrustDeny::LowGeneration);
         }
@@ -463,8 +469,9 @@ impl<A: AuditPort> AwsLcVerifier<A> {
             parsed.ed25519_sig(),
             parsed.mldsa_sig(),
         )?;
+        let floor = parse_keyset(&self.keyset_artifact)?.min_revocation_generation;
         let (_recorded, stored) = self.revocation_counter()?;
-        if parsed.generation() <= stored {
+        if parsed.generation() < floor || parsed.generation() <= stored {
             return Err(TrustDeny::LowGeneration);
         }
         let mut sealed = parsed.to_bytes().to_vec();
@@ -1188,6 +1195,29 @@ mod tests {
         let err = verify_plugin(&mut fix).expect_err("floor");
         assert_eq!(err, TrustDeny::RevocationUnreadable);
         assert_one_deny(&fix.rows, TrustDeny::RevocationUnreadable);
+    }
+
+    #[test]
+    fn a_list_below_the_floor_is_rejected_without_a_counter() {
+        let mut fix = fixture_floor(5);
+        let artifact = fix.leaf_id.to_vec();
+        let sealed = seal_kind(
+            TrustKind::Revocation,
+            fix.signer.signer_key_id(),
+            1,
+            &artifact,
+            &fix.signer,
+        )
+        .expect("list");
+        super::write_private_atomic(&fix.dir.join("revocation"), &sealed).expect("write");
+        fix.rows.borrow_mut().clear();
+        let err = verify_plugin(&mut fix).expect_err("below");
+        assert_eq!(err, TrustDeny::LowGeneration);
+        let err = fix
+            .verifier
+            .ingest_revocation(&sealed[..ENVELOPE_LEN], &artifact)
+            .expect_err("ingest");
+        assert_eq!(err, TrustDeny::LowGeneration);
     }
 
     #[test]
