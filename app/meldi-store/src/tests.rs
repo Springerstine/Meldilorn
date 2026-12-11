@@ -98,12 +98,9 @@ impl MemoryPort for FakePort {
 
 fn file_has(root: &Path, profile: &str, needle: &[u8]) -> bool {
     let path = root.join("memory").join(profile).join("memory.sqlite");
-    match std::fs::read(path) {
-        Ok(bytes) if needle.len() <= bytes.len() => {
-            bytes.windows(needle.len()).any(|window| window == needle)
-        }
-        _ => false,
-    }
+    let bytes = std::fs::read(&path)
+        .unwrap_or_else(|err| panic!("memory file {} is missing: {err}", path.display()));
+    needle.len() <= bytes.len() && bytes.windows(needle.len()).any(|window| window == needle)
 }
 
 fn assert_modes(store: &mut MemoryStore) {

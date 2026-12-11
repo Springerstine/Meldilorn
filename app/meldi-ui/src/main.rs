@@ -183,15 +183,97 @@ mod tests {
     fn the_page_crate_does_not_pull_the_model_client_or_the_file_store() {
         let cargo = include_str!("../Cargo.toml");
         assert!(cargo.contains("meldi-core"));
-        assert!(!cargo.contains("meldi-local"));
-        assert!(!cargo.contains("meldi-store"));
-        assert!(!cargo.contains("ureq"));
-        assert!(!cargo.contains("rusqlite"));
-        assert!(!cargo.contains("rustls"));
+        let lock = include_str!("../../Cargo.lock");
+        let reached = resolved_names(lock, "meldi-ui");
+        assert!(reached.iter().any(|name| name == "meldi-core"));
+        for banned in [
+            "meldi-local",
+            "meldi-store",
+            "ureq",
+            "rusqlite",
+            "rustls",
+            "aws-lc-rs",
+        ] {
+            assert!(
+                !reached.iter().any(|name| name == banned),
+                "{banned} is in the page graph"
+            );
+        }
         let source = include_str!("screen.rs");
         assert!(source.contains("UiPort"));
         assert!(!source.contains("LocalClient"));
         assert!(!source.contains("MemoryStore"));
+    }
+
+    fn resolved_names(lock: &str, root: &str) -> Vec<String> {
+        let mut packages = Vec::new();
+        for block in lock.split("[[package]]").skip(1) {
+            let mut name = String::new();
+            let mut version = String::new();
+            let mut deps = Vec::new();
+            let mut in_deps = false;
+            for line in block.lines() {
+                if let Some(rest) = line.strip_prefix("name = \"") {
+                    name = rest.trim_end_matches('"').to_string();
+                } else if let Some(rest) = line.strip_prefix("version = \"") {
+                    version = rest.trim_end_matches('"').to_string();
+                }
+                if line.starts_with("dependencies = [") {
+                    in_deps = true;
+                    continue;
+                }
+                if in_deps {
+                    if line.starts_with(']') {
+                        in_deps = false;
+                        continue;
+                    }
+                    let trimmed = line.trim().trim_end_matches(',').trim_matches('"');
+                    let mut parts = trimmed.split_whitespace();
+                    let dep_name = parts.next().unwrap_or("");
+                    let dep_version = parts.next().unwrap_or("");
+                    if !dep_name.is_empty() {
+                        deps.push((dep_name.to_string(), dep_version.to_string()));
+                    }
+                }
+            }
+            if !name.is_empty() {
+                packages.push((name, version, deps));
+            }
+        }
+        let Some((_, root_version, _)) = packages.iter().find(|(name, _, _)| name == root) else {
+            return Vec::new();
+        };
+        let mut seen = Vec::new();
+        let mut names = Vec::new();
+        let mut queue = vec![(root.to_string(), root_version.clone())];
+        while let Some((name, version)) = queue.pop() {
+            if seen
+                .iter()
+                .any(|(have_name, have_version)| have_name == &name && have_version == &version)
+            {
+                continue;
+            }
+            seen.push((name.clone(), version.clone()));
+            names.push(name.clone());
+            for (_, pkg_version, deps) in packages
+                .iter()
+                .filter(|(pkg_name, pkg_version, _)| pkg_name == &name && pkg_version == &version)
+            {
+                let _ = pkg_version;
+                for (dep_name, dep_version) in deps {
+                    if dep_version.is_empty() {
+                        for (item_name, item_version, _) in
+                            packages.iter().filter(|(pkg, _, _)| pkg == dep_name)
+                        {
+                            queue.push((item_name.clone(), item_version.clone()));
+                        }
+                    } else {
+                        queue.push((dep_name.clone(), dep_version.clone()));
+                    }
+                }
+            }
+        }
+        names
     }
 
     #[test]

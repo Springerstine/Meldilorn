@@ -5,7 +5,7 @@
 - Owner: Dev Architect. Reviewers: Dev Security, Dev Design.
 - Format: MADR (https://adr.github.io/madr/)
 - Related: ADR-0006, ADR-0012, ADR-0013. R-UI-4.
-- Zachary approved Option B on 2026-12-11.
+- Zachary approved Option B on 2026-12-11 at 08:53 CT.
 
 ## Context and problem
 
@@ -42,13 +42,13 @@
 
 **Option B.**
 
-Zachary approved Option B on 2026-12-11. `meldi-core` is pure domain plus ports. `meldi-local` and `meldi-store` are the adapters. The shell wires them. The page does not.
+Zachary approved Option B on 2026-12-11 at 08:53 CT. `meldi-core` is pure domain plus ports. `meldi-local` and `meldi-store` are the adapters. The shell wires them. The page does not.
 
 `owner_fs` stays private to `meldi-core`. The memory file helpers live in `meldi-store`. The page cannot call them.
 
 ## Consequences
 
-- Good: R-UI-4 can fail a test when the page names the model client or the file store.
+- Good: R-UI-4 can fail a test when the resolved lock graph of the page names the model client or the file store. The test reads `app/Cargo.lock`, not only the page manifest.
 - Good: TLS and SQLite stay out of the domain crate.
 - Bad: The store and the core each have host file checks. A change to those checks must be made in both places.
 

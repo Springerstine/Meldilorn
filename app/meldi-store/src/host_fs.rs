@@ -3,6 +3,9 @@
 //! Host file helpers for the memory file store.
 //! The page crate cannot call these. The core keeps its own copy for profiles and staging.
 
+#[cfg(not(unix))]
+compile_error!("the memory file store fails closed off unix");
+
 #[cfg(all(
     any(target_os = "linux", target_os = "android"),
     any(target_arch = "x86_64", target_arch = "x86")
@@ -155,7 +158,9 @@ fn tighten_fd(file: &File, mode: u32) -> io::Result<()> {
     #[cfg(not(unix))]
     {
         let _ = (file, mode);
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "unix only"));
     }
+    #[cfg(unix)]
     Ok(())
 }
 
@@ -168,7 +173,7 @@ pub(crate) fn single_link(meta: &fs::Metadata) -> bool {
     #[cfg(not(unix))]
     {
         let _ = meta;
-        true
+        false
     }
 }
 
@@ -216,6 +221,7 @@ fn create_one_dir(path: &Path) -> io::Result<()> {
     }
     #[cfg(not(unix))]
     {
-        fs::DirBuilder::new().create(path)
+        let _ = path;
+        Err(io::Error::new(io::ErrorKind::Unsupported, "unix only"))
     }
 }

@@ -7,7 +7,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-pub fn ensure_owner_dir(path: &Path) -> io::Result<()> {
+pub(crate) fn ensure_owner_dir(path: &Path) -> io::Result<()> {
     let mut acc = PathBuf::new();
     let parts: Vec<Component> = path.components().collect();
     for (index, component) in parts.iter().enumerate() {
@@ -66,7 +66,7 @@ pub(crate) fn open_nofollow(path: &Path) -> io::Result<File> {
 /// A regular-file read does not block, so the flag does not need to be cleared.
 /// Clearing it needs `fcntl`, and that call is unsafe. This crate forbids unsafe.
 /// A FIFO or other non-regular file is refused before any read.
-pub fn open_regular(path: &Path) -> io::Result<File> {
+pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
     let file = open_nofollow(path)?;
     let meta = file.metadata()?;
     if meta.file_type().is_symlink() || !meta.is_file() || !single_link(&meta) {
@@ -84,7 +84,7 @@ pub(crate) fn tighten_dir(path: &Path) -> io::Result<()> {
     tighten_fd(&file, 0o700)
 }
 
-pub fn tighten_file(path: &Path) -> io::Result<()> {
+pub(crate) fn tighten_file(path: &Path) -> io::Result<()> {
     let file = open_regular(path)?;
     tighten_fd(&file, 0o600)
 }
@@ -96,15 +96,16 @@ fn tighten_fd(file: &File, mode: u32) -> io::Result<()> {
         let mut perms = file.metadata()?.permissions();
         perms.set_mode(mode);
         file.set_permissions(perms)?;
+        Ok(())
     }
     #[cfg(not(unix))]
     {
         let _ = (file, mode);
+        Err(io::Error::new(io::ErrorKind::Unsupported, "unix only"))
     }
-    Ok(())
 }
 
-pub fn single_link(meta: &fs::Metadata) -> bool {
+pub(crate) fn single_link(meta: &fs::Metadata) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -113,7 +114,7 @@ pub fn single_link(meta: &fs::Metadata) -> bool {
     #[cfg(not(unix))]
     {
         let _ = meta;
-        true
+        false
     }
 }
 
@@ -132,6 +133,7 @@ fn create_one_dir(path: &Path) -> io::Result<()> {
     }
     #[cfg(not(unix))]
     {
-        fs::DirBuilder::new().create(path)
+        let _ = path;
+        Err(io::Error::new(io::ErrorKind::Unsupported, "unix only"))
     }
 }

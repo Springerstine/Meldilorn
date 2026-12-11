@@ -49,7 +49,9 @@ Spike S1 is INCONCLUSIVE. The Python comparison did not run. A product Laya slic
 
 R-ML2-13 was the PROPOSED Keep sentence. Phase 3 Q9 (Zachary, 2026-12-05) replaces the test strings with four labels. Test 8 asserts "Give a copy", "End with no copy", "Turn sharing back on", and "Decide later". There is no second confirm. The outcomes stay the same. The old sentence is not the test string.
 
-Phase 3 Q8 sets the scope-name limit. The max is 128 UTF-8 bytes after NFC. The system rejects a longer name. It does not truncate. An allow-list applies. Bidi controls are banned. The allow-list characters are not in the decision. P3-8 uses this limit. It does not invent the character list.
+Phase 3 Q8 set the scope-name limit at 128 UTF-8 bytes after NFC, and it left the allow-list OPEN. ADR-0021 supersedes that line.
+
+Zachary approved Option A on 2026-12-11 at 11:21 CT. The approval is an owner chat decision. It covers aws-lc-rs 1.19.0 behind `TrustVerifier`, the v1 envelope, and the ASCII scope-name rule. The name matches `^[a-z0-9]+([-_][a-z0-9]+)*$`. The length is 1 to 128 raw bytes. P3-7 records that rule. P3-7 does not implement it.
 
 ### Tests 1 to 15
 
@@ -63,7 +65,7 @@ The list in `data-and-memory.md` section 6 is the P1 sharing gate. ADR-0011 is A
 | 4 | A delete during Pending removes that row from the snapshot and its indexes. | P3-8 for that delete. The "source profile deleted" audit name is accepted (phase 3 Q10). P3-9 covers that part. |
 | 5 | Delete of the share purges the snapshot. Source rows stay. The receiver has no kept copy and no derived cache, index, or embedding (R-ML2-19, R-ML2-21). | P3-8 |
 | 6 | A profile that is not the owner cannot read the snapshot. | P3-8 for that read. Source view, export of the snapshot, and a receiver write ban are accepted (phase 3 Q10). P3-9 covers those parts. |
-| 7 | Each state change writes one audit row. The fields are owner id, time, state name, pending id, source profile id, receiving profile id, and scope name. The row has no snapshot content (R-ML2-23). The scope name is escaped. The max is 128 UTF-8 bytes after NFC (phase 3 Q8). | P3-8 |
+| 7 | Each state change writes one audit row. The fields are owner id, time, state name, pending id, source profile id, receiving profile id, and scope name. The row has no snapshot content (R-ML2-23). The scope name is escaped. The old max of 128 UTF-8 bytes after NFC (phase 3 Q8) is superseded by ADR-0021. | P3-8 |
 | 8 | The test asserts the phase 3 Q9 labels: "Give a copy", "End with no copy", "Turn sharing back on", and "Decide later". The profile name renders as text (R-ML2-22). There is no second confirm. | P3-8 |
 | 9 | A second turn-off on the same scope does not take a second snapshot. | P3-9. Phase 3 Q10 accepts the rule. |
 | 10 | A scope change or an opt-in change during Pending does not change the snapshot. A new receiver does not join that pending choice. | P3-9. Phase 3 Q10 accepts the rule. |
@@ -139,7 +141,7 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 ### P3-4. Safety rules
 
 - Scope: allow, ask, and deny. The audit log. Secrets by name only. The core still checks the permission list (R-SAFE-1, R-SAFE-2, R-SAFE-3, R-SAFE-4, R-SAFE-5, R-SAFE-14, R-TOOL-3).
-- The signer is not in this slice. ADR-0015 stays ACCEPTED. Zachary confirmed the pair. He did not name it first. The envelope design is OPEN and blocks any signing code. Owner: Dev Security. Phase 3 Q18 field grammars are OPEN. Owner: Dev Security. This slice does not invent them.
+- The signer is not in this slice. ADR-0015 stays ACCEPTED. Zachary confirmed the pair. He did not name it first. The envelope design was OPEN and blocked signing code. That sentence is superseded by ADR-0021. Owner: Dev Security. Phase 3 Q18 field grammars are OPEN. Owner: Dev Security. This slice does not invent them.
 - Exit test: the matching rows in `security-and-sandboxing.md` section 6. R-SAFE-10 and R-SAFE-13 stay TODO in that table until their text exists. The granted-path slice and the open-file slice meet R-SAFE-7 and partly meet R-SAFE-6.
 - Carries closed: none of the sharing gate.
 
@@ -158,15 +160,15 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 
 ### P3-7. Built-in trust verifier
 
-- Scope: `TrustPort` before a plug-in load. The built-in verifier. Offline checks. Revoke. A verifier switch asks the owner (R-SAFE-15 through R-SAFE-21, R-SAFE-9).
-- ADR-0015 stays ACCEPTED. The selected option (card t916s4947, 3:16 PM CT) is "Hybrid Ed25519 + ML-DSA-65, both required". The envelope design is OPEN. Owner: Dev Security. That open item blocks any signing code. The ML-DSA crate vet is team detail and also blocks that code. Phase 3 Q12 is a selected option (team pick): revoke at once.
+- Scope: `TrustVerifier` before a plug-in load. The built-in verifier. Offline checks. Revoke. A verifier switch asks the owner (R-SAFE-15 through R-SAFE-21, R-SAFE-9).
+- ADR-0015 stays ACCEPTED. The selected option (card t916s4947, 3:16 PM CT) is "Hybrid Ed25519 + ML-DSA-65, both required". The earlier line that left the envelope OPEN is superseded by ADR-0021. Zachary approved Option A on 2026-12-11 at 11:21 CT. The approval is an owner chat decision. It covers aws-lc-rs 1.19.0 behind `TrustVerifier`, the v1 envelope, and the ASCII scope-name rule. Phase 3 Q12 is a selected option (team pick): revoke at once.
 - Exit test: the matching rows in `security-and-sandboxing.md` section 6, after the ADR.
 - Carries closed: none of the sharing gate.
 
 ### P3-8. P1 sharing gate
 
 - Scope: the accepted turn-off path in ADR-0011 and the PRD R-MEM-5 updates. Hidden snapshot. The outcomes are Keep, Delete, Cancel, and no answer. The labels are the phase 3 Q9 strings. The R-ML2 rows in the table above, including R-ML2-11. Tests 1, 2, 3, 5, 7, 8, 12, 13, 14, and 15. The delete and read parts of tests 4 and 6. Test 8 asserts the Q9 labels.
-- The owner id is a random 128-bit owner id (phase 3 Q7). The scope-name limit is phase 3 Q8. The allow-list and the bidi list are OPEN. Owner: Dev Security. The slice does not invent those lists.
+- The owner id is a random 128-bit owner id (phase 3 Q7). Zachary approved Option A on 2026-12-11 for the scope name. The name is ASCII. The pattern is `^[a-z0-9]+([-_][a-z0-9]+)*$`. The length is 1 to 128 raw bytes. P3-8 will check that rule. P3-7 does not.
 - Exit test: the tests named in this slice pass with the network blocked (R-OFF-1). C-8 passes when a new source write after turn-off is absent from the kept copy and the live read has ended.
 - Carries closed when the slice passes: C-8. R-ML2-11, R-ML2-15, R-ML2-16, R-ML2-17, R-ML2-19, R-ML2-20, R-ML2-21, R-ML2-22, R-ML2-23, R-ML2-24, R-ML2-25. Tests 1, 2, 3, 5, 7, 8, 12, 13, 14, and 15. The delete and read parts of tests 4 and 6.
 - Carries still open until P3-9: tests 9, 10, and 11. The source-deleted part of test 4. The view, export, and receiver-write parts of test 6. Those rules are a selected option (team pick). The allow-list and the bidi list for test 7 are OPEN. Owner: Dev Security.
@@ -243,14 +245,14 @@ Rows Q2, Q3, Q4, Q6, Q8, Q10, Q12, Q13, Q14, Q16, Q17, Q18, Q19, Q20, Q22, Q25, 
 | Q5 | Team detail | Desktop, browser, and self-host use `UiPort`. Loopback bind. Socket auth. The Tauri "no http plugin" note. The CSP note. The listen gate. | ADR-0014. P3-0 does not listen. |
 | Q6 | Selected option (team pick) | SQLite default `MemoryPort`. One file per profile. | ADR-0012. Unblocks P3-3. |
 | Q7 | Selected option (team pick) | A random 128-bit owner id. The core makes it at first run. It stores it, compares it at start, and checks it with the profile id on every read path. Fail closed. Import rewrites it. | Unblocks the R-ML2-11 question for P3-8. |
-| Q8 | Selected option (team pick) | Max 128 UTF-8 bytes after NFC. Reject a longer name. Do not truncate. | Unblocks the length question. |
-| Q8 | Team detail, OPEN | The allow-list and the bidi list. Owner: Dev Security. | Not written. |
+| Q8 | Selected option (team pick) | Max 128 UTF-8 bytes after NFC. Reject a longer name. Do not truncate. Superseded by ADR-0021 for the scope-name rule. | ADR-0021 |
+| Q8 | Team detail, superseded by ADR-0021 | The allow-list and the bidi list were OPEN. ADR-0021 records the ASCII scope-name rule. | ADR-0021 |
 | Q9 | Selected option (team pick) | Labels "Give a copy", "End with no copy", "Turn sharing back on", "Decide later". No second confirm. | Test 8. |
 | Q10 | Selected option (team pick) | Accept the ADR-0011 agent design list. | Unblocks P3-9. |
 | Q11 | Own words | 2026-12-05, 1:20:14 PM CT: "Pick the X25519MLKEM768 hybrid post quantum algorithm for signing". `X25519MLKEM768` is a key exchange. It cannot sign. | Not a signature algorithm. |
 | Q11 | Selected option (not the team pick) | Card t916s4947, "Confirm two Meldilorn records". Shown at 1:58:13 PM CT on 2026-12-05. Answered at 3:16 PM CT. "Hybrid Ed25519 + ML-DSA-65, both required". The team pick was Ed25519 minisign only. | ADR-0015. Stays ACCEPTED. |
 | Q11 | Team detail | Key-set, encrypted backup, key ids, and crate vet. `X25519MLKEM768` is a key exchange. It cannot sign. The team applies it to TLS only. | ADR-0015 |
-| Q11 | Team detail, OPEN | The envelope design. Owner: Dev Security. It blocks any signing code. | ADR-0015 |
+| Q11 | Team detail, superseded by ADR-0021 | The envelope design was OPEN. ADR-0021 records the v1 binary envelope. | ADR-0021 |
 | Q12 | Selected option (team pick) | Revoke at once. One audit row. | Security design. |
 | Q13 | Selected option (team pick) | MCP for tools. JSON-RPC 2.0 over stdio for other types. No protocol code in phase 3. | ADR-0016. P3-11 does not add that code. |
 | Q14 | Selected option (team pick) | `schemars` 1.x at build and test time on a local machine. Committed schemas. Drift test. Pinned version. | ADR-0016. Fit is [UNVERIFIED]. |

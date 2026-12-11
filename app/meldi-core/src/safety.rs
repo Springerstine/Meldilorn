@@ -87,6 +87,16 @@ impl AuditRow {
     pub fn action(&self) -> &str {
         &self.action
     }
+
+    /// One deny row for a trust check. The label is a fixed reason. It holds no raw bytes.
+    pub fn trust_deny(owner_id: &str, reason: crate::trust::TrustDeny) -> Self {
+        Self::from_profile(owner_id, Outcome::Deny, reason.label())
+    }
+
+    /// One row after the owner writes a revocation set. The outcome is Allow.
+    pub fn trust_revoke(owner_id: &str) -> Self {
+        Self::from_profile(owner_id, Outcome::Allow, "trust-revoke")
+    }
 }
 
 fn short_label(label: &str) -> bool {

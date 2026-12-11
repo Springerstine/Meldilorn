@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+#![forbid(unsafe_code)]
+
 //! Sync local model client.
 //! The host must be `127.0.0.1` or `::1`.
 //! `new` does not open a socket.
 //! TLS 1.3 uses rustls. The only key exchange is X25519MLKEM768.
 //! The only cipher suite is TLS13_AES_256_GCM_SHA384.
-//! This crate does not sign. It does not name a weight file.
+//! This crate does not name a weight file.
+//! The trust adapter signs with Ed25519 and ML-DSA-65. The model client does not sign.
+
+mod trust;
+
+pub use trust::{AwsLcSigner, AwsLcVerifier, TrustParts, TrustPaths};
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -351,6 +358,24 @@ mod tests {
             Err(ClientError::TimeoutBound) => {}
             Err(err) => panic!("{err}"),
             Ok(_) => panic!("accepted"),
+        }
+    }
+
+    #[test]
+    fn crates_forbid_unsafe_code() {
+        let files = [
+            include_str!("lib.rs"),
+            include_str!("../../meldi-core/src/lib.rs"),
+            include_str!("../../meldi-store/src/lib.rs"),
+            include_str!("../../meldi-shell/src/main.rs"),
+            include_str!("../../meldi-ui/src/main.rs"),
+        ];
+        for source in files {
+            let found = source.lines().any(|line| {
+                let code = line.split("//").next().unwrap_or("");
+                code.contains("#![forbid(unsafe_code)]")
+            });
+            assert!(found);
         }
     }
 
