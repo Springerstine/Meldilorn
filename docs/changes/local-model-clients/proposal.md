@@ -2,9 +2,9 @@
 
 ## Why
 
-On 2026-12-10 Zachary asked for the option best for long-term success; Dev Tech Lead selected option C (ureq 3, sync).
-
 A profile can name a local model. The core cannot call Ollama or llama.cpp yet. Phase 3 slice P3-5 is that call.
+
+On 2026-12-10 Zachary asked for the option best for long-term success; Dev Tech Lead selected option C (ureq 3, sync).
 
 ## What changes
 

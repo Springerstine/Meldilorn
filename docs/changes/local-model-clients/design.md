@@ -8,11 +8,11 @@
 
 ### 4.2 Components and responsibilities
 
-`LocalClient` is a sync ureq 3 agent (https://docs.rs/ureq/3.6.0/ureq/tls/struct.TlsConfigBuilder.html#method.unversioned_rustls_crypto_provider). `new` builds the agent. It does not send a request. `complete` checks the host, then posts one body.
+`LocalClient` is a sync ureq 3 agent (https://docs.rs/ureq/3.6.0/ureq/tls/struct.TlsConfigBuilder.html#method.unversioned_rustls_crypto_provider). `new` builds the agent. It does not send a request. `with_timeout` sets the request budget. The default is 2 seconds. `complete` checks the host, then posts one body.
 
 ### 4.3 Interfaces and contracts
 
-The host must be `127.0.0.1` or `::1`. `localhost` is not in that list. A blocked host returns `HostBlocked`. The error text is fixed. It does not repeat the host. Loopback may use plain http. Any TLS connection is post-quantum only. The agent sets `max_redirects` to 0. A 3xx response is `Unreachable`. The agent sets no proxy. It does not read proxy variables. The response body cap is 16 MiB. A caller can set a smaller cap. A larger body is `BodyTooLarge`.
+The host must be `127.0.0.1` or `::1`. `localhost` is not in that list. A blocked host returns `HostBlocked`. The error text is fixed. It does not repeat the host. Loopback may use plain http. Any TLS connection is post-quantum only. The caller supplies the TLS root certificates with `with_tls_roots`. The slice does not ship a root store. An https call with no roots returns `TlsRootsMissing` before a socket opens. The agent sets `max_redirects` to 0. A 3xx response is `Unreachable`. The agent sets `proxy` to none. It does not read proxy variables. The response body cap is 16 MiB. That cap is an upper bound. `with_body_limit` allows a smaller value. A value above 16 MiB is `BodyLimit`. A body over the chosen cap is `BodyTooLarge`. `BodyTooLarge` does not run a fallback.
 
 Ollama uses `POST /api/generate`. llama.cpp uses `POST /v1/chat/completions`. Sources: https://ollama.com/ and https://github.com/ggml-org/llama.cpp.
 
@@ -22,7 +22,7 @@ A refused connection, a timeout, and a non-200 status are `Unreachable` on http 
 
 ### 4.5 Error handling
 
-`HostBlocked`, `Unreachable`, and `TlsFailed` hold no URL and no secret.
+`HostBlocked`, `Unreachable`, `TlsFailed`, `BodyTooLarge`, `BodyLimit`, and `TlsRootsMissing` hold no URL and no secret.
 
 ### 4.6 Security and privacy
 

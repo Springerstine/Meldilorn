@@ -192,7 +192,9 @@ fn https_connect_refused_is_unreachable() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
     drop(listener);
-    let client = LocalClient::new();
+    let client = LocalClient::new()
+        .with_tls_roots([any_root_pem()])
+        .expect("roots");
     let err = client
         .complete(&LocalTarget {
             base: &format!("https://127.0.0.1:{port}"),
@@ -223,7 +225,9 @@ fn https_timeout_runs_the_fallback() {
             });
         }
     });
-    let client = LocalClient::with_timeout(Duration::from_millis(200));
+    let client = LocalClient::with_timeout(Duration::from_millis(200))
+        .with_tls_roots([any_root_pem()])
+        .expect("roots");
     let err = client
         .complete(&LocalTarget {
             base: &format!("https://127.0.0.1:{port}"),
@@ -252,7 +256,9 @@ fn https_handshake_failure_is_tls_failed() {
             let _ = sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
         }
     });
-    let client = LocalClient::new();
+    let client = LocalClient::new()
+        .with_tls_roots([any_root_pem()])
+        .expect("roots");
     let err = client
         .complete(&LocalTarget {
             base: &format!("https://127.0.0.1:{port}"),
@@ -282,16 +288,10 @@ fn a_new_client_does_not_open_a_socket() {
 fn the_client_ignores_proxy_env() {
     let hits = Arc::new(Mutex::new(Vec::new()));
     let base = serve(Arc::clone(&hits));
-    let old_all = std::env::var("ALL_PROXY").ok();
-    let old_http = std::env::var("HTTP_PROXY").ok();
-    let old_https = std::env::var("HTTPS_PROXY").ok();
-    std::env::set_var("ALL_PROXY", "http://127.0.0.1:1");
-    std::env::set_var("HTTP_PROXY", "http://127.0.0.1:1");
-    std::env::set_var("HTTPS_PROXY", "http://127.0.0.1:1");
+    let _all = EnvGuard::set("ALL_PROXY", "http://127.0.0.1:1");
+    let _http = EnvGuard::set("HTTP_PROXY", "http://127.0.0.1:1");
+    let _https = EnvGuard::set("HTTPS_PROXY", "http://127.0.0.1:1");
     let client = LocalClient::new();
-    restore_env("ALL_PROXY", old_all);
-    restore_env("HTTP_PROXY", old_http);
-    restore_env("HTTPS_PROXY", old_https);
     let answer = client
         .complete(&LocalTarget {
             base: &base,
@@ -301,6 +301,10 @@ fn the_client_ignores_proxy_env() {
             prompt: "hi",
         })
         .expect("direct");
+    assert_eq!(
+        std::env::var("ALL_PROXY").expect("still set"),
+        "http://127.0.0.1:1"
+    );
     assert_eq!(answer.text, "local-ok");
     assert_eq!(hits.lock().expect("hits").len(), 1);
 }
@@ -309,7 +313,7 @@ fn the_client_ignores_proxy_env() {
 fn a_large_body_is_an_error() {
     let hits = Arc::new(Mutex::new(Vec::new()));
     let base = serve(Arc::clone(&hits));
-    let client = LocalClient::with_body_limit(4);
+    let client = LocalClient::with_body_limit(4).expect("limit");
     let err = client
         .complete(&LocalTarget {
             base: &base,
@@ -323,9 +327,192 @@ fn a_large_body_is_an_error() {
     assert_eq!(hits.lock().expect("hits").len(), 1);
 }
 
-fn restore_env(key: &str, old: Option<String>) {
-    match old {
-        Some(value) => std::env::set_var(key, value),
-        None => std::env::remove_var(key),
+#[test]
+fn https_without_roots_fails_before_a_socket() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    listener.set_nonblocking(true).expect("nonblock");
+    let client = LocalClient::new();
+    let err = client
+        .complete(&LocalTarget {
+            base: &format!("https://127.0.0.1:{port}"),
+            kind: LocalKind::Ollama,
+            model: "primary",
+            fallback_model: Some("fallback"),
+            prompt: "hi",
+        })
+        .expect_err("roots");
+    assert_eq!(err, ClientError::TlsRootsMissing);
+    assert_eq!(err.to_string(), "tls roots are not configured");
+    match listener.accept() {
+        Err(err) if err.kind() == ErrorKind::WouldBlock => {}
+        Ok(_) => panic!("accepted"),
+        Err(err) => panic!("{err}"),
     }
+}
+
+#[test]
+fn a_loopback_tls_handshake_negotiates_x25519mlkem768() {
+    let (ca_pem, cert_der, key_der) = mint_loopback_cert();
+    let (port, group) = pq_server(cert_der, key_der, true);
+    let client = LocalClient::new().with_tls_roots([ca_pem]).expect("roots");
+    let answer = client
+        .complete(&LocalTarget {
+            base: &format!("https://127.0.0.1:{port}"),
+            kind: LocalKind::Ollama,
+            model: "pq",
+            fallback_model: None,
+            prompt: "hi",
+        })
+        .expect("tls");
+    assert_eq!(answer.text, "pq-ok");
+    let (version, name) = group.recv().expect("group");
+    assert_eq!(version, rustls::ProtocolVersion::TLSv1_3);
+    assert_eq!(name, rustls::NamedGroup::X25519MLKEM768);
+}
+
+#[test]
+fn a_classical_group_is_rejected() {
+    let (ca_pem, cert_der, key_der) = mint_loopback_cert();
+    let (port, _group) = pq_server(cert_der, key_der, false);
+    let client = LocalClient::new().with_tls_roots([ca_pem]).expect("roots");
+    let err = client
+        .complete(&LocalTarget {
+            base: &format!("https://127.0.0.1:{port}"),
+            kind: LocalKind::Ollama,
+            model: "pq",
+            fallback_model: Some("fallback"),
+            prompt: "hi",
+        })
+        .expect_err("classical");
+    assert_eq!(err, ClientError::TlsFailed);
+}
+
+fn pq_server(
+    cert_der: Vec<u8>,
+    key_der: Vec<u8>,
+    post_quantum: bool,
+) -> (
+    u16,
+    std::sync::mpsc::Receiver<(rustls::ProtocolVersion, rustls::NamedGroup)>,
+) {
+    use rustls::crypto::aws_lc_rs::cipher_suite::{
+        TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256,
+    };
+    use rustls::crypto::aws_lc_rs::default_provider;
+    use rustls::crypto::aws_lc_rs::kx_group::{X25519, X25519MLKEM768};
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+    use rustls::server::ServerConnection;
+    use rustls::ServerConfig;
+    use std::sync::mpsc;
+
+    let kx = if post_quantum {
+        vec![X25519MLKEM768]
+    } else {
+        vec![X25519]
+    };
+    let provider = Arc::new(rustls::crypto::CryptoProvider {
+        cipher_suites: vec![TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256],
+        kx_groups: kx,
+        ..default_provider()
+    });
+    let cert = CertificateDer::from(cert_der);
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key_der));
+    let server_cfg = ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .expect("versions")
+        .with_no_client_auth()
+        .with_single_cert(vec![cert], key)
+        .expect("cert");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let Ok((mut sock, _)) = listener.accept() else {
+            return;
+        };
+        let mut conn = ServerConnection::new(Arc::new(server_cfg)).expect("server");
+        if conn.complete_io(&mut sock).is_err() {
+            return;
+        }
+        while conn.is_handshaking() {
+            if conn.complete_io(&mut sock).is_err() {
+                return;
+            }
+        }
+        let version = conn
+            .protocol_version()
+            .unwrap_or(rustls::ProtocolVersion::Unknown(0));
+        let name = conn
+            .negotiated_key_exchange_group()
+            .map(|group| group.name())
+            .unwrap_or(rustls::NamedGroup::Unknown(0));
+        let _ = tx.send((version, name));
+        let mut tls = rustls::StreamOwned::new(conn, sock);
+        let mut buf = [0_u8; 4096];
+        let _ = tls.read(&mut buf);
+        let body = "pq-ok";
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = tls.write_all(resp.as_bytes());
+    });
+    (port, rx)
+}
+
+struct EnvGuard {
+    key: &'static str,
+    old: Option<String>,
+}
+
+impl EnvGuard {
+    fn set(key: &'static str, value: &str) -> Self {
+        let old = std::env::var(key).ok();
+        std::env::set_var(key, value);
+        Self { key, old }
+    }
+}
+
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        match self.old.take() {
+            Some(value) => std::env::set_var(self.key, value),
+            None => std::env::remove_var(self.key),
+        }
+    }
+}
+
+fn any_root_pem() -> Vec<u8> {
+    mint_loopback_cert().0
+}
+
+fn mint_loopback_cert() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    use std::net::{IpAddr, Ipv4Addr};
+
+    let ca_key = rcgen::KeyPair::generate().expect("ca key");
+    let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).expect("ca params");
+    ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    ca_params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "test-ca");
+    let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
+    let issuer = rcgen::Issuer::from_params(&ca_params, &ca_key);
+    let server_key = rcgen::KeyPair::generate().expect("server key");
+    let mut server_params =
+        rcgen::CertificateParams::new(Vec::<String>::new()).expect("server params");
+    server_params.subject_alt_names = vec![rcgen::SanType::IpAddress(IpAddr::V4(Ipv4Addr::new(
+        127, 0, 0, 1,
+    )))];
+    server_params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "loopback");
+    let server_cert = server_params
+        .signed_by(&server_key, &issuer)
+        .expect("server cert");
+    (
+        ca_cert.pem().into_bytes(),
+        server_cert.der().to_vec(),
+        server_key.serialize_der(),
+    )
 }

@@ -46,6 +46,8 @@ pub enum ClientError {
     Unreachable,
     TlsFailed,
     BodyTooLarge,
+    BodyLimit,
+    TlsRootsMissing,
 }
 
 impl std::fmt::Display for ClientError {
@@ -55,6 +57,8 @@ impl std::fmt::Display for ClientError {
             ClientError::Unreachable => f.write_str("the model is unreachable"),
             ClientError::TlsFailed => f.write_str("tls negotiation failed"),
             ClientError::BodyTooLarge => f.write_str("the response is too large"),
+            ClientError::BodyLimit => f.write_str("the body cap is above 16 MiB"),
+            ClientError::TlsRootsMissing => f.write_str("tls roots are not configured"),
         }
     }
 }
@@ -68,24 +72,54 @@ pub struct LocalClient {
     #[cfg(test)]
     provider: Arc<CryptoProvider>,
     body_limit: u64,
+    timeout: Duration,
+    has_tls_roots: bool,
 }
 
 impl LocalClient {
     pub fn new() -> Self {
-        Self::build(DEFAULT_BODY_LIMIT, Duration::from_secs(2))
+        Self::build(DEFAULT_BODY_LIMIT, Duration::from_secs(2), Vec::new())
     }
 
-    pub fn with_body_limit(limit: u64) -> Self {
-        Self::build(limit, Duration::from_secs(2))
+    /// The cap is an upper bound. A value above 16 MiB is rejected. A smaller value is kept.
+    pub fn with_body_limit(limit: u64) -> Result<Self, ClientError> {
+        if limit > DEFAULT_BODY_LIMIT {
+            return Err(ClientError::BodyLimit);
+        }
+        Ok(Self::build(limit, Duration::from_secs(2), Vec::new()))
     }
 
+    /// Sets the request budget. The default is 2 seconds. `new` does not open a socket.
     pub fn with_timeout(timeout: Duration) -> Self {
-        Self::build(DEFAULT_BODY_LIMIT, timeout)
+        Self::build(DEFAULT_BODY_LIMIT, timeout, Vec::new())
     }
 
-    fn build(body_limit: u64, timeout: Duration) -> Self {
+    /// Trusts these PEM certificates for a local TLS model server.
+    /// The caller supplies the roots. This slice does not ship a root store.
+    pub fn with_tls_roots<I, B>(self, certs: I) -> Result<Self, ClientError>
+    where
+        I: IntoIterator<Item = B>,
+        B: AsRef<[u8]>,
+    {
+        let mut roots = Vec::new();
+        for pem in certs {
+            let cert = ureq::tls::Certificate::from_pem(pem.as_ref())
+                .map_err(|_| ClientError::TlsRootsMissing)?;
+            roots.push(cert);
+        }
+        if roots.is_empty() {
+            return Err(ClientError::TlsRootsMissing);
+        }
+        Ok(Self::build(self.body_limit, self.timeout, roots))
+    }
+
+    fn build(
+        body_limit: u64,
+        timeout: Duration,
+        roots: Vec<ureq::tls::Certificate<'static>>,
+    ) -> Self {
+        let has_tls_roots = !roots.is_empty();
         let provider = Arc::new(local_provider());
-        let roots: Vec<ureq::tls::Certificate<'static>> = Vec::new();
         let tls = ureq::tls::TlsConfig::builder()
             .provider(ureq::tls::TlsProvider::Rustls)
             .root_certs(ureq::tls::RootCerts::Specific(Arc::new(roots)))
@@ -103,6 +137,8 @@ impl LocalClient {
             #[cfg(test)]
             provider,
             body_limit,
+            timeout,
+            has_tls_roots,
         }
     }
 
@@ -114,6 +150,9 @@ impl LocalClient {
     pub fn complete(&self, target: &LocalTarget<'_>) -> Result<LocalAnswer, ClientError> {
         if !host_is_loopback(target.base) {
             return Err(ClientError::HostBlocked);
+        }
+        if target.base.starts_with("https://") && !self.has_tls_roots {
+            return Err(ClientError::TlsRootsMissing);
         }
         match self.once(target, target.model) {
             Ok(text) => Ok(LocalAnswer {
@@ -305,6 +344,17 @@ mod tests {
             .cipher_suites
             .iter()
             .all(|suite| suite.tls13().is_some()));
+    }
+
+    #[test]
+    fn with_body_limit_rejects_a_cap_above_16_mib() {
+        assert!(LocalClient::with_body_limit(4).is_ok());
+        assert!(LocalClient::with_body_limit(16 * 1024 * 1024).is_ok());
+        match LocalClient::with_body_limit(16 * 1024 * 1024 + 1) {
+            Err(ClientError::BodyLimit) => {}
+            Err(err) => panic!("{err}"),
+            Ok(_) => panic!("accepted"),
+        }
     }
 
     #[test]

@@ -72,6 +72,58 @@ WHEN the client is created, THE SYSTEM SHALL NOT open a socket.
 - AND the bound listener accepts no connection
 - AND the client SHALL NOT open a socket
 
+### Requirement: HTTPS needs caller roots
+
+WHEN the caller uses https, THE SYSTEM SHALL trust only the PEM roots the caller passed to `with_tls_roots`. WHEN no roots are configured, THE SYSTEM SHALL return `TlsRootsMissing` before it opens a socket.
+
+#### Scenario: Missing roots
+
+- WHEN the base is https
+- AND the client has no roots
+- THEN `https_without_roots_fails_before_a_socket` passes
+- AND the listener accepts no connection
+
+#### Scenario: Loopback handshake
+
+- WHEN the caller supplies the test CA
+- AND the server offers only `X25519MLKEM768`
+- THEN `a_loopback_tls_handshake_negotiates_x25519mlkem768` passes
+- AND the negotiated group is `X25519MLKEM768`
+- AND the protocol is TLS 1.3
+
+#### Scenario: Classical group
+
+- WHEN the server offers only X25519
+- THEN `a_classical_group_is_rejected` passes
+- AND the result is `TlsFailed`
+
+### Requirement: The body cap and the redirect rules
+
+THE SYSTEM SHALL cap a response body at 16 MiB. `with_body_limit` SHALL allow a smaller cap. `with_body_limit` SHALL reject a cap above 16 MiB. WHEN the body is over the cap, THE SYSTEM SHALL return `BodyTooLarge`. THE SYSTEM SHALL NOT run a fallback after `BodyTooLarge`. THE SYSTEM SHALL set `max_redirects` to 0. A 3xx response SHALL be `Unreachable`. THE SYSTEM SHALL set no proxy. THE SYSTEM SHALL ignore proxy environment variables.
+
+#### Scenario: Cap
+
+- WHEN the cap is 4 bytes
+- AND the body is longer
+- THEN `a_large_body_is_an_error` passes
+- AND the result is `BodyTooLarge`
+- AND the client calls the server once
+- WHEN the cap is above 16 MiB
+- THEN `with_body_limit_rejects_a_cap_above_16_mib` passes
+
+#### Scenario: Redirect
+
+- WHEN the server returns 302 to a host that is not loopback
+- THEN `a_redirect_off_loopback_fails_closed` passes
+- AND the result is `Unreachable`
+- AND the client calls the server once
+
+#### Scenario: Proxy
+
+- WHEN `ALL_PROXY` is set during the request
+- THEN `the_client_ignores_proxy_env` passes
+- AND the loopback server receives the request
+
 ## MODIFIED Requirements
 
 ## REMOVED Requirements
