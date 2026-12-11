@@ -28,7 +28,7 @@
 
 ### 4.6 Security and privacy
 
-The audit row stores the owner id, the outcome, and a short label. The label is at most 256 bytes. The filter rejects `char::is_control`, U+202A through U+202E, U+2066 through U+2069, U+200B, U+0085, U+2028, and U+2029. A rejected label still writes one Deny row. The stored label is `rejected-label`. `AuditRow` copies the owner id from the profile. Callers do not pass an owner id into the row. The row does not store a secret value. Audit signing is hybrid Ed25519+ML-DSA-65 (ADR-0015). This slice does not sign. It does not open a listener. It does not emit a mount.
+The audit row stores the owner id, the outcome, and a short label. The label is at most 256 bytes. The filter rejects `char::is_control`, U+202A through U+202E, U+2066 through U+2069, U+200B, U+0085, U+2028, and U+2029. It also rejects every Unicode format character (General Category Cf), Unicode 16.0.0 (https://www.unicode.org/Public/16.0.0/ucd/extracted/DerivedGeneralCategory.txt). That set includes U+200C, U+200D, U+200E, U+200F, U+061C, U+FEFF, and U+2060. `SafetyProfile::new` uses the same filter and the same length cap for the owner id. `declare` rejects a bad label. A bad label is not stored. A rejected label still writes one Deny row. The stored label is `rejected-label`. If that append fails, the result is `AuditFailed`. The caller does not get Allow, Ask, or Deny. `AuditRow` copies the owner id from the profile. Callers do not pass an owner id into the row. The row does not store a secret value. Audit signing is hybrid Ed25519+ML-DSA-65 (ADR-0015). This slice does not sign. It does not open a listener. It does not emit a mount.
 
 ## 6. Testing and acceptance
 

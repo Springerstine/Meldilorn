@@ -12,8 +12,9 @@
 //! Profile files are strict JSON. The codec sits behind a port.
 //! Memory is per profile. The product store is one SQLite file per profile.
 //! A private staging copy reads a checked fd. It emits no mount.
-//! This crate does not open a socket and does not spawn a runtime.
-//! This crate does not implement crypto.
+//! The local model client calls loopback only. It does not listen.
+//! `new` does not open a socket. This crate does not spawn a runtime.
+//! TLS uses rustls. The key exchange is X25519MLKEM768 only. This crate does not sign.
 
 #![forbid(unsafe_code)]
 
@@ -22,6 +23,7 @@ mod grant;
 mod hold;
 mod host_file;
 mod memory;
+mod model_client;
 mod owner_fs;
 mod port;
 mod profile;
@@ -32,6 +34,7 @@ mod stage_fs;
 pub use grant::{Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest, OpenedGrant};
 pub use hold::{HoldError, PathHold, PathHoldPlan, SandboxTier};
 pub use memory::{MemoryError, MemoryMode, MemoryRow, MemoryStore};
+pub use model_client::{ClientError, LocalAnswer, LocalClient, LocalKind, LocalTarget};
 pub use profile::{
     save_conflict_labels, PlainDiff, Profile, ProfileStore, SaveChoice, StoreError, Version,
 };
