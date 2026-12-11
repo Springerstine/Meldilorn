@@ -262,9 +262,6 @@ impl<A: AuditPort> AwsLcVerifier<A> {
             return Ok(Vec::new());
         };
         let (parsed, ids) = self.parse_revocation_bytes(&bytes)?;
-        if !recorded && parsed.generation() < floor {
-            return Err(TrustDeny::LowGeneration);
-        }
         if parsed.generation() < floor {
             return Err(TrustDeny::LowGeneration);
         }

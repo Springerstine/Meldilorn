@@ -3,7 +3,9 @@
 //! Sharing gate. Default deny. The owner approves a scope before a receiver can read it.
 //! This module does not open a file and it does not listen.
 
-use crate::safety::{is_unicode_format, AuditError, AuditPort, AuditRow, Outcome};
+#[cfg(test)]
+use crate::safety::AuditError;
+use crate::safety::{is_unicode_format, AuditPort, AuditRow, Outcome};
 
 /// Dialog label for Keep. Phase 3 Q9.
 pub const GIVE_A_COPY: &str = "Give a copy";
@@ -165,6 +167,7 @@ pub struct ShareGate {
     next_pending: u64,
     rows: Vec<Row>,
     receivers: Vec<Party>,
+    unapproved: Vec<Party>,
     pending: Option<Pending>,
     kept: Vec<Kept>,
     indexes: Vec<String>,
@@ -173,7 +176,7 @@ pub struct ShareGate {
 }
 
 impl ShareGate {
-    pub fn new(parts: ShareParts) -> Result<Self, ShareDeny> {
+    pub fn new(parts: ShareParts, audit: Box<dyn AuditPort>) -> Result<Self, ShareDeny> {
         let owner_id = owner_id_from_bytes(&parts.owner);
         let source_profile = checked_id(&parts.source_profile)?;
         let scope = parse_scope_name(&parts.scope)?.0;
@@ -189,15 +192,16 @@ impl ShareGate {
             next_pending: 1,
             rows: Vec::new(),
             receivers: Vec::new(),
+            unapproved: Vec::new(),
             pending: None,
             kept: Vec::new(),
             indexes: Vec::new(),
             audits: Vec::new(),
-            audit_port: allow_audit(),
+            audit_port: audit,
         })
     }
 
-    pub fn unreadable() -> Self {
+    pub fn unreadable(audit: Box<dyn AuditPort>) -> Self {
         Self {
             owner_id: owner_id_from_bytes(&[0; 16]),
             source_profile: "source".to_string(),
@@ -210,15 +214,17 @@ impl ShareGate {
             next_pending: 1,
             rows: Vec::new(),
             receivers: Vec::new(),
+            unapproved: Vec::new(),
             pending: None,
             kept: Vec::new(),
             indexes: Vec::new(),
             audits: Vec::new(),
-            audit_port: allow_audit(),
+            audit_port: audit,
         }
     }
 
     /// Install an audit port that rejects every append. The next write fails closed.
+    #[cfg(test)]
     pub fn fail_audit(&mut self) {
         self.audit_port = Box::new(FailAudit);
     }
@@ -255,6 +261,7 @@ impl ShareGate {
         let profile = checked_id(profile)?;
         let owner_id = owner_id_from_bytes(owner);
         self.audit(AUDIT_APPROVE, 0, &profile)?;
+        self.unapproved.retain(|party| party.profile != profile);
         if !self.receivers.iter().any(|party| party.profile == profile) {
             self.receivers.push(Party { profile, owner_id });
         }
@@ -266,7 +273,7 @@ impl ShareGate {
     pub fn put(&mut self, caller_owner: &str, text: &str) -> Result<u64, ShareDeny> {
         self.ready()?;
         self.source_only(caller_owner)?;
-        if text.len() > u16::MAX as usize {
+        if text.len() > u16::MAX as usize || self.rows.len() >= u16::MAX as usize {
             return Err(ShareDeny::BadText);
         }
         sharing_text_ok(text)?;
@@ -495,18 +502,20 @@ impl ShareGate {
         if !self.rules_ok {
             return Err(ShareDeny::RulesUnreadable);
         }
-        let rows: Vec<String> = self
+        let Some(owner) = self.profile_owner(receiver_profile) else {
+            return Err(ShareDeny::NotOwner);
+        };
+        if owner != caller_owner {
+            return Err(ShareDeny::NotOwner);
+        }
+        Ok(self
             .kept
             .iter()
             .filter(|row| {
                 row.receiver_profile == receiver_profile && row.receiver_owner == caller_owner
             })
             .map(|row| row.row.text.clone())
-            .collect();
-        if rows.is_empty() {
-            return Err(ShareDeny::NotOwner);
-        }
-        Ok(rows)
+            .collect())
     }
 
     pub fn kept_owner(
@@ -562,8 +571,13 @@ impl ShareGate {
         self.ready()?;
         self.source_only(caller_owner)?;
         let profile = checked_id(profile)?;
-        let _owner_id = owner_id_from_bytes(owner);
+        let owner_id = owner_id_from_bytes(owner);
         self.audit(AUDIT_ADD_RECEIVER, self.pending_id(), &profile)?;
+        let known = self.receivers.iter().any(|party| party.profile == profile)
+            || self.unapproved.iter().any(|party| party.profile == profile);
+        if !known {
+            self.unapproved.push(Party { profile, owner_id });
+        }
         Ok(())
     }
 
@@ -574,6 +588,7 @@ impl ShareGate {
         let id = self.pending_id();
         self.audit(AUDIT_RECEIVER_DELETED, id, &profile)?;
         self.receivers.retain(|party| party.profile != profile);
+        self.unapproved.retain(|party| party.profile != profile);
         let Some(pending) = self.pending.as_mut() else {
             return Ok(());
         };
@@ -639,6 +654,7 @@ impl ShareGate {
         out.extend_from_slice(&self.next_pending.to_be_bytes());
         push_rows(&mut out, &self.rows)?;
         push_parties(&mut out, &self.receivers)?;
+        push_parties(&mut out, &self.unapproved)?;
         match &self.pending {
             None => out.push(0),
             Some(pending) => {
@@ -670,7 +686,7 @@ impl ShareGate {
         Ok(out)
     }
 
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ShareDeny> {
+    pub fn from_bytes(bytes: &[u8], audit: Box<dyn AuditPort>) -> Result<Self, ShareDeny> {
         let mut cur = Cursor::new(bytes);
         if cur.take(4) != Some(b"MSH1".to_vec()) {
             return Err(ShareDeny::RulesUnreadable);
@@ -686,6 +702,7 @@ impl ShareGate {
         let next_pending = cur.u64()?;
         let rows = cur.rows()?;
         let receivers = cur.parties()?;
+        let unapproved = cur.parties()?;
         let pending = if cur.flag()? {
             Some(Pending {
                 id: cur.u64()?,
@@ -730,6 +747,7 @@ impl ShareGate {
         parse_scope_name(&scope)?;
         validate_rows(&rows)?;
         validate_parties(&receivers)?;
+        validate_parties(&unapproved)?;
         if let Some(pending) = pending.as_ref() {
             validate_rows(&pending.snapshot)?;
             validate_parties(&pending.receivers)?;
@@ -762,11 +780,12 @@ impl ShareGate {
             next_pending,
             rows,
             receivers,
+            unapproved,
             pending,
             kept,
             indexes,
             audits,
-            audit_port: allow_audit(),
+            audit_port: audit,
         })
     }
 
@@ -793,6 +812,20 @@ impl ShareGate {
         } else {
             Err(ShareDeny::NotOwner)
         }
+    }
+
+    fn profile_owner(&self, profile: &str) -> Option<&str> {
+        self.receivers
+            .iter()
+            .chain(self.unapproved.iter())
+            .find(|party| party.profile == profile)
+            .map(|party| party.owner_id.as_str())
+            .or_else(|| {
+                self.kept
+                    .iter()
+                    .find(|row| row.receiver_profile == profile)
+                    .map(|row| row.receiver_owner.as_str())
+            })
     }
 
     fn receiver_matches(&self, owner: &str, profile: &str) -> bool {
@@ -1005,22 +1038,27 @@ fn known_state(state: &str) -> bool {
     )
 }
 
+#[cfg(test)]
 struct AllowAudit;
 
+#[cfg(test)]
 impl AuditPort for AllowAudit {
     fn append(&mut self, _row: AuditRow) -> Result<(), AuditError> {
         Ok(())
     }
 }
 
+#[cfg(test)]
 struct FailAudit;
 
+#[cfg(test)]
 impl AuditPort for FailAudit {
     fn append(&mut self, _row: AuditRow) -> Result<(), AuditError> {
         Err(AuditError)
     }
 }
 
+#[cfg(test)]
 fn allow_audit() -> Box<dyn AuditPort> {
     Box::new(AllowAudit)
 }
@@ -1113,8 +1151,8 @@ impl<'a> Cursor<'a> {
 #[cfg(test)]
 mod tests {
     use super::{
-        confirm_profile_name, owner_id_from_bytes, parse_scope_name, sharing_text_ok, ShareChoice,
-        ShareDeny, ShareGate, ShareParts, AUDIT_CANCEL, AUDIT_KEEP, AUDIT_NO_ANSWER,
+        allow_audit, confirm_profile_name, owner_id_from_bytes, parse_scope_name, sharing_text_ok,
+        ShareChoice, ShareDeny, ShareGate, ShareParts, AUDIT_CANCEL, AUDIT_KEEP, AUDIT_NO_ANSWER,
         AUDIT_SOURCE_DELETED, DECIDE_LATER, END_WITH_NO_COPY, GIVE_A_COPY, TURN_SHARING_BACK_ON,
     };
 
@@ -1129,11 +1167,14 @@ mod tests {
     }
 
     fn opened() -> ShareGate {
-        let mut gate = ShareGate::new(ShareParts {
-            owner: owner(),
-            source_profile: "source".to_string(),
-            scope: "notes".to_string(),
-        })
+        let mut gate = ShareGate::new(
+            ShareParts {
+                owner: owner(),
+                source_profile: "source".to_string(),
+                scope: "notes".to_string(),
+            },
+            allow_audit(),
+        )
         .expect("gate");
         gate.approve(&oid(&owner()), "receiver", &recv_owner())
             .expect("approve");
@@ -1209,11 +1250,14 @@ mod tests {
 
     #[test]
     fn sharing_is_denied_until_the_owner_approves() {
-        let mut gate = ShareGate::new(ShareParts {
-            owner: owner(),
-            source_profile: "source".to_string(),
-            scope: "notes".to_string(),
-        })
+        let mut gate = ShareGate::new(
+            ShareParts {
+                owner: owner(),
+                source_profile: "source".to_string(),
+                scope: "notes".to_string(),
+            },
+            allow_audit(),
+        )
         .expect("gate");
         let err = gate
             .read_live(&oid(&recv_owner()), "receiver")
@@ -1240,7 +1284,8 @@ mod tests {
             gate.read_live(&recv, "receiver").expect("restored"),
             vec!["live".to_string()]
         );
-        let mut again = ShareGate::from_bytes(&gate.to_bytes().expect("bytes")).expect("restart");
+        let mut again = ShareGate::from_bytes(&gate.to_bytes().expect("bytes"), allow_audit())
+            .expect("restart");
         again.turn_off(&owner).expect("off");
         again.choose(&owner, ShareChoice::Cancel).expect("cancel");
         assert!(!again.pending_open());
@@ -1257,7 +1302,8 @@ mod tests {
         gate.put(&owner, "held").expect("put");
         gate.turn_off(&owner).expect("off");
         gate.esc(&owner).expect("esc");
-        let mut again = ShareGate::from_bytes(&gate.to_bytes().expect("bytes")).expect("restart");
+        let mut again = ShareGate::from_bytes(&gate.to_bytes().expect("bytes"), allow_audit())
+            .expect("restart");
         assert!(again.pending_open());
         assert!(again.view_snapshot(&owner).expect("snap") == vec!["held".to_string()]);
         again.forget_no_answer_audit();
@@ -1319,7 +1365,10 @@ mod tests {
         gate.turn_off(&owner).expect("off");
         gate.delete_source_profile(&owner).expect("src del");
         assert!(!gate.pending_open());
-        assert!(gate.export_kept(&recv, "receiver").is_err());
+        assert!(gate
+            .export_kept(&recv, "receiver")
+            .expect("empty")
+            .is_empty());
         assert!(gate
             .audits()
             .iter()
@@ -1338,7 +1387,10 @@ mod tests {
         gate.put(&owner, "source-row").expect("put");
         gate.turn_off(&owner).expect("off");
         gate.choose(&owner, ShareChoice::Delete).expect("del");
-        assert!(gate.export_kept(&recv, "receiver").is_err());
+        assert!(gate
+            .export_kept(&recv, "receiver")
+            .expect("empty")
+            .is_empty());
         assert!(gate.indexes().is_empty());
         assert_eq!(
             gate.source_rows(&owner).expect("rows"),
@@ -1423,7 +1475,10 @@ mod tests {
             vec!["fixed".to_string()]
         );
         gate.choose(&owner, ShareChoice::Keep).expect("keep");
-        assert!(gate.export_kept(&oid(&other_owner()), "late").is_err());
+        assert!(gate
+            .export_kept(&oid(&other_owner()), "late")
+            .expect("not in the snapshot")
+            .is_empty());
         assert_eq!(
             gate.export_kept(&recv, "receiver").expect("recv"),
             vec!["fixed".to_string()]
@@ -1539,12 +1594,12 @@ mod tests {
 
     #[test]
     fn an_unreadable_rule_state_fails_closed() {
-        let mut gate = ShareGate::unreadable();
+        let mut gate = ShareGate::unreadable(allow_audit());
         assert_eq!(
             gate.turn_off(&oid(&owner())),
             Err(ShareDeny::RulesUnreadable)
         );
-        assert!(ShareGate::from_bytes(b"nope").is_err());
+        assert!(ShareGate::from_bytes(b"nope", allow_audit()).is_err());
     }
 
     #[test]
@@ -1573,12 +1628,40 @@ mod tests {
     }
 
     #[test]
+    fn an_added_receiver_can_read_only_after_approve() {
+        let mut gate = ShareGate::new(
+            ShareParts {
+                owner: owner(),
+                source_profile: "source".to_string(),
+                scope: "notes".to_string(),
+            },
+            allow_audit(),
+        )
+        .expect("gate");
+        let owner = oid(&owner());
+        let recv = oid(&recv_owner());
+        gate.put(&owner, "note").expect("put");
+        gate.add_receiver(&owner, "receiver", &recv_owner())
+            .expect("add");
+        assert_eq!(gate.read_live(&recv, "receiver"), Err(ShareDeny::Denied));
+        gate.approve(&owner, "receiver", &recv_owner())
+            .expect("approve");
+        assert_eq!(
+            gate.read_live(&recv, "receiver").expect("live"),
+            vec!["note".to_string()]
+        );
+    }
+
+    #[test]
     fn an_unapproved_receiver_cannot_read() {
-        let mut gate = ShareGate::new(ShareParts {
-            owner: owner(),
-            source_profile: "source".to_string(),
-            scope: "notes".to_string(),
-        })
+        let mut gate = ShareGate::new(
+            ShareParts {
+                owner: owner(),
+                source_profile: "source".to_string(),
+                scope: "notes".to_string(),
+            },
+            allow_audit(),
+        )
         .expect("gate");
         let owner = oid(&owner());
         let recv = oid(&recv_owner());
@@ -1629,18 +1712,18 @@ mod tests {
             .position(|window| window == b"notes")
             .expect("scope");
         bytes[notes] = b'N';
-        assert!(ShareGate::from_bytes(&bytes).is_err());
+        assert!(ShareGate::from_bytes(&bytes, allow_audit()).is_err());
         let mut bytes = gate.to_bytes().expect("bytes");
         let text = bytes
             .windows(4)
             .position(|window| window == b"held")
             .expect("text");
         bytes[text] = 0x0A;
-        assert!(ShareGate::from_bytes(&bytes).is_err());
+        assert!(ShareGate::from_bytes(&bytes, allow_audit()).is_err());
         bytes = gate.to_bytes().expect("bytes");
         bytes.push(0);
         assert!(matches!(
-            ShareGate::from_bytes(&bytes),
+            ShareGate::from_bytes(&bytes, allow_audit()),
             Err(ShareDeny::RulesUnreadable)
         ));
     }
