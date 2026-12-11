@@ -29,6 +29,7 @@ mod profile;
 mod safety;
 mod stage;
 mod stage_fs;
+mod trust;
 mod ui;
 
 pub use grant::{Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest, OpenedGrant};
@@ -45,6 +46,11 @@ pub use safety::{
 pub use stage::{
     init_staging, owner_data_dir, stage_checked_fd, staging_dir, startup_sweep, StageError,
     StagedCopy,
+};
+pub use trust::{
+    encode_envelope, parse_envelope, parse_keyset, parse_revocation_ids, signed_message,
+    ParsedEnvelope, TrustDeny, TrustKey, TrustKind, TrustVerifier, DIGEST_LEN, ENVELOPE_LEN,
+    KEY_ID_LEN,
 };
 pub use ui::{ProfileEditor, ProfileSummary, UiPort};
 

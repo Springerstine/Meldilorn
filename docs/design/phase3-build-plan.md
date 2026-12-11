@@ -51,6 +51,8 @@ R-ML2-13 was the PROPOSED Keep sentence. Phase 3 Q9 (Zachary, 2026-12-05) replac
 
 Phase 3 Q8 sets the scope-name limit. The max is 128 UTF-8 bytes after NFC. The system rejects a longer name. It does not truncate. An allow-list applies. Bidi controls are banned. The allow-list characters are not in the decision. P3-8 uses this limit. It does not invent the character list.
 
+Zachary approved Option A on 2026-12-11 for the P3-8 and P3-9 scope name. The name is ASCII. The pattern is `^[a-z0-9]+([-_][a-z0-9]+)*$`. The length is 1 to 128 raw bytes. P3-7 records that rule. P3-7 does not implement it.
+
 ### Tests 1 to 15
 
 The list in `data-and-memory.md` section 6 is the P1 sharing gate. ADR-0011 is ACCEPTED. Phase 3 Q10 accepts the agent design list. P3-8 implements the sharing gate, including R-ML2-11 and the Q9 labels. P3-9 implements the accepted agent-design tests. It is not blocked.
@@ -158,15 +160,15 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 
 ### P3-7. Built-in trust verifier
 
-- Scope: `TrustPort` before a plug-in load. The built-in verifier. Offline checks. Revoke. A verifier switch asks the owner (R-SAFE-15 through R-SAFE-21, R-SAFE-9).
-- ADR-0015 stays ACCEPTED. The selected option (card t916s4947, 3:16 PM CT) is "Hybrid Ed25519 + ML-DSA-65, both required". The envelope design is OPEN. Owner: Dev Security. That open item blocks any signing code. The ML-DSA crate vet is team detail and also blocks that code. Phase 3 Q12 is a selected option (team pick): revoke at once.
+- Scope: `TrustVerifier` before a plug-in load. The built-in verifier. Offline checks. Revoke. A verifier switch asks the owner (R-SAFE-15 through R-SAFE-21, R-SAFE-9).
+- ADR-0015 stays ACCEPTED. The selected option (card t916s4947, 3:16 PM CT) is "Hybrid Ed25519 + ML-DSA-65, both required". Zachary approved Option A on 2026-12-11: aws-lc-rs 1.19.0 behind `TrustVerifier`, and the v1 binary envelope. ADR-0021 records that choice. Phase 3 Q12 is a selected option (team pick): revoke at once.
 - Exit test: the matching rows in `security-and-sandboxing.md` section 6, after the ADR.
 - Carries closed: none of the sharing gate.
 
 ### P3-8. P1 sharing gate
 
 - Scope: the accepted turn-off path in ADR-0011 and the PRD R-MEM-5 updates. Hidden snapshot. The outcomes are Keep, Delete, Cancel, and no answer. The labels are the phase 3 Q9 strings. The R-ML2 rows in the table above, including R-ML2-11. Tests 1, 2, 3, 5, 7, 8, 12, 13, 14, and 15. The delete and read parts of tests 4 and 6. Test 8 asserts the Q9 labels.
-- The owner id is a random 128-bit owner id (phase 3 Q7). The scope-name limit is phase 3 Q8. The allow-list and the bidi list are OPEN. Owner: Dev Security. The slice does not invent those lists.
+- The owner id is a random 128-bit owner id (phase 3 Q7). Zachary approved Option A on 2026-12-11 for the scope name. The name is ASCII. The pattern is `^[a-z0-9]+([-_][a-z0-9]+)*$`. The length is 1 to 128 raw bytes. P3-8 will check that rule. P3-7 does not.
 - Exit test: the tests named in this slice pass with the network blocked (R-OFF-1). C-8 passes when a new source write after turn-off is absent from the kept copy and the live read has ended.
 - Carries closed when the slice passes: C-8. R-ML2-11, R-ML2-15, R-ML2-16, R-ML2-17, R-ML2-19, R-ML2-20, R-ML2-21, R-ML2-22, R-ML2-23, R-ML2-24, R-ML2-25. Tests 1, 2, 3, 5, 7, 8, 12, 13, 14, and 15. The delete and read parts of tests 4 and 6.
 - Carries still open until P3-9: tests 9, 10, and 11. The source-deleted part of test 4. The view, export, and receiver-write parts of test 6. Those rules are a selected option (team pick). The allow-list and the bidi list for test 7 are OPEN. Owner: Dev Security.

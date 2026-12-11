@@ -7,7 +7,12 @@
 //! `new` does not open a socket.
 //! TLS 1.3 uses rustls. The only key exchange is X25519MLKEM768.
 //! The only cipher suite is TLS13_AES_256_GCM_SHA384.
-//! This crate does not sign. It does not name a weight file.
+//! This crate does not name a weight file.
+//! The trust adapter signs with Ed25519 and ML-DSA-65. The model client does not sign.
+
+mod trust;
+
+pub use trust::AwsLcVerifier;
 
 use std::sync::Arc;
 use std::time::Duration;
