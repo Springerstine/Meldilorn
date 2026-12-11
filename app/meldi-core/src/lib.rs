@@ -40,8 +40,8 @@ pub use memory::{MemoryError, MemoryMode, MemoryPort, MemoryRow, MemoryStore};
 pub use model::{ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget};
 pub use profile::{
     check_pin, export_profile, import_profile, instantiate, pin_module, save_conflict_labels,
-    starter_templates, BundleError, ModulePin, PlainDiff, Profile, ProfileStore, SaveChoice,
-    StarterTemplate, StoreError, Version,
+    starter_templates, BundleError, ImportedProfile, ModulePin, PlainDiff, Profile, ProfileStore,
+    SaveChoice, StarterTemplate, StoreError, Version,
 };
 pub use safety::{
     AuditError, AuditPort, AuditRow, Decision, Outcome, PolicyPort, Rule, SafetyError,

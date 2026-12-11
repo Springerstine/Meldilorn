@@ -12,7 +12,9 @@ mod templates;
 use std::fmt;
 use std::path::{Component, Path};
 
-pub use bundle::{check_pin, export_profile, import_profile, pin_module, BundleError, ModulePin};
+pub use bundle::{
+    check_pin, export_profile, import_profile, pin_module, BundleError, ImportedProfile, ModulePin,
+};
 pub use store::{PlainDiff, ProfileStore, Version};
 pub use templates::{instantiate, starter_templates, StarterTemplate};
 

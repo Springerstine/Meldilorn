@@ -37,6 +37,9 @@ pub fn instantiate(template_id: &str, owner_id: &str) -> Result<Profile, StoreEr
     else {
         return Err(StoreError::UnknownProfile);
     };
+    if crate::share::valid_owner_id(owner_id).is_err() {
+        return Err(StoreError::BadId);
+    }
     Profile::new(template.id, owner_id, template.name, Vec::new())
 }
 
@@ -60,5 +63,6 @@ mod tests {
             assert!(template.help.ends_with('.'));
         }
         assert!(instantiate("missing", &owner).is_err());
+        assert!(instantiate("research", "owner").is_err());
     }
 }

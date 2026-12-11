@@ -921,4 +921,61 @@ mod tests {
         assert!(!path.as_os_str().is_empty());
         assert!(!path.exists());
     }
+
+    #[test]
+    fn a_denied_or_missing_grant_does_not_open() {
+        use crate::grant::{Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest};
+        let manifest = Manifest::new(vec![FileRule {
+            path: "/granted/source.txt".to_string(),
+            read: true,
+            write: false,
+        }])
+        .expect("manifest");
+        let mut core = Core::new(manifest);
+        let id = core
+            .record_read(Approval::Deny, "/granted/source.txt", "/tmp/source.txt")
+            .expect("record");
+        let err = match core.open_checked_read(id, "/tmp/source.txt") {
+            Err(err) => err,
+            Ok(_) => panic!("deny"),
+        };
+        assert!(matches!(err, CoreError::Deny(CoreDeny::OwnerDenied)));
+        let missing = match core.open_checked_read(GrantId::from_raw(99), "/tmp/source.txt") {
+            Err(err) => err,
+            Ok(_) => panic!("missing"),
+        };
+        assert!(matches!(missing, CoreError::UnknownGrant));
+    }
+
+    #[test]
+    fn the_checked_grant_copy_keeps_a_later_edit_out_and_drop_deletes_it() {
+        use crate::grant::{Approval, Core, FileRule, Manifest};
+        use std::io::Write;
+        let scratch = Scratch::new();
+        let source_path = scratch.root.join("source.txt");
+        std::fs::write(&source_path, b"host-bytes").expect("source");
+        let host = source_path.to_str().expect("utf8");
+        let guest = "/granted/source.txt";
+        let manifest = Manifest::new(vec![FileRule {
+            path: guest.to_string(),
+            read: true,
+            write: false,
+        }])
+        .expect("manifest");
+        let mut core = Core::new(manifest);
+        let id = core
+            .record_read(Approval::Allow, guest, host)
+            .expect("record");
+        let grant = core.open_checked_read(id, host).expect("open");
+        let staged = stage_checked_fd(&grant, &scratch.dir(), 64).expect("stage");
+        let mut writer = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&source_path)
+            .expect("append");
+        writer.write_all(b"-more").expect("edit");
+        assert_eq!(std::fs::read(staged.path()).expect("staged"), b"host-bytes");
+        let path = staged.path().to_path_buf();
+        drop(staged);
+        assert!(!path.exists());
+    }
 }

@@ -125,7 +125,7 @@ fn field<'a>(fields: &'a [(String, JsonValue)], key: &str) -> Result<&'a JsonVal
         .ok_or(CodecError::Rejected)
 }
 
-fn exact_keys(fields: &[(String, JsonValue)], keys: &[&str]) -> Result<(), CodecError> {
+pub(crate) fn exact_keys(fields: &[(String, JsonValue)], keys: &[&str]) -> Result<(), CodecError> {
     if fields.len() != keys.len() {
         return Err(CodecError::Rejected);
     }
@@ -249,12 +249,18 @@ fn write_string(out: &mut Vec<u8>, text: &str) {
     out.push(b'"');
 }
 
+const MAX_JSON_DEPTH: usize = 32;
+
 pub(crate) fn decode(bytes: &[u8]) -> Result<JsonValue, CodecError> {
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         return Err(CodecError::Rejected);
     }
     let text = std::str::from_utf8(bytes).map_err(|_| CodecError::Rejected)?;
-    let mut parser = Parser { text, index: 0 };
+    let mut parser = Parser {
+        text,
+        index: 0,
+        depth: 0,
+    };
     parser.skip_ws()?;
     if parser.done() {
         return Err(CodecError::Rejected);
@@ -271,6 +277,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<JsonValue, CodecError> {
 struct Parser<'a> {
     text: &'a str,
     index: usize,
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -335,6 +342,13 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_array(&mut self) -> Result<JsonValue, CodecError> {
+        self.enter()?;
+        let result = self.parse_array_body();
+        self.depth -= 1;
+        result
+    }
+
+    fn parse_array_body(&mut self) -> Result<JsonValue, CodecError> {
         self.bump()?;
         self.skip_ws()?;
         let mut items = Vec::new();
@@ -363,6 +377,21 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_object(&mut self) -> Result<JsonValue, CodecError> {
+        self.enter()?;
+        let result = self.parse_object_body();
+        self.depth -= 1;
+        result
+    }
+
+    fn enter(&mut self) -> Result<(), CodecError> {
+        if self.depth >= MAX_JSON_DEPTH {
+            return Err(CodecError::Rejected);
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
+    fn parse_object_body(&mut self) -> Result<JsonValue, CodecError> {
         self.bump()?;
         self.skip_ws()?;
         let mut fields = Vec::new();
@@ -498,14 +527,35 @@ impl<'a> Parser<'a> {
     }
 
     fn hex4(&mut self) -> Result<u16, CodecError> {
-        if self.rest().len() < 4 {
+        let bytes = self.rest().as_bytes();
+        if bytes.len() < 4 || !bytes[..4].iter().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(CodecError::Rejected);
         }
-        let digits = &self.rest()[..4];
-        if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(CodecError::Rejected);
-        }
+        let digits = std::str::from_utf8(&bytes[..4]).map_err(|_| CodecError::Rejected)?;
         self.index += 4;
         u16::from_str_radix(digits, 16).map_err(|_| CodecError::Rejected)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode;
+
+    #[test]
+    fn a_deep_array_fails_closed() {
+        let deep = vec![b'['; 65_536];
+        assert!(decode(&deep).is_err());
+        let mut ok = vec![b'['; 32];
+        ok.extend(std::iter::repeat_n(b']', 32));
+        assert!(decode(&ok).is_ok());
+        let mut over = vec![b'['; 33];
+        over.extend(std::iter::repeat_n(b']', 33));
+        assert!(decode(&over).is_err());
+    }
+
+    #[test]
+    fn a_short_unicode_escape_does_not_panic() {
+        let text = "\"\\u000é\"";
+        assert!(decode(text.as_bytes()).is_err());
     }
 }

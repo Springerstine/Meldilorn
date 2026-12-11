@@ -76,12 +76,16 @@ pub fn pin_module(id: &str, version: &str, bytes: &[u8]) -> Result<ModulePin, Bu
 }
 
 /// Fail closed when the module is missing or the digest does not match.
+/// This slice rejects module bytes above 65536 bytes.
 pub fn check_pin(
     pins: &[ModulePin],
     id: &str,
     version: &str,
     bytes: &[u8],
 ) -> Result<(), BundleError> {
+    if bytes.len() > PAYLOAD_CAP {
+        return Err(BundleError::TooLarge);
+    }
     let Some(pin) = pins.iter().find(|pin| pin.id == id) else {
         return Err(BundleError::Unpinned);
     };
@@ -100,7 +104,7 @@ pub fn export_profile(
 ) -> Result<Vec<u8>, BundleError> {
     checked_profile(profile)?;
     for name in secret_names {
-        if !sharing_text_ok(name).is_ok() || name.is_empty() {
+        if parse_scope_name(name).is_err() {
             return Err(BundleError::BadName);
         }
         if secret_values.contains(name) {
@@ -123,6 +127,14 @@ pub fn export_profile(
     Ok(bytes)
 }
 
+/// A checked import. The owner id on `profile` is the local owner id.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ImportedProfile {
+    pub profile: Profile,
+    pub modules: Vec<ModulePin>,
+    pub secret_names: Vec<String>,
+}
+
 /// Import a profile. The owner id becomes the local 128-bit owner id.
 /// One audit row is written after the checks pass.
 pub fn import_profile(
@@ -130,13 +142,27 @@ pub fn import_profile(
     local_owner: &[u8; 16],
     secret_values: &[&str],
     audit: &mut dyn AuditPort,
-) -> Result<Profile, BundleError> {
+) -> Result<ImportedProfile, BundleError> {
     if bytes.len() > PAYLOAD_CAP {
         return Err(BundleError::TooLarge);
     }
     reject_secrets(bytes, secret_values)?;
     let value = decode(bytes).map_err(|_| BundleError::Codec)?;
+    reject_secret_tree(&value, secret_values)?;
     let fields = value.object().map_err(|_| BundleError::Codec)?;
+    super::codec::exact_keys(
+        fields,
+        &[
+            "schema_version",
+            "profile_id",
+            "owner_id",
+            "name",
+            "tools",
+            "secret_names",
+            "modules",
+        ],
+    )
+    .map_err(|_| BundleError::Codec)?;
     let schema = required(fields, "schema_version")?
         .canonical_u64()
         .map_err(|_| BundleError::Codec)?;
@@ -163,21 +189,25 @@ pub fn import_profile(
     }
     let tools = string_list(required(fields, "tools")?)?;
     for tool in &tools {
-        if tool.contains("..") || tool.contains('\\') || tool.starts_with('/') {
-            return Err(BundleError::BadPath);
-        }
-        if sharing_text_ok(tool).is_err() {
+        checked_tool(tool)?;
+    }
+    let modules = pin_list(required(fields, "modules")?)?;
+    let secret_names = string_list(required(fields, "secret_names")?)?;
+    for name in &secret_names {
+        if parse_scope_name(name).is_err() {
             return Err(BundleError::BadName);
         }
     }
-    let _pins = pin_list(required(fields, "modules")?)?;
-    let _names = string_list(required(fields, "secret_names")?)?;
     let local = owner_id_from_bytes(local_owner);
     let profile =
         Profile::new(profile_id, &local, name, tools).map_err(|_| BundleError::BadName)?;
     let row = AuditRow::profile_import(&local, Outcome::Allow);
     audit.append(row).map_err(|_| BundleError::AuditFailed)?;
-    Ok(profile)
+    Ok(ImportedProfile {
+        profile,
+        modules,
+        secret_names,
+    })
 }
 
 fn bundle_value(profile: &Profile, pins: &[ModulePin], secret_names: &[&str]) -> JsonValue {
@@ -234,9 +264,17 @@ fn checked_profile(profile: &Profile) -> Result<(), BundleError> {
         return Err(BundleError::BadName);
     }
     for tool in profile.tools() {
-        if tool.contains("..") || tool.contains('\\') || tool.starts_with('/') {
-            return Err(BundleError::BadPath);
-        }
+        checked_tool(tool)?;
+    }
+    Ok(())
+}
+
+fn checked_tool(tool: &str) -> Result<(), BundleError> {
+    if tool.is_empty() || sharing_text_ok(tool).is_err() {
+        return Err(BundleError::BadName);
+    }
+    if tool.contains("..") || tool.contains('\\') || tool.starts_with('/') {
+        return Err(BundleError::BadPath);
     }
     Ok(())
 }
@@ -277,6 +315,29 @@ fn is_sha384_hex(text: &str) -> bool {
 
 fn reject_secrets(bytes: &[u8], secret_values: &[&str]) -> Result<(), BundleError> {
     let text = std::str::from_utf8(bytes).map_err(|_| BundleError::Codec)?;
+    secret_text(text, secret_values)
+}
+
+fn reject_secret_tree(value: &JsonValue, secret_values: &[&str]) -> Result<(), BundleError> {
+    match value {
+        JsonValue::String(text) => secret_text(text, secret_values),
+        JsonValue::Array(items) => {
+            for item in items {
+                reject_secret_tree(item, secret_values)?;
+            }
+            Ok(())
+        }
+        JsonValue::Object(fields) => {
+            for (_, item) in fields {
+                reject_secret_tree(item, secret_values)?;
+            }
+            Ok(())
+        }
+        JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) => Ok(()),
+    }
+}
+
+fn secret_text(text: &str, secret_values: &[&str]) -> Result<(), BundleError> {
     if text.contains("-----BEGIN") {
         return Err(BundleError::Secret);
     }
@@ -313,6 +374,8 @@ fn pin_list(value: &JsonValue) -> Result<Vec<ModulePin>, BundleError> {
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         let fields = item.object().map_err(|_| BundleError::Codec)?;
+        super::codec::exact_keys(fields, &["id", "version", "digest"])
+            .map_err(|_| BundleError::Codec)?;
         let id = required(fields, "id")?
             .string()
             .map_err(|_| BundleError::Codec)?;
@@ -326,6 +389,9 @@ fn pin_list(value: &JsonValue) -> Result<Vec<ModulePin>, BundleError> {
         checked_version(version)?;
         if !is_sha384_hex(digest) {
             return Err(BundleError::Mismatch);
+        }
+        if out.iter().any(|pin: &ModulePin| pin.id == id) {
+            return Err(BundleError::Codec);
         }
         out.push(ModulePin {
             id: id.to_string(),
@@ -385,6 +451,11 @@ mod tests {
             ),
             Err(BundleError::Mismatch)
         );
+        let big = vec![0u8; 65_537];
+        assert_eq!(
+            check_pin(std::slice::from_ref(&pin), "search", "1.2.3", &big),
+            Err(BundleError::TooLarge)
+        );
     }
 
     #[test]
@@ -394,19 +465,25 @@ mod tests {
             Profile::new("home", &local, "Home", vec!["search".to_string()]).expect("profile");
         let pin = pin_module("search", "1", b"bytes").expect("pin");
         let bytes =
-            export_profile(&profile, &[pin], &["API_TOKEN"], &["raw-secret"]).expect("export");
+            export_profile(&profile, &[pin], &["api_token"], &["raw-secret"]).expect("export");
         let text = std::str::from_utf8(&bytes).expect("utf8");
-        assert!(text.contains("API_TOKEN"));
+        assert!(text.contains("api_token"));
         assert!(!text.contains("raw-secret"));
         assert!(export_profile(&profile, &[], &[], &["Home"]).is_err());
         let other = [9u8; 16];
         let mut audit = Rec(Vec::new());
         let loaded = import_profile(&bytes, &other, &["raw-secret"], &mut audit).expect("import");
-        assert_eq!(loaded.owner_id(), &owner_id_from_bytes(&other));
-        assert_ne!(loaded.owner_id(), profile.owner_id());
+        assert_eq!(loaded.profile.owner_id(), &owner_id_from_bytes(&other));
+        assert_ne!(loaded.profile.owner_id(), profile.owner_id());
+        assert_eq!(loaded.secret_names, vec!["api_token".to_string()]);
+        assert_eq!(loaded.modules.len(), 1);
         assert_eq!(audit.0, vec!["profile-import".to_string()]);
+        let escaped = text.replace("Home", "\\u0048ome");
+        assert!(import_profile(escaped.as_bytes(), &other, &["Home"], &mut audit).is_err());
         let mut dirty = bytes.clone();
         dirty.extend_from_slice(b"-----BEGIN");
         assert!(import_profile(&dirty, &other, &[], &mut audit).is_err());
+        let extra = text.replace("\"modules\"", "\"extra\":1,\"modules\"");
+        assert!(import_profile(extra.as_bytes(), &other, &[], &mut audit).is_err());
     }
 }

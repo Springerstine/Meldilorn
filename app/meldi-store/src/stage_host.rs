@@ -178,46 +178,25 @@ pub fn stage_checked_fd(
 
 #[cfg(test)]
 mod tests {
-    use super::stage_checked_fd;
-    use meldi_core::{Approval, Core, FileRule, Manifest};
+    use super::{init_staging, HostStageFs};
+    use meldi_core::StageFs;
     use std::io::Write;
 
     #[test]
-    fn the_host_adapter_copies_the_checked_grant_and_drop_deletes_it() {
+    fn the_host_adapter_makes_an_owner_only_file() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
         let root = std::env::temp_dir().join(format!("meldi-host-stage-{nanos}"));
-        std::fs::create_dir_all(&root).expect("root");
-        let source_path = root.join("source.txt");
-        std::fs::write(&source_path, b"host-bytes").expect("source");
-        let host = source_path.to_str().expect("utf8");
-        let guest = "/granted/source.txt";
-        let manifest = Manifest::new(vec![FileRule {
-            path: guest.to_string(),
-            read: true,
-            write: false,
-        }])
-        .expect("manifest");
-        let mut core = Core::new(manifest);
-        let grant = core
-            .open_checked_read(Approval::Allow, guest, host)
-            .expect("grant");
-        let staged = stage_checked_fd(&grant, &root.join("staging"), 64).expect("stage");
-        let mut writer = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&source_path)
-            .expect("append");
-        writer.write_all(b"-more").expect("edit");
-        assert_eq!(std::fs::read(staged.path()).expect("staged"), b"host-bytes");
-        assert_eq!(
-            std::fs::read(&source_path).expect("source"),
-            b"host-bytes-more"
-        );
-        let path = staged.path().to_path_buf();
-        drop(staged);
-        assert!(!path.exists());
+        let dir = root.join("staging");
+        init_staging(&dir).expect("init");
+        let path = dir.join("staged-0123456789abcdef0123456789abcdef");
+        {
+            let mut file = HostStageFs.create_private(&path).expect("file");
+            file.write_all(b"host").expect("write");
+        }
+        HostStageFs.private_mode(&path).expect("mode");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

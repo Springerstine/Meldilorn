@@ -12,7 +12,7 @@ Export writes one strict JSON object. It may name a secret. It must not hold a s
 
 Import checks the JSON. It rewrites `owner_id` to the local 128-bit owner id. It writes one `profile-import` audit row.
 
-The starter templates are software development, research, and CAD and simulation. They are data in `templates.rs`. They are not industry branches. They do not use the network.
+The starter templates are software development, research, and CAD and simulation. They are data in `profile/templates/mod.rs`. They are not industry branches. They do not use the network. `instantiate` rejects an owner id that is not 32 lowercase hex characters. `check_pin` rejects module bytes above 65536 bytes. That cap is the same slice limit.
 
 This slice does not add MCP or stdio code. It does not open a listener.
 

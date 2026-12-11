@@ -303,16 +303,17 @@ impl Core {
         self.apply_read_to(grant_id, host_path, tier, &mut adapter)
     }
 
-    /// Record one read grant and open the host file for a copy.
+    /// Open a host file for a copy from a grant the owner already recorded.
+    /// A missing grant or a deny fails closed.
     /// This method does not call the sandbox adapter and does not emit a mount.
-    pub fn open_checked_read(
-        &mut self,
-        approval: Approval,
-        guest_path: &str,
+    /// No public owner-approval entry exists yet, so this stays on the test path.
+    #[cfg(test)]
+    pub(crate) fn open_checked_read(
+        &self,
+        grant_id: GrantId,
         host_path: &str,
     ) -> Result<OpenedGrant, CoreError> {
-        let id = self.record_read(approval, guest_path, host_path)?;
-        self.checked_open(id, host_path, SandboxTier::Container)
+        self.checked_open(grant_id, host_path, SandboxTier::Container)
     }
 
     pub(crate) fn apply_read_to(
