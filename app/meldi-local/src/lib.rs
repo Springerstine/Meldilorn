@@ -12,7 +12,7 @@
 
 mod trust;
 
-pub use trust::AwsLcVerifier;
+pub use trust::{AwsLcSigner, AwsLcVerifier, TrustParts, TrustPaths};
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -371,7 +371,11 @@ mod tests {
             include_str!("../../meldi-ui/src/main.rs"),
         ];
         for source in files {
-            assert!(source.contains("#![forbid(unsafe_code)]"));
+            let found = source.lines().any(|line| {
+                let code = line.split("//").next().unwrap_or("");
+                code.contains("#![forbid(unsafe_code)]")
+            });
+            assert!(found);
         }
     }
 

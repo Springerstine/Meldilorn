@@ -209,11 +209,14 @@ mod tests {
         let mut packages = Vec::new();
         for block in lock.split("[[package]]").skip(1) {
             let mut name = String::new();
+            let mut version = String::new();
             let mut deps = Vec::new();
             let mut in_deps = false;
             for line in block.lines() {
                 if let Some(rest) = line.strip_prefix("name = \"") {
                     name = rest.trim_end_matches('"').to_string();
+                } else if let Some(rest) = line.strip_prefix("version = \"") {
+                    version = rest.trim_end_matches('"').to_string();
                 }
                 if line.starts_with("dependencies = [") {
                     in_deps = true;
@@ -225,28 +228,52 @@ mod tests {
                         continue;
                     }
                     let trimmed = line.trim().trim_end_matches(',').trim_matches('"');
-                    let dep = trimmed.split(' ').next().unwrap_or("");
-                    if !dep.is_empty() {
-                        deps.push(dep.to_string());
+                    let mut parts = trimmed.split_whitespace();
+                    let dep_name = parts.next().unwrap_or("");
+                    let dep_version = parts.next().unwrap_or("");
+                    if !dep_name.is_empty() {
+                        deps.push((dep_name.to_string(), dep_version.to_string()));
                     }
                 }
             }
             if !name.is_empty() {
-                packages.push((name, deps));
+                packages.push((name, version, deps));
             }
         }
+        let Some((_, root_version, _)) = packages.iter().find(|(name, _, _)| name == root) else {
+            return Vec::new();
+        };
         let mut seen = Vec::new();
-        let mut queue = vec![root.to_string()];
-        while let Some(name) = queue.pop() {
-            if seen.iter().any(|have| have == &name) {
+        let mut names = Vec::new();
+        let mut queue = vec![(root.to_string(), root_version.clone())];
+        while let Some((name, version)) = queue.pop() {
+            if seen
+                .iter()
+                .any(|(have_name, have_version)| have_name == &name && have_version == &version)
+            {
                 continue;
             }
-            seen.push(name.clone());
-            if let Some((_, deps)) = packages.iter().find(|(pkg, _)| pkg == &name) {
-                queue.extend(deps.clone());
+            seen.push((name.clone(), version.clone()));
+            names.push(name.clone());
+            for (_, pkg_version, deps) in packages
+                .iter()
+                .filter(|(pkg_name, pkg_version, _)| pkg_name == &name && pkg_version == &version)
+            {
+                let _ = pkg_version;
+                for (dep_name, dep_version) in deps {
+                    if dep_version.is_empty() {
+                        for (item_name, item_version, _) in
+                            packages.iter().filter(|(pkg, _, _)| pkg == dep_name)
+                        {
+                            queue.push((item_name.clone(), item_version.clone()));
+                        }
+                    } else {
+                        queue.push((dep_name.clone(), dep_version.clone()));
+                    }
+                }
             }
         }
-        seen
+        names
     }
 
     #[test]

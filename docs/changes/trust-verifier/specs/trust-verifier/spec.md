@@ -53,6 +53,14 @@ WHEN the key is unknown, revoked, or too old, or the revocation list cannot be r
 - WHEN the kind or the digest is changed
 - THEN `a_swapped_kind_is_deny` passes
 - AND `a_flipped_digest_bit_is_deny` passes
+- WHEN a revoked key signs a revocation list, or the expected kind does not match
+- THEN `a_revoked_key_signing_revocation_is_deny` passes
+- WHEN the revocation file is missing after a revoke, or its generation is lower
+- THEN `a_missing_revocation_file_after_revoke_is_deny` passes
+- AND `a_lower_revocation_generation_is_deny` passes
+- WHEN the revocation signer is not the root, or the signer is in the list
+- THEN `a_non_owner_revocation_signer_is_deny` passes
+- AND `a_revoked_signer_on_the_revocation_list_is_deny` passes
 
 ## MODIFIED Requirements
 

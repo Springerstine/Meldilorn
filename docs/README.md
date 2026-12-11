@@ -41,8 +41,8 @@ These docs say what the harness must do and how we will build it. Humans and AI 
 | `decisions/0017-local-models-and-embeddings.md` | ADR: local generation model and embeddings | Dev AI Harness | Dev Data, Dev Architect | ACCEPTED 2026-12-05 (two local models; embedding candidates) |
 | `decisions/0018-laya-confidence-measure.md` | ADR: Laya confidence measure | Dev AI Harness | Dev Architect | ACCEPTED 2026-12-05 (option B, `confidence_entropy_v1`) |
 | `decisions/0019-private-staging-copy.md` | ADR: private staging copy | Dev Security | Dev Architect, Dev Networking | ACCEPTED 2026-12-10 (Option A with D, fail closed) |
-| `decisions/0020-adapter-crates.md` | ADR: adapter crates for the model client and the file store | Dev Architect | Dev Security, Dev Design | ACCEPTED 2026-12-11 (Option B). Zachary approved Option B on 2026-12-11. |
-| `decisions/0021-trust-verifier.md` | ADR: built-in trust verifier | Dev Security | Dev Architect, Dev Networking | ACCEPTED 2026-12-11 (Option A). Zachary approved Option A on 2026-12-11. |
+| `decisions/0020-adapter-crates.md` | ADR: adapter crates for the model client and the file store | Dev Architect | Dev Security, Dev Design | ACCEPTED 2026-12-11 (Option B). Zachary approved Option B on 2026-12-11 at 08:53 CT. |
+| `decisions/0021-trust-verifier.md` | ADR: built-in trust verifier | Dev Security | Dev Architect, Dev Networking | ACCEPTED 2026-12-11 (Option A). Zachary approved Option A on 2026-12-11 at 11:21 CT. |
 | `design/README.md` | Design doc index | Dev Architect | All | Draft |
 | `design/rfc-template.md` | RFC template for design docs | Dev Architect | All | Template |
 | `design/c4-context-and-containers.md` | C4 level 1 and 2 diagrams | Dev Architect | All | Draft |

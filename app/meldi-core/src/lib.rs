@@ -48,9 +48,9 @@ pub use stage::{
     StagedCopy,
 };
 pub use trust::{
-    encode_envelope, parse_envelope, parse_keyset, parse_revocation_ids, signed_message,
-    ParsedEnvelope, TrustDeny, TrustKey, TrustKind, TrustVerifier, DIGEST_LEN, ENVELOPE_LEN,
-    KEY_ID_LEN,
+    parse_envelope, parse_keyset, parse_revocation_ids, signed_message, EnvelopeKind,
+    ParsedEnvelope, TrustDeny, TrustKey, TrustKind, TrustSigner, TrustVerifier, DIGEST_LEN,
+    ENVELOPE_LEN, KEY_ID_LEN,
 };
 pub use ui::{ProfileEditor, ProfileSummary, UiPort};
 

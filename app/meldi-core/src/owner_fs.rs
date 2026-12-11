@@ -96,12 +96,13 @@ fn tighten_fd(file: &File, mode: u32) -> io::Result<()> {
         let mut perms = file.metadata()?.permissions();
         perms.set_mode(mode);
         file.set_permissions(perms)?;
+        Ok(())
     }
     #[cfg(not(unix))]
     {
         let _ = (file, mode);
+        Err(io::Error::new(io::ErrorKind::Unsupported, "unix only"))
     }
-    Ok(())
 }
 
 pub(crate) fn single_link(meta: &fs::Metadata) -> bool {
@@ -113,7 +114,7 @@ pub(crate) fn single_link(meta: &fs::Metadata) -> bool {
     #[cfg(not(unix))]
     {
         let _ = meta;
-        true
+        false
     }
 }
 
@@ -132,6 +133,7 @@ fn create_one_dir(path: &Path) -> io::Result<()> {
     }
     #[cfg(not(unix))]
     {
-        fs::DirBuilder::new().create(path)
+        let _ = path;
+        Err(io::Error::new(io::ErrorKind::Unsupported, "unix only"))
     }
 }
