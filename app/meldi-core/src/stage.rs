@@ -6,7 +6,7 @@
 //! The product file calls sit in the `meldi-store` adapter.
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -455,7 +455,7 @@ fn stage_with(
     };
     {
         let mut file = fs.create_private(&path)?;
-        copy_from_start(&mut source_file, &mut file, max_bytes)?;
+        copy_from_start(&source_file, &mut file, max_bytes)?;
     }
     fs.private_mode(&path)?;
     file_protected(&path)?;
@@ -477,37 +477,38 @@ impl Drop for CreatedFile {
     }
 }
 
-fn copy_from_start(source: &mut File, dest: &mut File, max_bytes: u64) -> Result<(), StageError> {
-    let start = source.stream_position().map_err(|_| StageError::Failed)?;
-    let seek = source.seek(SeekFrom::Start(0));
-    let copied = seek.and_then(|_| copy_limited(source, dest, max_bytes));
-    let _ = source.seek(SeekFrom::Start(start));
-    copied.map_err(|err| match err.kind() {
-        std::io::ErrorKind::FileTooLarge => StageError::TooLarge,
-        _ => StageError::Failed,
-    })
-}
-
-fn copy_limited(source: &mut File, dest: &mut File, max_bytes: u64) -> std::io::Result<()> {
-    let mut buf = [0u8; 8192];
-    let mut total = 0u64;
-    loop {
-        let read = source.read(&mut buf)?;
-        if read == 0 {
-            return Ok(());
+/// Copy from byte 0.
+/// The read is positional. It does not move the shared file offset.
+/// Two copies of one fd do not race that offset.
+fn copy_from_start(source: &File, dest: &mut File, max_bytes: u64) -> Result<(), StageError> {
+    #[cfg(not(unix))]
+    {
+        let _ = (source, dest, max_bytes);
+        Err(StageError::Failed)
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileExt;
+        let mut buf = [0u8; 8192];
+        let mut offset = 0u64;
+        let mut total = 0u64;
+        loop {
+            let read = source
+                .read_at(&mut buf, offset)
+                .map_err(|_| StageError::Failed)?;
+            if read == 0 {
+                return Ok(());
+            }
+            let read = read as u64;
+            let next = total.checked_add(read).ok_or(StageError::TooLarge)?;
+            if next > max_bytes {
+                return Err(StageError::TooLarge);
+            }
+            dest.write_all(&buf[..read as usize])
+                .map_err(|_| StageError::Failed)?;
+            offset = offset.checked_add(read).ok_or(StageError::TooLarge)?;
+            total = next;
         }
-        let read = read as u64;
-        let next = total
-            .checked_add(read)
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::FileTooLarge, "size"))?;
-        if next > max_bytes {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::FileTooLarge,
-                "size",
-            ));
-        }
-        total = next;
-        dest.write_all(&buf[..read as usize])?;
     }
 }
 
