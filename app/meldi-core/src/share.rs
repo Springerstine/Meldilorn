@@ -1071,12 +1071,11 @@ fn push_strs(out: &mut Vec<u8>, texts: &[String]) -> Result<(), ShareDeny> {
 }
 
 fn row_ids_fit(rows: &[Row], next_row: u64) -> bool {
-    let mut seen = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
     for row in rows {
-        if row.id == 0 || row.id >= next_row || seen.contains(&row.id) {
+        if row.id == 0 || row.id >= next_row || !seen.insert(row.id) {
             return false;
         }
-        seen.push(row.id);
     }
     true
 }
@@ -1109,7 +1108,7 @@ fn validate_parties(parties: &[Party]) -> Result<(), ShareDeny> {
     Ok(())
 }
 
-fn valid_owner_id(raw: &str) -> Result<(), ShareDeny> {
+pub(crate) fn valid_owner_id(raw: &str) -> Result<(), ShareDeny> {
     let bytes = raw.as_bytes();
     if bytes.len() != 32
         || !bytes

@@ -17,8 +17,7 @@ fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let screen = screen::simple_screen(&PageProfiles);
-        let mut graph = meldi_core::WorkflowGraph::new();
-        let _ = graph.add_step("read");
+        let graph = advanced::page_graph();
         let rows = advanced::large_diff_fixture();
         let advanced = advanced::advanced_screen(&graph, &rows, 0, 24);
         let _ = (
@@ -60,8 +59,7 @@ fn App() -> impl leptos::prelude::IntoView {
     use wasm_bindgen_futures::spawn_local;
 
     let screen = screen::simple_screen(&PageProfiles);
-    let mut graph = meldi_core::WorkflowGraph::new();
-    let _ = graph.add_step("read");
+    let graph = advanced::page_graph();
     let diff_rows = advanced::large_diff_fixture();
     let advanced = advanced::advanced_screen(&graph, &diff_rows, 0, 24);
     let diff_lines = advanced.diff_lines.clone();

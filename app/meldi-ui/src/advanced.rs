@@ -46,6 +46,21 @@ pub fn section_ids(advanced: bool) -> &'static [&'static str] {
     }
 }
 
+struct PageAudit;
+
+impl meldi_core::AuditPort for PageAudit {
+    fn append(&mut self, _row: meldi_core::AuditRow) -> Result<(), meldi_core::AuditError> {
+        Ok(())
+    }
+}
+
+pub fn page_graph() -> meldi_core::WorkflowGraph {
+    let owner = "0123456789abcdef0123456789abcdef";
+    let mut gate = meldi_core::WorkflowGate::new(owner, Box::new(PageAudit)).expect("owner");
+    gate.add_step(owner, "read").expect("step");
+    gate.graph().clone()
+}
+
 pub fn large_diff_fixture() -> Vec<DiffRow> {
     (0..2001)
         .map(|index| DiffRow {
@@ -56,17 +71,19 @@ pub fn large_diff_fixture() -> Vec<DiffRow> {
 
 #[cfg(test)]
 mod tests {
-    use super::{advanced_screen, large_diff_fixture, section_ids};
-    use meldi_core::WorkflowGraph;
+    use super::{advanced_screen, large_diff_fixture, section_ids, PageAudit};
+    use meldi_core::{WorkflowGate, WorkflowGraph};
 
     #[test]
     fn advanced_mode_renders_a_graph_and_only_the_visible_diff_rows() {
-        let mut graph = WorkflowGraph::new();
-        graph.add_step("read").expect("step");
-        graph.add_agent_loop("loop", &["search"], 2).expect("loop");
-        graph.start("read").expect("start");
+        let owner = "0123456789abcdef0123456789abcdef";
+        let mut gate = WorkflowGate::new(owner, Box::new(PageAudit)).expect("owner");
+        gate.add_step(owner, "read").expect("step");
+        gate.add_agent_loop(owner, "loop", &["search"], 2)
+            .expect("loop");
+        gate.start(owner, "read").expect("start");
         let rows = large_diff_fixture();
-        let screen = advanced_screen(&graph, &rows, 0, 24);
+        let screen = advanced_screen(gate.graph(), &rows, 0, 24);
         assert_eq!(screen.graph_label, "Workflow");
         assert!(screen.graph_help.ends_with('.'));
         assert_eq!(screen.current_step, "read");

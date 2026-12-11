@@ -134,7 +134,7 @@ WHEN the core sweeps the staging directory, THE SYSTEM SHALL delete a `staged-` 
 
 ### Requirement: A failed check emits no mount
 
-WHEN a staging check fails, THE SYSTEM SHALL emit no mount. WHEN a staging check passes, THE SYSTEM SHALL return a read-only mount plan for the staged file. A raw source fd still has no handoff.
+WHEN a staging check fails, THE SYSTEM SHALL emit no mount. WHEN a staging check passes, THE SYSTEM SHALL return a read-only mount plan for the staged file. A raw source fd still has no handoff. P3-1 / PR3-3 stays open until a live container run mounts the staged file. P3-14 proves the staged copy and the mount plan. It does not prove a live container mount.
 
 #### Scenario: Directory fd
 

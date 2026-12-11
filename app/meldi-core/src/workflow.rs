@@ -85,11 +85,11 @@ impl WorkflowGraph {
         }
     }
 
-    pub fn add_step(&mut self, id: &str) -> Result<(), WorkflowDeny> {
+    pub(crate) fn add_step(&mut self, id: &str) -> Result<(), WorkflowDeny> {
         self.add(id, NodeKind::Step, Vec::new(), 0)
     }
 
-    pub fn add_agent_loop(
+    pub(crate) fn add_agent_loop(
         &mut self,
         id: &str,
         tools: &[&str],
@@ -103,7 +103,7 @@ impl WorkflowGraph {
         )
     }
 
-    pub fn connect(&mut self, from: &str, to: &str) -> Result<(), WorkflowDeny> {
+    pub(crate) fn connect(&mut self, from: &str, to: &str) -> Result<(), WorkflowDeny> {
         if self.node(from).is_none() || self.node(to).is_none() {
             return Err(WorkflowDeny::UnknownNode);
         }
@@ -111,7 +111,7 @@ impl WorkflowGraph {
         Ok(())
     }
 
-    pub fn start(&mut self, id: &str) -> Result<(), WorkflowDeny> {
+    pub(crate) fn start(&mut self, id: &str) -> Result<(), WorkflowDeny> {
         if self.stopped {
             return Err(WorkflowDeny::Stopped);
         }
@@ -127,7 +127,7 @@ impl WorkflowGraph {
         self.current.as_deref()
     }
 
-    pub fn pause(&mut self) -> Result<(), WorkflowDeny> {
+    pub(crate) fn pause(&mut self) -> Result<(), WorkflowDeny> {
         if self.current.is_none() {
             return Err(WorkflowDeny::NotRunning);
         }
@@ -135,7 +135,7 @@ impl WorkflowGraph {
         Ok(())
     }
 
-    pub fn stop(&mut self) {
+    pub(crate) fn stop(&mut self) {
         self.stopped = true;
         self.paused = false;
         self.current = None;
@@ -153,7 +153,7 @@ impl WorkflowGraph {
         self.nodes.iter().map(|node| node.id.as_str()).collect()
     }
 
-    pub fn call_tool(&mut self, tool: &str) -> Result<(), WorkflowDeny> {
+    pub(crate) fn call_tool(&mut self, tool: &str) -> Result<(), WorkflowDeny> {
         self.running()?;
         let id = self.current.clone().ok_or(WorkflowDeny::NotRunning)?;
         let node = self
@@ -258,12 +258,16 @@ pub struct WorkflowGate {
 }
 
 impl WorkflowGate {
-    pub fn new(owner_id: &str, audit: Box<dyn crate::safety::AuditPort>) -> Self {
-        Self {
+    pub fn new(
+        owner_id: &str,
+        audit: Box<dyn crate::safety::AuditPort>,
+    ) -> Result<Self, WorkflowDeny> {
+        crate::share::valid_owner_id(owner_id).map_err(|_| WorkflowDeny::NotOwner)?;
+        Ok(Self {
             owner_id: owner_id.to_string(),
             graph: WorkflowGraph::new(),
             audit,
-        }
+        })
     }
 
     pub fn graph(&self) -> &WorkflowGraph {
@@ -291,13 +295,23 @@ impl WorkflowGate {
         self.graph.start(id)
     }
 
+    pub fn pause(&mut self, caller: &str) -> Result<(), WorkflowDeny> {
+        self.owner(caller)?;
+        self.graph.pause()
+    }
+
+    pub fn connect(&mut self, caller: &str, from: &str, to: &str) -> Result<(), WorkflowDeny> {
+        self.owner(caller)?;
+        self.graph.connect(from, to)
+    }
+
     pub fn stop(&mut self, caller: &str) -> Result<(), WorkflowDeny> {
         self.owner(caller)?;
         if self.graph.is_stopped() {
             return Ok(());
         }
-        self.audit_one(crate::safety::Outcome::Allow, "workflow-stop")?;
         self.graph.stop();
+        self.audit_one(crate::safety::Outcome::Allow, "workflow-stop")?;
         Ok(())
     }
 
@@ -360,6 +374,8 @@ pub fn visible_diff(rows: &[DiffRow], start: usize, window: usize) -> VisibleDif
 mod tests {
     use super::{visible_diff, DiffRow, WorkflowDeny, WorkflowGate, WorkflowGraph};
     use std::time::Instant;
+
+    const OWNER: &str = "0123456789abcdef0123456789abcdef";
 
     fn row(index: usize) -> DiffRow {
         DiffRow {
@@ -451,21 +467,26 @@ mod tests {
             }
         }
         let rows = Arc::new(Mutex::new(Vec::new()));
-        let mut gate = WorkflowGate::new("owner", Box::new(Rec(rows.clone())));
+        let mut gate = WorkflowGate::new(OWNER, Box::new(Rec(rows.clone()))).expect("owner");
+        assert!(WorkflowGate::new("owner", Box::new(Rec(rows.clone()))).is_err());
         assert_eq!(gate.add_step("other", "read"), Err(WorkflowDeny::NotOwner));
-        gate.add_agent_loop("owner", "loop", &["search"], 1)
+        gate.add_agent_loop(OWNER, "loop", &["search"], 1)
             .expect("loop");
-        gate.start("owner", "loop").expect("start");
+        gate.connect(OWNER, "loop", "loop").expect("edge");
+        gate.start(OWNER, "loop").expect("start");
+        gate.pause("other").expect_err("not owner");
+        gate.pause(OWNER).expect("pause");
+        gate.start(OWNER, "loop").expect("resume");
         assert_eq!(
-            gate.call_tool("owner", "write"),
+            gate.call_tool(OWNER, "write"),
             Err(WorkflowDeny::ToolDenied)
         );
-        gate.call_tool("owner", "search").expect("once");
+        gate.call_tool(OWNER, "search").expect("once");
         assert_eq!(
-            gate.call_tool("owner", "search"),
+            gate.call_tool(OWNER, "search"),
             Err(WorkflowDeny::BudgetSpent)
         );
-        gate.stop("owner").expect("stop");
+        gate.stop(OWNER).expect("stop");
         assert!(gate.graph().is_stopped());
         assert_eq!(gate.graph().current_step(), None);
         assert_eq!(
@@ -476,5 +497,22 @@ mod tests {
                 "workflow-stop".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn a_failed_stop_audit_still_leaves_the_run_stopped() {
+        use crate::safety::{AuditError, AuditPort, AuditRow};
+        struct Boom;
+        impl AuditPort for Boom {
+            fn append(&mut self, _row: AuditRow) -> Result<(), AuditError> {
+                Err(AuditError)
+            }
+        }
+        let mut gate = WorkflowGate::new(OWNER, Box::new(Boom)).expect("owner");
+        gate.add_step(OWNER, "read").expect("step");
+        gate.start(OWNER, "read").expect("start");
+        assert_eq!(gate.stop(OWNER), Err(WorkflowDeny::AuditFailed));
+        assert!(gate.graph().is_stopped());
+        assert_eq!(gate.graph().current_step(), None);
     }
 }

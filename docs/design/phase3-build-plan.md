@@ -218,7 +218,8 @@ This section is its own later slice. It is not part of the profile store. It is 
 - ADR-0019 accepts Option A with Option D. Zachary approved the long-term recommendation; that recommendation is A + D (Dec 10, 2026, 2:24 PM CT). Option C stays deferred. It may return as a Linux-only add-on outside `meldi-core`. `meldi-core` keeps `forbid(unsafe_code)`.
 - This slice adds no crypto. It adds no endpoint. It adds no listener.
 - Exit test: a staged file that passes every check has a read-only mount plan. A failed check has no plan. A later source edit is not in the staged file.
-- Carries closed: the staged mount plan for P3-1 / PR3-3. A raw source fd still has no handoff.
+- P3-1 / PR3-3 stays open until a live container run mounts the staged file. P3-14 proves the staged copy and the mount plan. It does not prove a live container mount.
+- Carries closed: none of the live container mount.
 
 ## Phase 3 answers (2026-12-05)
 

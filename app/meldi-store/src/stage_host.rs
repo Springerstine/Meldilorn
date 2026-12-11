@@ -178,34 +178,25 @@ pub fn stage_checked_fd(
 
 #[cfg(test)]
 mod tests {
-    use super::stage_checked_fd;
-    use meldi_core::OpenedGrant;
+    use super::{init_staging, HostStageFs};
+    use meldi_core::StageFs;
+    use std::io::Write;
 
     #[test]
-    fn the_host_adapter_copies_bytes_and_a_later_edit_stays_out() {
+    fn the_host_adapter_makes_an_owner_only_file() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
         let root = std::env::temp_dir().join(format!("meldi-host-stage-{nanos}"));
-        std::fs::create_dir_all(&root).expect("root");
-        let source_path = root.join("source.txt");
-        std::fs::write(&source_path, b"host-bytes").expect("source");
-        let source =
-            OpenedGrant::from_checked_file(std::fs::File::open(&source_path).expect("open"));
-        let staged = stage_checked_fd(&source, &root.join("staging"), 64).expect("stage");
-        let mut writer = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&source_path)
-            .expect("append");
-        use std::io::Write;
-        writer.write_all(b"-more").expect("edit");
-        assert_eq!(std::fs::read(staged.path()).expect("staged"), b"host-bytes");
-        let plan = meldi_core::staged_mount_plan(&staged, "/granted/host.txt").expect("plan");
-        assert!(plan.holds_granted_path_read_only());
-        let path = staged.path().to_path_buf();
-        drop(staged);
-        assert!(!path.exists());
+        let dir = root.join("staging");
+        init_staging(&dir).expect("init");
+        let path = dir.join("staged-0123456789abcdef0123456789abcdef");
+        {
+            let mut file = HostStageFs.create_private(&path).expect("file");
+            file.write_all(b"host").expect("write");
+        }
+        HostStageFs.private_mode(&path).expect("mode");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

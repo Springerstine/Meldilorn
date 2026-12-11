@@ -20,7 +20,9 @@ flowchart TD
 
 ### 4.2 Components and responsibilities
 
-`stage.rs` is the domain. It calls the `StageFs` port. `stage_fs.rs` is the std adapter. The domain does not call `std::fs`.
+`stage.rs` is the domain. It calls the `StageFs` port. A passed check returns a read-only mount plan. A failed check returns no plan.
+
+The product path is the `StageFs` adapter in `meldi-store` (`HostStageFs`). The shell calls `meldi_store::init_staging`. That call uses the store adapter. `StdStageFs` in `meldi-core` is the in-crate adapter. Core tests call it. It is not the product path.
 
 `stage_checked_fd` reads the open grant. It writes a new file in a per-process directory under the staging directory. That directory has an exclusive lock file. The sweep deletes only a `staged-` name with 32 hex digits, and only in a directory whose lock the sweep can take. A lock held by another process stays. Drop deletes the staged file on a normal return and on unwind. SIGTERM, SIGKILL, abort, and `process::exit` leave the file until the next sweep. The core does not fsync the staged copy.
 
@@ -52,7 +54,7 @@ The staged file is a second object. Its mode is `0o600`. The directory mode is `
 
 This slice adds no crypto. It adds no endpoint. It adds no listener. Option C stays outside `meldi-core`. `meldi-core` keeps `forbid(unsafe_code)`.
 
-A staged file that passes every check has a read-only mount plan. The plan names the staged path. A failed check returns an error and no plan. `bind_checked_fd` still returns `NoHandoff` for a raw source fd. The mount is the staged file, not the source fd.
+A staged file that passes every check has a read-only mount plan. The plan names the staged path. A failed check returns an error and no plan. `bind_checked_fd` still returns `NoHandoff` for a raw source fd. P3-1 / PR3-3 stays open until a live container run mounts the staged file. P3-14 proves the staged copy and the mount plan. It does not prove a live container mount.
 
 ## 5. Alternatives considered
 

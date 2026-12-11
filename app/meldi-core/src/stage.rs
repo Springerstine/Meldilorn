@@ -2,7 +2,8 @@
 
 //! Private staging copy. This module is the domain.
 //! It reads a checked grant and decides the copy, the limit, and the sweep.
-//! File calls sit in `stage_fs`. This module emits no mount.
+//! A passed check returns a read-only mount plan. A failed check returns no plan.
+//! The product file calls sit in the `meldi-store` adapter.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
