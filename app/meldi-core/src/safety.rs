@@ -112,6 +112,17 @@ impl AuditRow {
     pub fn profile_import(owner_id: &str, outcome: Outcome) -> Self {
         Self::from_profile(owner_id, outcome, "profile-import")
     }
+
+    /// One loopback listener row. The label is one of six fixed names.
+    /// A different label is stored as `rejected-label`. The row holds no request bytes.
+    pub fn listen_event(owner_id: &str, outcome: Outcome, label: &'static str) -> Self {
+        let stored = match label {
+            "listen-deny-bind" | "listen-deny-host" | "listen-deny-origin" | "listen-deny-auth"
+            | "listen-deny-peer" | "listen-deny-cap" => label,
+            _ => REJECTED_LABEL,
+        };
+        Self::from_profile(owner_id, outcome, stored)
+    }
 }
 
 fn short_label(label: &str) -> bool {

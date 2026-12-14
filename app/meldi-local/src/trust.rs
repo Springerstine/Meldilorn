@@ -680,7 +680,7 @@ fn current_euid() -> Option<u32> {
     None
 }
 
-fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<(), TrustDeny> {
+pub(crate) fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<(), TrustDeny> {
     let parent = path.parent().ok_or(TrustDeny::StateWriteFailed)?;
     let name = path
         .file_name()

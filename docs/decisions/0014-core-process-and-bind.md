@@ -65,7 +65,9 @@ The desktop UI, the browser UI, and a self-host install must reach one core. ADR
 
 **Team detail (phase 3 Q5).** The desktop UI, the browser UI, and self-host connect through `UiPort`. The default bind is loopback. The socket needs auth. Design that auth with Dev Security before the socket listens. The Tauri "no http plugin" line is the shell capability. It is not a ban on a later loopback socket. P3-0 does not listen.
 
-**Listen gate.** The slice that adds a listener cites a Dev Security gate file. The citation has the path and the sha256. The file approves the socket-auth design. The slice review checks the citation. This gate covers the first core-listen slice and the P3-12 exit test.
+**Listen gate.** The slice that adds a listener cites a Dev Security gate file. The citation has the path and the sha256. The file approves the socket-auth design. The slice review checks the citation. This gate covers the first core-listen slice and the P3-12 exit test. The P3-12 listener cites Dev Security gate GATE-meldilorn-pr25-8597fa2-DS.md, sha256 6ac60196fd1480f85d375bf0f4847450c55c69b7a59962982e11a340f25308e2, PASS WITH SHOULDS, 2026-12-14. The file is not public.
+
+**Loopback TLS.** The loopback listener uses PQ TLS 1.3. There is no exception. The only key exchange is X25519MLKEM768. The only cipher suite is TLS13_AES_256_GCM_SHA384. There is no classical fallback. The bind string is `127.0.0.1` only. The listener refuses `::1`. The model client accepts `::1`. The listener refuses `::1`. That split is intended. The certificate signature is ECDSA P-384 with SHA-384. That classical signature is carry LM-2. The client pin covers it. Owner decision: Zachary Springer chose Option D in the Dev Tech Lead chat, 2026-12-14 11:18 CT, relayed by Dev Tech Lead. Option D in that sentence is the hand-written certificate encoding. It is not Option D in the list above. The private bind in the Q21 team detail is still later. This loopback rule does not add ChaCha20-Poly1305 and does not add a classical group.
 
 **Selected option (not the team pick), phase 3 Q21.** The card text is "write an ADR now for one owner-set private address".
 
