@@ -2,7 +2,8 @@
 
 //! Hand-written X.509 certificate for the loopback listener.
 //! The signature is ECDSA P-384 with SHA-384. That is carry LM-2.
-//! Zachary approved Option D on 2026-12-14.
+//! Owner decision: Zachary Springer chose Option D in the Dev Tech Lead chat, 2026-12-14 11:18 CT, relayed by Dev Tech Lead.
+//! See ADR-0014.
 //! The key exchange on the socket stays X25519MLKEM768.
 //! The private key stays in memory for this process. It is not logged.
 
@@ -204,8 +205,7 @@ fn san_ip() -> Result<Vec<u8>, CertError> {
 }
 
 fn basic_constraints() -> Result<Vec<u8>, CertError> {
-    let flag = der_tlv(0x01, &[0x00])?;
-    der_tlv(0x30, &flag)
+    der_tlv(0x30, &[])
 }
 
 fn key_usage() -> Result<Vec<u8>, CertError> {
@@ -559,9 +559,10 @@ mod tests {
             field_bytes(ours.der(), &[2, 5, 29, 17])
         );
         assert_eq!(
-            field_bytes(ours.der(), &[2, 5, 29, 19]),
-            vec![0x30, 0x03, 0x01, 0x01, 0x00]
+            field_bytes(&reference, &[2, 5, 29, 19]),
+            field_bytes(ours.der(), &[2, 5, 29, 19])
         );
+        assert_eq!(field_bytes(ours.der(), &[2, 5, 29, 19]), vec![0x30, 0x00]);
         let oid = field_oid(&reference);
         assert_eq!(oid, field_oid(ours.der()));
         assert!(reference.windows(9).any(|window| window == b"127.0.0.1"));

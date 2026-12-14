@@ -6,7 +6,7 @@ The core needs one loopback socket. Plain HTTP is not enough. The socket must us
 
 ## What changes
 
-`meldi-local` listens on `127.0.0.1` only. The listener uses TLS 1.3. The only key exchange is X25519MLKEM768. The only cipher suite is TLS13_AES_256_GCM_SHA384. There is no classical fallback. A bearer token sits inside TLS. The client pins the SHA-384 digest of the server certificate. The certificate encoder is hand-written on aws-lc-rs. Zachary approved Option D on 2026-12-14. rcgen stays a dev-dependency and a test oracle.
+`meldi-local` listens on `127.0.0.1` only. The listener uses TLS 1.3. The only key exchange is X25519MLKEM768. The only cipher suite is TLS13_AES_256_GCM_SHA384. There is no classical fallback. A bearer token sits inside TLS. The client pins the SHA-384 digest of the server certificate. The certificate encoder is hand-written on aws-lc-rs. Owner decision: Zachary Springer chose Option D in the Dev Tech Lead chat, 2026-12-14 11:18 CT, relayed by Dev Tech Lead. rcgen stays a dev-dependency and a test oracle.
 
 ## Capabilities
 
@@ -27,4 +27,4 @@ One product slice. No new direct Cargo edge.
 
 ## Impact
 
-The listener lives in `meldi-local`. Dev Security reviews the socket. This slice does not cite a Dev Security gate file. No path and no sha256 were supplied.
+The listener lives in `meldi-local`. The listener cites Dev Security gate GATE-meldilorn-pr25-8597fa2-DS.md, sha256 6ac60196fd1480f85d375bf0f4847450c55c69b7a59962982e11a340f25308e2, PASS WITH SHOULDS, 2026-12-14. The file is not public.

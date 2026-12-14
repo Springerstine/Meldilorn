@@ -14,7 +14,7 @@ mod listen;
 mod tls;
 mod trust;
 
-pub use listen::{bind_address, peer_allowed, request_health, ListenError, LoopbackListener};
+pub use listen::{request_health, ListenError, LoopbackListener};
 
 pub use trust::{AwsLcSigner, AwsLcVerifier, TrustParts, TrustPaths};
 

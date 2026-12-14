@@ -41,7 +41,7 @@ WHEN the listener starts, THE SYSTEM SHALL mint one v3 certificate with a random
 
 ### Requirement: HTTP checks fail closed
 
-WHEN a request arrives, THE SYSTEM SHALL check Host, then Origin, then Sec-Fetch-Site, then the bearer token, then the route. WHEN any check fails, THE SYSTEM SHALL deny the request, including `/health`. WHEN the header block, the header count, or the body cap is exceeded, THE SYSTEM SHALL return 400. WHEN the audit append fails, THE SYSTEM SHALL stop the listener.
+WHEN a request arrives, THE SYSTEM SHALL check Host, then Origin, then Sec-Fetch-Site, then the bearer token, then the route. WHEN any check fails, THE SYSTEM SHALL deny the request, including `/health`. WHEN the header block, the header count, or the body cap is exceeded, THE SYSTEM SHALL return 400. WHEN a header line has whitespace before the colon, starts with a space or a tab, uses a non-token name, or puts a control byte in a value, THE SYSTEM SHALL return 400. WHEN the handshake and the header read together pass one deadline, THE SYSTEM SHALL stop that connection. WHEN the audit append fails, THE SYSTEM SHALL stop the listener. A peer deny uses `listen-deny-peer`. A full cap uses `listen-deny-cap`.
 
 #### Scenario: HTTP
 

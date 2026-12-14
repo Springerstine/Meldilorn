@@ -197,7 +197,7 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 - Scope: R-NFR-4. Phase 3 Q20: the required command starts the core binary on loopback. No container runtime. An optional Compose file may come later. It binds `127.0.0.1` only. The earlier PROPOSED command was Docker Compose. That is not the required command.
 - ADR-0014 records the private bind (phase 3 Q21). The build of that bind is later. The decision is not blocked. The default bind stays loopback.
 - Exit test: the documented command binds the core to loopback. If this slice adds a listener, the slice cites a Dev Security gate file. The citation has the path and the sha256. The file approves the socket-auth design. The slice review checks the citation. That is the same gate as the first core-listen slice (ADR-0014). The private bind is not part of this exit test.
-- Listener status: `meldi-local` now listens on `127.0.0.1` with PQ TLS 1.3 and no exception. The change folder is `../changes/p3-12-listener/`. The Dev Security gate file is not cited. No path and no sha256 were supplied.
+- Listener status: `meldi-local` now listens on `127.0.0.1` with PQ TLS 1.3 and no exception. The change folder is `../changes/p3-12-listener/`. The listener cites Dev Security gate GATE-meldilorn-pr25-8597fa2-DS.md, sha256 6ac60196fd1480f85d375bf0f4847450c55c69b7a59962982e11a340f25308e2, PASS WITH SHOULDS, 2026-12-14. The file is not public.
 - Carries closed: none of the sharing gate.
 
 ### P3-13. Open-source launch
