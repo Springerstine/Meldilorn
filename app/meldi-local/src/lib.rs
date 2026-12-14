@@ -10,7 +10,11 @@
 //! This crate does not name a weight file.
 //! The trust adapter signs with Ed25519 and ML-DSA-65. The model client does not sign.
 
+mod listen;
+mod tls;
 mod trust;
+
+pub use listen::{bind_address, peer_allowed, request_health, ListenError, LoopbackListener};
 
 pub use trust::{AwsLcSigner, AwsLcVerifier, TrustParts, TrustPaths};
 
@@ -186,7 +190,7 @@ fn map_error(err: ureq::Error, https: bool) -> ClientError {
     }
 }
 
-fn local_provider() -> CryptoProvider {
+pub(crate) fn local_provider() -> CryptoProvider {
     CryptoProvider {
         cipher_suites: vec![TLS13_AES_256_GCM_SHA384],
         kx_groups: vec![X25519MLKEM768],
