@@ -111,16 +111,16 @@ See `security-and-sandboxing.md`. The host never skips the trust check or the pe
 | R-MOD-2 | Swap a fake `ModelPort` adapter. Assert the rest of the profile file is unchanged. |
 | R-MOD-3 | Load a fixture with a major version the core rejects. Assert the error text names the versions. |
 | R-MOD-4 | A newer pin is shown and is not written until the test calls the confirm action. |
-| R-MOD-5 | The contract test kit runs one passing and one failing fake module. |
+| R-MOD-5 | The contract test kit runs one passing and one failing fake module. The in-process kit is `meldi-core` feature `testkit`. Owner decision, Dec 16, 2026: Option A, kit in meldi-core behind feature testkit. Source: Zachary Springer, Dev Tech Lead chat. Design options: Dev Architect R-MOD-5 note. |
 | R-MOD-6 | A load from a path outside the owner set and the local-folder set fails. |
 | R-NFR-6 | The core package graph has no Python embed. A review test can grep the workspace for `pyo3`. |
 | R-NFR-7 | A Python sidecar fixture starts only through `SandboxPort`. |
 
-These tests are for the product build. This phase does not add them. Spike tests cover the spike requirements only.
+R-MOD-5 has an in-process kit. The other rows in this table are not tests in this tree. Spike tests cover the spike requirements only.
 
 ## 7. Rollout and migration
 
-Built-in modules ship first, in process. Out-of-process modules and the test kit are v1 work (PRD section 7).
+Built-in modules ship first, in process. The in-process contract test kit is in `meldi-core` behind feature `testkit`. Owner decision, Dec 16, 2026: Option A, kit in meldi-core behind feature testkit. Source: Zachary Springer, Dev Tech Lead chat. Design options: Dev Architect R-MOD-5 note. Out-of-process modules wait for the protocol slice. That slice is not built.
 
 ## 8. Risks and open questions
 

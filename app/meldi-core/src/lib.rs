@@ -14,10 +14,12 @@
 //! A private staging copy reads a checked fd. It emits no mount.
 //! The local model port does not open a socket. The model adapter does.
 //! This crate does not spawn a runtime. This crate does not sign.
+//! The contract suite is the `testkit` feature. It is off by default.
 
 #![forbid(unsafe_code)]
 
 mod container;
+mod contract;
 mod grant;
 mod hold;
 mod host_file;
@@ -30,10 +32,14 @@ mod safety;
 mod share;
 mod stage;
 mod stage_fs;
+#[cfg(feature = "testkit")]
+pub mod testkit;
 mod trust;
 mod ui;
 mod workflow;
 
+// Domain types stay public with the default build. The checks stay in `testkit`.
+pub use contract::{ModuleContract, PermissionManifest, ACCEPTED_MAJOR, MODULE_TYPES};
 pub use grant::{Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest, OpenedGrant};
 pub use hold::{HoldError, PathHold, PathHoldPlan, SandboxTier};
 pub use memory::{MemoryError, MemoryMode, MemoryPort, MemoryRow, MemoryStore};

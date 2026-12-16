@@ -12,7 +12,14 @@ Do not put secrets, tokens, or key material in a file or a commit.
 
 Use Rust 1.100.1. `rust-toolchain.toml` pins that version.
 
-The repo root is one Cargo workspace. `app/` is its own workspace. `spikes/s2b` is a third workspace.
+This repo has four Cargo workspaces:
+
+- The repo root.
+- `app/`.
+- `spikes/s2b`.
+- `spikes/s3-sandbox/guest`.
+
+Each workspace has its own lockfile.
 
 From the repo root, build and test the root workspace:
 
@@ -24,6 +31,7 @@ cargo test --locked --workspace
 From `app/`, build and test that workspace:
 
 ```sh
+cd app
 cargo build --locked --workspace
 cargo test --locked --workspace
 ```
@@ -73,6 +81,15 @@ Scan the commits you will push. The script needs the repo root and a base revisi
 app/ci/run-gitleaks.sh . main
 ```
 
+`cargo deny check` checks licenses, advisories, bans, and sources. Run it in each workspace. The guest workspace is `spikes/s3-sandbox/guest`.
+
+```sh
+cargo deny check
+cargo deny --manifest-path app/Cargo.toml check
+cargo deny --manifest-path spikes/s2b/Cargo.toml check
+cargo deny --manifest-path spikes/s3-sandbox/guest/Cargo.toml check
+```
+
 ## License
 
 Meldilorn is dual licensed. The SPDX expression is `Apache-2.0 OR MIT`.
@@ -97,4 +114,52 @@ Read the module docs that exist:
 - [docs/decisions/0005-third-party-module-sandboxing.md](docs/decisions/0005-third-party-module-sandboxing.md)
 - [docs/decisions/0016-module-protocol-and-schemas.md](docs/decisions/0016-module-protocol-and-schemas.md)
 
-R-MOD-5 is a module test kit. That kit is not built yet.
+R-MOD-5 is met for the in-process transport only. The protocol slice is not built.
+
+A module developer adds `meldi-core` as a dev-dependency and turns on `testkit`:
+
+```toml
+[dev-dependencies]
+meldi-core = { path = "../meldi-core", features = ["testkit"] }
+```
+
+A path dependency or a git dependency both work. Write a `ContractSubject`. Call `run_contract_suite` in a `#[test]`.
+
+```rust
+use meldi_core::testkit::{run_contract_suite, ContractSubject};
+use meldi_core::{ModuleContract, PermissionManifest};
+
+struct OwnTool;
+
+impl ContractSubject for OwnTool {
+    fn contract(&self) -> ModuleContract {
+        ModuleContract {
+            module_type: "tool".to_string(),
+            version: "1.0.0".to_string(),
+            config_schema: "tool.schema.json".to_string(),
+            manifest: Some(PermissionManifest {
+                files: Vec::new(),
+                network: false,
+                shell: false,
+                secrets: Vec::new(),
+                sandbox_backends: Vec::new(),
+            }),
+        }
+    }
+
+    fn call(&self) -> Result<String, String> {
+        Ok("ready".to_string())
+    }
+}
+
+#[test]
+fn the_tool_passes() {
+    assert!(run_contract_suite(&OwnTool).is_empty());
+}
+```
+
+Run the kit's own tests with this command:
+
+```sh
+cargo test -p meldi-core --features testkit --manifest-path app/Cargo.toml
+```
