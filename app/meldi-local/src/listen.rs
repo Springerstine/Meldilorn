@@ -153,7 +153,7 @@ struct Inner {
 /// `serve_one` borrows this value. Drop does not run during that call.
 /// When Drop runs, it sets the stop flag.
 /// It deletes `listen-token` and `listen-cert.sha384`.
-/// The listen socket closes with this value. That releases the port.
+/// The listen socket closes when the last owner of the value drops. That releases the port.
 pub struct LoopbackListener {
     inner: Arc<Inner>,
 }

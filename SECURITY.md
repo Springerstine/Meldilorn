@@ -12,9 +12,9 @@ No plug-in load in this tree calls `TrustVerifier`. The traits are `TrustVerifie
 
 ## Known limits
 
-- One local process can stall the loopback listener. `serve_one` handles one connection at a time. A slow client holds that call until the deadline (P25R2-1).
+- One local process can stall the loopback listener. `serve_one` handles one connection at a time. The read deadline is armed once per outer read. A slow byte drip inside that read can hold the listener past the 5 second deadline (P25R2-1).
 - Profile files and the SQLite memory file are not encrypted (SPM-9).
-- Secret bytes in memory are not wiped with `zeroize`. This tree does not depend on that crate (PR12-3).
+- No meldi crate wipes its own secrets. Other crates pull `zeroize` 1.9.2 into the lockfiles. No meldi crate lists it (PR12-3).
 - The loopback certificate signature is classical ECDSA P-384 with SHA-384. Owner decision LM-2 is open. It is not accepted.
 - Loopback model calls use plain HTTP when the caller base is `http`. `LocalClient::new` has no TLS roots, so an `https` base fails before a socket.
 

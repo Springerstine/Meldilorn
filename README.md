@@ -10,7 +10,7 @@ This tree is an early build. Design docs and product crates sit together.
 
 **What exists today**
 
-- Design docs, a draft PRD, and accepted ADR-0001 through ADR-0018. The ADR list is in [docs/README.md](docs/README.md).
+- Design docs, a draft PRD, and accepted ADR-0001 through ADR-0021. The ADR list is in [docs/README.md](docs/README.md).
 - Spike code under `spikes/`. Spike S1 is inconclusive: its result file says the Python comparison did not run. Spike S1b records a pass on its probability gate. Spike S3 is a `SandboxPort` sketch. It does not ship an adapter.
 - The desktop shell in `app/` (slice P3-0 in the build plan). It is a Tauri 2 shell and a Leptos CSR page. It has one command, `app_version`. Startup names the model, memory, and share constructors. It does not open a model socket. It does not start the loopback listener.
 - `app/meldi-core` checks one read grant. The core stores the approval. `apply_read` takes a grant id. It canonicalizes the host file. The canonical path must stay inside the grant directory and must match the approved file. Then it opens that regular file. A directory, a missing file, a symlink that leaves the grant, a symlink inside the grant, a symlink in a parent directory, a hard link, a FIFO, a socket, a device, and a canonical path outside the grant are refused. The port stays uncalled. The container tier returns `NoHandoff` and emits no mount. P3-1 / PR3-3 stays open. The crate does not spawn a runtime and does not open a socket. The profile store saves, diffs, rolls back, and copies a profile. Memory modes are none, session, and long-term. Safety rules are allow, ask, and deny. Sharing and the workflow graph live in this crate.
