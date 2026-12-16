@@ -13,5 +13,9 @@ default = []
 # The contract suite. It is off unless a module developer turns it on.
 testkit = []
 
+[[test]]
+name = "contract_suite"
+required-features = ["testkit"]
+
 [lints]
 workspace = true

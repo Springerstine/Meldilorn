@@ -81,10 +81,13 @@ Scan the commits you will push. The script needs the repo root and a base revisi
 app/ci/run-gitleaks.sh . main
 ```
 
-Check the license allow list. Run this in the repo root, in `app/`, and in `spikes/s2b`:
+`cargo deny check` checks licenses, advisories, bans, and sources. Run it in each workspace. The guest workspace is `spikes/s3-sandbox/guest`.
 
 ```sh
 cargo deny check
+cargo deny --manifest-path app/Cargo.toml check
+cargo deny --manifest-path spikes/s2b/Cargo.toml check
+cargo deny --manifest-path spikes/s3-sandbox/guest/Cargo.toml check
 ```
 
 ## License
@@ -113,7 +116,49 @@ Read the module docs that exist:
 
 R-MOD-5 is met for the in-process transport only. The protocol slice is not built.
 
-A module developer can use the kit from `meldi-core`. Add a path dependency or a git dependency. Turn on feature `testkit`. Write a `ContractSubject`. Call `run_contract_suite` in a `#[test]`. Run `cargo test`.
+A module developer adds `meldi-core` as a dev-dependency and turns on `testkit`:
+
+```toml
+[dev-dependencies]
+meldi-core = { path = "../meldi-core", features = ["testkit"] }
+```
+
+A path dependency or a git dependency both work. Write a `ContractSubject`. Call `run_contract_suite` in a `#[test]`.
+
+```rust
+use meldi_core::testkit::{run_contract_suite, ContractSubject};
+use meldi_core::{ModuleContract, PermissionManifest};
+
+struct OwnTool;
+
+impl ContractSubject for OwnTool {
+    fn contract(&self) -> ModuleContract {
+        ModuleContract {
+            module_type: "tool".to_string(),
+            version: "1.0.0".to_string(),
+            config_schema: "tool.schema.json".to_string(),
+            manifest: Some(PermissionManifest {
+                files: Vec::new(),
+                network: false,
+                shell: false,
+                secrets: Vec::new(),
+                sandbox_backends: Vec::new(),
+            }),
+        }
+    }
+
+    fn call(&self) -> Result<String, String> {
+        Ok("ready".to_string())
+    }
+}
+
+#[test]
+fn the_tool_passes() {
+    assert!(run_contract_suite(&OwnTool).is_empty());
+}
+```
+
+Run the kit's own tests with this command:
 
 ```sh
 cargo test -p meldi-core --features testkit --manifest-path app/Cargo.toml

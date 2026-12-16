@@ -3,41 +3,188 @@
 //! In-process contract suite. This file builds only with the `testkit` feature.
 //! It does not start a process and it does not check trust.
 
-use crate::contract::{check_contract, ContractFailure, ContractSubject};
+use std::fmt;
 
-/// Run the contract checks for one subject.
+use crate::contract::{
+    major_version, ModuleContract, PermissionManifest, ACCEPTED_MAJOR, CALL_MAX, MODULE_TYPES,
+    NAME_MAX,
+};
+
+/// One named check failure. The name is stable. The detail is plain text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContractFailure {
+    pub name: &'static str,
+    pub detail: &'static str,
+}
+
+impl fmt::Display for ContractFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}: {}", self.name, self.detail)
+    }
+}
+
+/// A subject the checks can call. It is not a transport.
+/// `call` returns owned text so a later subject can build the answer.
+pub trait ContractSubject {
+    fn contract(&self) -> ModuleContract;
+    fn call(&self) -> Result<String, String>;
+}
+
+/// Run the contract checks. An empty list means the subject passed.
+///
+/// ```
+/// use meldi_core::testkit::{run_contract_suite, ContractSubject};
+/// use meldi_core::{ModuleContract, PermissionManifest};
+///
+/// struct OwnTool;
+///
+/// impl ContractSubject for OwnTool {
+///     fn contract(&self) -> ModuleContract {
+///         ModuleContract {
+///             module_type: "tool".to_string(),
+///             version: "1.0.0".to_string(),
+///             config_schema: "tool.schema.json".to_string(),
+///             manifest: Some(PermissionManifest {
+///                 files: Vec::new(),
+///                 network: false,
+///                 shell: false,
+///                 secrets: Vec::new(),
+///                 sandbox_backends: Vec::new(),
+///             }),
+///         }
+///     }
+///
+///     fn call(&self) -> Result<String, String> {
+///         Ok("ready".to_string())
+///     }
+/// }
+///
+/// assert!(run_contract_suite(&OwnTool).is_empty());
+/// ```
 pub fn run_contract_suite(subject: &dyn ContractSubject) -> Vec<ContractFailure> {
     check_contract(subject)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::run_contract_suite;
-    use crate::contract::{ContractSubject, ModuleContract, PermissionManifest};
-
-    struct FakeModule {
-        version: &'static str,
+/// Run the contract checks. An empty list means the subject passed.
+pub fn check_contract(subject: &dyn ContractSubject) -> Vec<ContractFailure> {
+    let contract = subject.contract();
+    let mut failures = Vec::new();
+    if contract.module_type.len() > NAME_MAX {
+        failures.push(fail("text-length", "the module type is too long"));
+    } else if !MODULE_TYPES.contains(&contract.module_type.as_str()) {
+        failures.push(fail("type", "the module type is not known"));
     }
-
-    impl ContractSubject for FakeModule {
-        fn contract(&self) -> ModuleContract {
-            ModuleContract {
-                module_type: "tool".to_string(),
-                version: self.version.to_string(),
-                config_schema: "tool.schema.json".to_string(),
-                manifest: Some(empty_manifest()),
+    if contract.version.len() > NAME_MAX {
+        failures.push(fail("text-length", "the version is too long"));
+    } else {
+        match major_version(&contract.version) {
+            None => failures.push(fail("version", "the version is not semantic versioning")),
+            Some(major) if major != ACCEPTED_MAJOR => {
+                failures.push(fail("major-version", "the major version is not accepted"));
+            }
+            Some(_) => {}
+        }
+    }
+    if contract.config_schema.is_empty() {
+        failures.push(fail(
+            "config-schema",
+            "the config schema reference is empty",
+        ));
+    }
+    if contract.manifest.is_none() {
+        failures.push(fail("manifest", "the permission manifest is missing"));
+    }
+    match subject.call() {
+        Ok(text) => {
+            if text.len() > CALL_MAX {
+                failures.push(fail("text-length", "the call text is too long"));
             }
         }
-
-        fn call(&self) -> Result<&'static str, &'static str> {
-            Ok("ready")
+        Err(text) => {
+            if text.len() > CALL_MAX {
+                failures.push(fail("text-length", "the call text is too long"));
+            }
+            if !plain_error(&text) {
+                failures.push(fail("call", "the call did not return a plain error"));
+            }
         }
     }
+    failures
+}
 
-    /// A stored record. It is not a module type and it is not a transport.
+/// An example subject that passes the suite.
+pub struct PassingFake;
+
+/// An example subject that fails because the major version is not accepted.
+pub struct FailingFake;
+
+impl ContractSubject for PassingFake {
+    fn contract(&self) -> ModuleContract {
+        sample("1.0.0")
+    }
+
+    fn call(&self) -> Result<String, String> {
+        Ok("ready".to_string())
+    }
+}
+
+impl ContractSubject for FailingFake {
+    fn contract(&self) -> ModuleContract {
+        sample("2.0.0")
+    }
+
+    fn call(&self) -> Result<String, String> {
+        Ok("ready".to_string())
+    }
+}
+
+fn sample(version: &str) -> ModuleContract {
+    ModuleContract {
+        module_type: "tool".to_string(),
+        version: version.to_string(),
+        config_schema: "tool.schema.json".to_string(),
+        manifest: Some(empty_manifest()),
+    }
+}
+
+fn empty_manifest() -> PermissionManifest {
+    PermissionManifest {
+        files: Vec::new(),
+        network: false,
+        shell: false,
+        secrets: Vec::new(),
+        sandbox_backends: Vec::new(),
+    }
+}
+
+fn fail(name: &'static str, detail: &'static str) -> ContractFailure {
+    ContractFailure { name, detail }
+}
+
+fn plain_error(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|ch| !is_forbidden(ch))
+}
+
+fn is_forbidden(ch: char) -> bool {
+    ch.is_control()
+        || ch == '\u{2028}'
+        || ch == '\u{2029}'
+        || matches!(
+            ch,
+            '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{run_contract_suite, ContractSubject, FailingFake, PassingFake};
+    use crate::contract::{ModuleContract, CALL_MAX, NAME_MAX};
+
+    /// A stored record. It is not a Rust module and it is not a transport.
     struct StoredRecord {
         version: &'static str,
-        answer: Result<&'static str, &'static str>,
+        schema: &'static str,
+        answer: Result<String, String>,
     }
 
     impl ContractSubject for StoredRecord {
@@ -45,36 +192,24 @@ mod tests {
             ModuleContract {
                 module_type: "memory-store".to_string(),
                 version: self.version.to_string(),
-                config_schema: "record.schema.json".to_string(),
-                manifest: Some(empty_manifest()),
+                config_schema: self.schema.to_string(),
+                manifest: Some(super::empty_manifest()),
             }
         }
 
-        fn call(&self) -> Result<&'static str, &'static str> {
-            self.answer
-        }
-    }
-
-    fn empty_manifest() -> PermissionManifest {
-        PermissionManifest {
-            files: Vec::new(),
-            network: false,
-            shell: false,
-            secrets: Vec::new(),
-            sandbox_backends: Vec::new(),
+        fn call(&self) -> Result<String, String> {
+            self.answer.clone()
         }
     }
 
     #[test]
     fn a_passing_fake_has_zero_failures() {
-        let subject = FakeModule { version: "1.0.0" };
-        assert!(run_contract_suite(&subject).is_empty());
+        assert!(run_contract_suite(&PassingFake).is_empty());
     }
 
     #[test]
     fn a_rejected_major_is_named() {
-        let subject = FakeModule { version: "2.0.0" };
-        let failures = run_contract_suite(&subject);
+        let failures = run_contract_suite(&FailingFake);
         assert_eq!(failures.len(), 1);
         assert_eq!(failures[0].name, "major-version");
     }
@@ -83,15 +218,111 @@ mod tests {
     fn a_stored_record_uses_the_same_suite() {
         let pass = StoredRecord {
             version: "1.4.0-beta.1",
-            answer: Err("the record is closed"),
+            schema: "record.schema.json",
+            answer: Err("the record is closed".to_string()),
         };
         assert!(run_contract_suite(&pass).is_empty());
         let fail = StoredRecord {
             version: "9.0.0",
-            answer: Ok("row"),
+            schema: "record.schema.json",
+            answer: Ok("row".to_string()),
         };
         let failures = run_contract_suite(&fail);
         assert_eq!(failures.len(), 1);
         assert_eq!(failures[0].name, "major-version");
+    }
+
+    #[test]
+    fn an_empty_schema_is_named() {
+        let subject = StoredRecord {
+            version: "1.0.0",
+            schema: "",
+            answer: Ok("row".to_string()),
+        };
+        let names: Vec<_> = run_contract_suite(&subject)
+            .into_iter()
+            .map(|failure| failure.name)
+            .collect();
+        assert_eq!(names, vec!["config-schema"]);
+    }
+
+    #[test]
+    fn a_long_version_is_named() {
+        let mut contract = super::sample("1.0.0");
+        contract.version = "1".repeat(NAME_MAX + 1);
+        let subject = Owned {
+            contract,
+            answer: Ok("ready".to_string()),
+        };
+        assert!(run_contract_suite(&subject)
+            .iter()
+            .any(|failure| failure.name == "text-length"));
+    }
+
+    #[test]
+    fn a_long_type_is_named() {
+        let mut contract = super::sample("1.0.0");
+        contract.module_type = "a".repeat(NAME_MAX + 1);
+        let subject = Owned {
+            contract,
+            answer: Ok("ready".to_string()),
+        };
+        assert!(run_contract_suite(&subject)
+            .iter()
+            .any(|failure| failure.name == "text-length"));
+    }
+
+    #[test]
+    fn a_long_call_is_named() {
+        let subject = Owned {
+            contract: super::sample("1.0.0"),
+            answer: Ok("a".repeat(CALL_MAX + 1)),
+        };
+        assert!(run_contract_suite(&subject)
+            .iter()
+            .any(|failure| failure.name == "text-length"));
+    }
+
+    #[test]
+    fn a_bidi_error_is_not_plain() {
+        let subject = Owned {
+            contract: super::sample("1.0.0"),
+            answer: Err("closed\u{200E}".to_string()),
+        };
+        let names: Vec<_> = run_contract_suite(&subject)
+            .into_iter()
+            .map(|failure| failure.name)
+            .collect();
+        assert_eq!(names, vec!["call"]);
+    }
+
+    struct Owned {
+        contract: ModuleContract,
+        answer: Result<String, String>,
+    }
+
+    impl ContractSubject for Owned {
+        fn contract(&self) -> ModuleContract {
+            self.contract.clone()
+        }
+
+        fn call(&self) -> Result<String, String> {
+            self.answer.clone()
+        }
+    }
+
+    #[test]
+    fn a_blank_error_is_named() {
+        let mut contract = super::sample("1.2");
+        contract.manifest = None;
+        let subject = Owned {
+            contract,
+            answer: Err(String::new()),
+        };
+        let names: Vec<_> = run_contract_suite(&subject)
+            .into_iter()
+            .map(|failure| failure.name)
+            .collect();
+        assert_eq!(names, vec!["version", "manifest", "call"]);
     }
 }
