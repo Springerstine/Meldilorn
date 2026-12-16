@@ -149,8 +149,11 @@ struct Inner {
     stop: AtomicBool,
 }
 
-/// One loopback TLS listener. Drop unlinks the token and the pin file.
-/// Drop also sets the stop flag and releases the listen port.
+/// One loopback TLS listener.
+/// `serve_one` borrows this value. Drop does not run during that call.
+/// When Drop runs, it sets the stop flag.
+/// It deletes `listen-token` and `listen-cert.sha384`.
+/// The listen socket closes with this value. That releases the port.
 pub struct LoopbackListener {
     inner: Arc<Inner>,
 }
