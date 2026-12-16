@@ -14,10 +14,12 @@
 //! A private staging copy reads a checked fd. It emits no mount.
 //! The local model port does not open a socket. The model adapter does.
 //! This crate does not spawn a runtime. This crate does not sign.
+//! The contract suite is the `testkit` feature. It is off by default.
 
 #![forbid(unsafe_code)]
 
 mod container;
+mod contract;
 mod grant;
 mod hold;
 mod host_file;
@@ -30,10 +32,16 @@ mod safety;
 mod share;
 mod stage;
 mod stage_fs;
+#[cfg(feature = "testkit")]
+mod testkit;
 mod trust;
 mod ui;
 mod workflow;
 
+pub use contract::{
+    check_contract, ContractFailure, ContractSubject, ModuleContract, PermissionManifest,
+    ACCEPTED_MAJOR, MODULE_TYPES,
+};
 pub use grant::{Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest, OpenedGrant};
 pub use hold::{HoldError, PathHold, PathHoldPlan, SandboxTier};
 pub use memory::{MemoryError, MemoryMode, MemoryPort, MemoryRow, MemoryStore};
@@ -56,6 +64,8 @@ pub use stage::{
     init_staging, init_with, owner_data_dir, stage_checked_fd, stage_with_port, staged_mount_plan,
     staging_dir, startup_sweep, sweep_with_port, NodeKind, StageError, StageFs, StagedCopy,
 };
+#[cfg(feature = "testkit")]
+pub use testkit::run_contract_suite;
 pub use trust::{
     parse_envelope, parse_keyset, parse_revocation_ids, signed_message, EnvelopeKind,
     ParsedEnvelope, ParsedKeyset, TrustDeny, TrustKey, TrustKind, TrustSigner, TrustVerifier,

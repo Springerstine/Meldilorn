@@ -8,5 +8,10 @@ publish.workspace = true
 rust-version.workspace = true
 description = "Meldilorn core. It checks one read grant, opens one granted host file, and keeps the profile and memory ports. The container tier emits no mount."
 
+[features]
+default = []
+# The contract suite. It is off unless a module developer turns it on.
+testkit = []
+
 [lints]
 workspace = true

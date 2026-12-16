@@ -12,7 +12,14 @@ Do not put secrets, tokens, or key material in a file or a commit.
 
 Use Rust 1.100.1. `rust-toolchain.toml` pins that version.
 
-The repo root is one Cargo workspace. `app/` is its own workspace. `spikes/s2b` is a third workspace.
+This repo has four Cargo workspaces:
+
+- The repo root.
+- `app/`.
+- `spikes/s2b`.
+- `spikes/s3-sandbox/guest`.
+
+Each workspace has its own lockfile.
 
 From the repo root, build and test the root workspace:
 
@@ -24,6 +31,7 @@ cargo test --locked --workspace
 From `app/`, build and test that workspace:
 
 ```sh
+cd app
 cargo build --locked --workspace
 cargo test --locked --workspace
 ```
@@ -73,6 +81,12 @@ Scan the commits you will push. The script needs the repo root and a base revisi
 app/ci/run-gitleaks.sh . main
 ```
 
+Check the license allow list. Run this in the repo root, in `app/`, and in `spikes/s2b`:
+
+```sh
+cargo deny check
+```
+
 ## License
 
 Meldilorn is dual licensed. The SPDX expression is `Apache-2.0 OR MIT`.
@@ -97,4 +111,10 @@ Read the module docs that exist:
 - [docs/decisions/0005-third-party-module-sandboxing.md](docs/decisions/0005-third-party-module-sandboxing.md)
 - [docs/decisions/0016-module-protocol-and-schemas.md](docs/decisions/0016-module-protocol-and-schemas.md)
 
-R-MOD-5 is a module test kit. That kit is not built yet.
+R-MOD-5 is met for the in-process transport only. The protocol slice is not built.
+
+A module developer can use the kit from `meldi-core`. Add a path dependency or a git dependency. Turn on feature `testkit`. Write a `ContractSubject`. Call `run_contract_suite` in a `#[test]`. Run `cargo test`.
+
+```sh
+cargo test -p meldi-core --features testkit --manifest-path app/Cargo.toml
+```
