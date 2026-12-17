@@ -30,6 +30,9 @@ pub trait ContractSubject {
     fn call(&self) -> Result<String, String>;
 }
 
+/// One manifest list may hold this many entries.
+const LIST_MAX: usize = 64;
+
 /// Run the contract checks. An empty list means the subject passed.
 ///
 /// ```
@@ -62,11 +65,6 @@ pub trait ContractSubject {
 /// assert!(run_contract_suite(&OwnTool).is_empty());
 /// ```
 pub fn run_contract_suite(subject: &dyn ContractSubject) -> Vec<ContractFailure> {
-    check_contract(subject)
-}
-
-/// Run the contract checks. An empty list means the subject passed.
-pub fn check_contract(subject: &dyn ContractSubject) -> Vec<ContractFailure> {
     let contract = subject.contract();
     let mut failures = Vec::new();
     if contract.module_type.len() > NAME_MAX {
@@ -85,19 +83,28 @@ pub fn check_contract(subject: &dyn ContractSubject) -> Vec<ContractFailure> {
             Some(_) => {}
         }
     }
-    if contract.config_schema.is_empty() {
+    if contract.config_schema.len() > NAME_MAX {
+        failures.push(fail(
+            "text-length",
+            "the config schema reference is too long",
+        ));
+    } else if contract.config_schema.trim().is_empty() {
         failures.push(fail(
             "config-schema",
             "the config schema reference is empty",
         ));
     }
-    if contract.manifest.is_none() {
-        failures.push(fail("manifest", "the permission manifest is missing"));
+    match &contract.manifest {
+        None => failures.push(fail("manifest", "the permission manifest is missing")),
+        Some(manifest) => check_manifest_lists(manifest, &mut failures),
     }
     match subject.call() {
         Ok(text) => {
             if text.len() > CALL_MAX {
                 failures.push(fail("text-length", "the call text is too long"));
+            }
+            if text.chars().any(is_forbidden) {
+                failures.push(fail("call", "the call text is not plain"));
             }
         }
         Err(text) => {
@@ -110,6 +117,24 @@ pub fn check_contract(subject: &dyn ContractSubject) -> Vec<ContractFailure> {
         }
     }
     failures
+}
+
+fn check_manifest_lists(manifest: &PermissionManifest, failures: &mut Vec<ContractFailure>) {
+    check_list(&manifest.files, failures);
+    check_list(&manifest.secrets, failures);
+    check_list(&manifest.sandbox_backends, failures);
+}
+
+fn check_list(items: &[String], failures: &mut Vec<ContractFailure>) {
+    if items.len() > LIST_MAX {
+        failures.push(fail(
+            "manifest-count",
+            "a manifest list has too many entries",
+        ));
+    }
+    if items.iter().any(|item| item.len() > NAME_MAX) {
+        failures.push(fail("text-length", "a manifest entry is too long"));
+    }
 }
 
 /// An example subject that passes the suite.
@@ -309,6 +334,88 @@ mod tests {
         fn call(&self) -> Result<String, String> {
             self.answer.clone()
         }
+    }
+
+    #[test]
+    fn a_blank_schema_is_named() {
+        let subject = StoredRecord {
+            version: "1.0.0",
+            schema: "   ",
+            answer: Ok("row".to_string()),
+        };
+        let names: Vec<_> = run_contract_suite(&subject)
+            .into_iter()
+            .map(|failure| failure.name)
+            .collect();
+        assert_eq!(names, vec!["config-schema"]);
+    }
+
+    #[test]
+    fn a_long_schema_is_named() {
+        let mut contract = super::sample("1.0.0");
+        contract.config_schema = "a".repeat(NAME_MAX + 1);
+        let subject = Owned {
+            contract,
+            answer: Ok("ready".to_string()),
+        };
+        assert!(run_contract_suite(&subject)
+            .iter()
+            .any(|failure| failure.name == "text-length"));
+    }
+
+    #[test]
+    fn a_long_file_list_is_named() {
+        let mut contract = super::sample("1.0.0");
+        let manifest = contract.manifest.as_mut().expect("manifest");
+        manifest.files = vec!["ok.txt".to_string(); super::LIST_MAX + 1];
+        let subject = Owned {
+            contract,
+            answer: Ok("ready".to_string()),
+        };
+        assert!(run_contract_suite(&subject)
+            .iter()
+            .any(|failure| failure.name == "manifest-count"));
+    }
+
+    #[test]
+    fn a_long_secret_name_is_named() {
+        let mut contract = super::sample("1.0.0");
+        let manifest = contract.manifest.as_mut().expect("manifest");
+        manifest.secrets = vec!["s".repeat(NAME_MAX + 1)];
+        let subject = Owned {
+            contract,
+            answer: Ok("ready".to_string()),
+        };
+        assert!(run_contract_suite(&subject)
+            .iter()
+            .any(|failure| failure.name == "text-length"));
+    }
+
+    #[test]
+    fn a_long_backend_list_is_named() {
+        let mut contract = super::sample("1.0.0");
+        let manifest = contract.manifest.as_mut().expect("manifest");
+        manifest.sandbox_backends = vec!["wasm".to_string(); super::LIST_MAX + 1];
+        let subject = Owned {
+            contract,
+            answer: Ok("ready".to_string()),
+        };
+        assert!(run_contract_suite(&subject)
+            .iter()
+            .any(|failure| failure.name == "manifest-count"));
+    }
+
+    #[test]
+    fn a_bidi_ok_text_is_not_plain() {
+        let subject = Owned {
+            contract: super::sample("1.0.0"),
+            answer: Ok("ready\u{200E}".to_string()),
+        };
+        let names: Vec<_> = run_contract_suite(&subject)
+            .into_iter()
+            .map(|failure| failure.name)
+            .collect();
+        assert_eq!(names, vec!["call"]);
     }
 
     #[test]

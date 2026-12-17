@@ -44,6 +44,7 @@
 - [Data and memory](design/data-and-memory.md)
 - [Deployment](design/deployment.md)
 - [Phase 3 build plan](design/phase3-build-plan.md)
+- [Trademark knockout search](design/trademark-knockout.md)
 - [Spike S3 sandbox results](design/spikes/s3-results.md)
 
 # Project notes

@@ -4,7 +4,15 @@
 
 [advisories]
 version = 2
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "paste 1.0.15 has no patched release. leptos 0.8.23 pulls it in the app workspace and in spikes/s2b. gemm 0.19.0 pulls it in the root workspace." },
+    { id = "RUSTSEC-2026-0543", reason = "chrono has no patched release. tauri-utils 2.11.0 pulls it through serde_with in the app workspace and in spikes/s2b." },
+    { id = "RUSTSEC-2024-0429", reason = "glib 0.18.5 is patched only in 0.20 or newer. gtk 0.18.2 pulls it through tao and wry in the root workspace. A glib 0.20 bump is a major framework change." },
+    { id = "RUSTSEC-2026-0097", reason = "rand 0.7.3 has no 0.7 patch. phf_generator 0.8.0 pulls it through selectors and kuchikiki in the root workspace. The patched line starts at rand 0.8.6." },
+    { id = "RUSTSEC-2025-0057", reason = "fxhash 0.2.1 has no patched release. selectors 0.24.0 pulls it through kuchikiki in the root workspace." },
+    { id = "RUSTSEC-2025-0119", reason = "number_prefix 0.4.0 has no patched release. indicatif 0.17.11 pulls it through tokenizers for spike-s1-laya in the root workspace." },
+    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error 1.0.4 has no patched release. glib-macros 0.18.5 and gtk3-macros 0.18.2 pull it in the root workspace." },
+]
 
 [licenses]
 version = 2

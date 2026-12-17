@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+#![forbid(unsafe_code)]
+
 #[cfg(feature = "web")]
 mod app;
 #[cfg(feature = "web")]

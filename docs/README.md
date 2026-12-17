@@ -54,6 +54,7 @@ These docs say what the harness must do and how we will build it. Humans and AI 
 | `design/data-and-memory.md` | Data and memory | Dev Data | Dev AI Harness, Dev Security | Draft |
 | `design/deployment.md` | Deployment | Dev Networking | Dev Security | Draft |
 | `design/phase3-build-plan.md` | Phase 3 product build order | Dev Architect | Dev Design, Dev Security | Draft. It does not add a decision. |
+| `design/trademark-knockout.md` | Phase 3 Q2 team knockout search | Dev Architect | Dev Security | Record. It is not legal advice. |
 | `design/spikes/s2b-results.md` | Spike S2b graph and diff measurements | Dev Design | Dev Architect | Measured. Option A accepted in ADR-0010. |
 | `design/spikes/s3-results.md` | Spike S3 sandbox tier results | Dev Security | Dev Architect | Measured. The spike does not ship an adapter. |
 | `follow-ups.md` | Product-build carries from spike S2b | Dev Design | Dev Architect, Dev Security | Open |

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+#![forbid(unsafe_code)]
+
 //! Shared graph, diff, keyboard, and frame-clock data for spike S2b.
 //! Both UI crates render this model. The product UI is not this crate.
 

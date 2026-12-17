@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+#![forbid(unsafe_code)]
+
 //! Spike S1 runner. It reads a local Laya directory. It does not open the network.
 
 mod candle_run;

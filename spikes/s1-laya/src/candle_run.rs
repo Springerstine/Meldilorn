@@ -109,8 +109,8 @@ fn run_inner(
     if !weights.is_file() {
         return Err("local model.safetensors is missing".into());
     }
-    // SAFETY: the weight file is read-only for the rest of this process.
-    let vb = unsafe { VarBuilder::from_mmaped_safetensors(&[weights], DType::F32, &device)? };
+    let bytes = std::fs::read(&weights)?;
+    let vb = VarBuilder::from_buffered_safetensors(bytes, DType::F32, &device)?;
     let vb = vb.rename_f(|name: &str| {
         if let Some(rest) = name.strip_prefix("model.") {
             format!("encoder.{rest}")
