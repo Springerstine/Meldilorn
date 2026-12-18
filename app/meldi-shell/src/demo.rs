@@ -11,7 +11,9 @@ use std::time::Duration;
 use meldi_core::{
     AuditPort, AuditRow, LocalKind, LocalTarget, ModelRef, Outcome, Profile, ProfileStore,
 };
-use meldi_local::{health_is_pq, read_answer_text, ListenError, LocalClient, LoopbackListener};
+#[cfg(test)]
+use meldi_local::health_is_pq;
+use meldi_local::{read_answer_text, ListenError, LocalClient, LoopbackListener};
 use meldi_store::{FileAudit, LocalEndpointConfig, DEFAULT_PORTS};
 
 const OWNER_ID: &str = "local-owner";
@@ -21,7 +23,6 @@ pub struct Demo {
     owner_dir: PathBuf,
     listener: LoopbackListener,
     server: std::sync::Mutex<Option<JoinHandle<()>>>,
-    port: u16,
 }
 
 impl Demo {
@@ -29,14 +30,17 @@ impl Demo {
         &self.owner_dir
     }
 
+    #[cfg(test)]
     pub fn port(&self) -> u16 {
-        self.port
+        self.listener.port()
     }
 
+    #[cfg(test)]
     pub fn bearer_hex(&self) -> String {
         self.listener.bearer_hex()
     }
 
+    #[cfg(test)]
     pub fn pin_hex(&self) -> &str {
         self.listener.pin_hex()
     }
@@ -64,7 +68,6 @@ impl Demo {
             owner_dir: owner_dir.to_path_buf(),
             listener,
             server: std::sync::Mutex::new(Some(server)),
-            port,
         })
     }
 
@@ -77,8 +80,9 @@ impl Demo {
         }
     }
 
+    #[cfg(test)]
     pub fn health_ok(&self) -> bool {
-        health_is_pq(self.port, &self.bearer_hex(), self.pin_hex()).unwrap_or(false)
+        health_is_pq(self.listener.port(), &self.bearer_hex(), self.pin_hex()).unwrap_or(false)
     }
 }
 
