@@ -50,6 +50,7 @@
 - [Phase 3 build plan](design/phase3-build-plan.md)
 - [Trademark knockout search](design/trademark-knockout.md)
 - [Spike S3 sandbox results](design/spikes/s3-results.md)
+- [16 GB CPU-only looped-transformer benchmark](design/looped-transformer-bench.md)
 
 # Project notes
 

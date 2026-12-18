@@ -18,6 +18,7 @@
 
 #![forbid(unsafe_code)]
 
+mod bench;
 mod container;
 mod contract;
 mod grant;
@@ -39,6 +40,10 @@ mod ui;
 mod workflow;
 
 // Domain types stay public with the default build. The checks stay in `testkit`.
+pub use bench::{
+    peak_rss_from_status, run_bench, tool_suite, BenchError, BenchInput, BenchSummary, ToolCase,
+    NANBEIGE_42, NANBEIGE_43, RSS_GATE_BYTES,
+};
 pub use contract::{ModuleContract, PermissionManifest, ACCEPTED_MAJOR, MODULE_TYPES};
 pub use grant::{Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest, OpenedGrant};
 pub use hold::{HoldError, PathHold, PathHoldPlan, SandboxTier};
@@ -48,9 +53,9 @@ pub use model::{
     LocalTarget, LoopDepth, LoopDepthStatus, ModelRef,
 };
 pub use profile::{
-    check_pin, export_profile, import_profile, instantiate, pin_module, save_conflict_labels,
-    starter_templates, BundleError, ImportedProfile, ModulePin, PlainDiff, Profile, ProfileStore,
-    SaveChoice, StarterTemplate, StoreError, Version,
+    check_pin, export_profile, import_profile, instantiate, pin_module, profile_list_rows,
+    save_conflict_labels, starter_templates, BundleError, ImportedProfile, ModulePin, PlainDiff,
+    Profile, ProfileListRow, ProfileStore, SaveChoice, StarterTemplate, StoreError, Version,
 };
 pub use safety::{
     AuditError, AuditPort, AuditRow, Decision, LoopDepthAudit, ModelRunNote, Outcome, PolicyPort,

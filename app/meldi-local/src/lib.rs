@@ -30,7 +30,8 @@ use rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768;
 use rustls::crypto::CryptoProvider;
 
 pub use meldi_core::{
-    ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget, LoopDepth, LoopDepthStatus,
+    run_bench, BenchError, BenchInput, BenchSummary, ClientError, LocalAnswer, LocalKind,
+    LocalModelPort, LocalTarget, LoopDepth, LoopDepthStatus, NANBEIGE_43, RSS_GATE_BYTES,
 };
 
 /// Default response cap. 16 MiB.

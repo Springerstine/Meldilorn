@@ -25,7 +25,7 @@ pub fn status_label(status: &str) -> &'static str {
         "applied" => "Applied depth",
         "failed" => "Failed",
         "unsupported" => "Unsupported",
-        _ => "Runtime default",
+        _ => "Unknown",
     }
 }
 
@@ -46,54 +46,50 @@ pub fn profile_depth_label(name: &str, depth: Option<u8>) -> String {
     }
 }
 
+/// The depth field after a save or a profile switch. The previous depth does not stay.
+pub fn depth_after_save_or_switch() -> String {
+    depth_text(None)
+}
+
+/// One saved profile. The label is display text. The id selects the profile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedProfile {
+    pub id: String,
+    pub label: String,
+}
+
+/// Parse the shell profile list with the core JSON parser.
+pub fn listed_profiles(json: &str) -> Vec<ListedProfile> {
+    meldi_core::profile_list_rows(json)
+        .into_iter()
+        .map(|row| ListedProfile {
+            id: row.id,
+            label: profile_depth_label(&row.name, row.loop_depth),
+        })
+        .collect()
+}
+
 pub fn labels_from_profile_list(json: &str) -> Vec<String> {
-    let mut labels = Vec::new();
-    for object in json.split("},{") {
-        let Some(name) = string_field(object, "name") else {
-            continue;
-        };
-        let depth = number_field(object, "loop_depth");
-        labels.push(profile_depth_label(&name, depth));
-    }
-    labels
+    listed_profiles(json)
+        .into_iter()
+        .map(|row| row.label)
+        .collect()
 }
 
-fn string_field(object: &str, key: &str) -> Option<String> {
-    let mark = format!("\"{key}\":\"");
-    let rest = object.split(&mark).nth(1)?;
-    let mut out = String::new();
-    let mut chars = rest.chars();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '"' => return Some(out),
-            '\\' => out.push(chars.next()?),
-            other => out.push(other),
-        }
+/// Rows for the page. A length mismatch drops the list.
+pub fn rows_from_list(json: &str) -> Vec<ListedProfile> {
+    let rows = listed_profiles(json);
+    if rows.len() != labels_from_profile_list(json).len() {
+        return Vec::new();
     }
-    None
-}
-
-fn number_field(object: &str, key: &str) -> Option<u8> {
-    let mark = format!("\"{key}\":");
-    let rest = object.split(&mark).nth(1)?.trim_start();
-    if rest.starts_with("null") {
-        return None;
-    }
-    let digits: String = rest.chars().take_while(|ch| ch.is_ascii_digit()).collect();
-    if digits.is_empty() {
-        return None;
-    }
-    digits
-        .parse()
-        .ok()
-        .filter(|value| LoopDepth::new(*value).is_some())
+    rows
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        depth_text, display_run_error, labels_from_profile_list, parse_loop_field, status_label,
-        LOOP_DEPTH_UNSUPPORTED,
+        depth_after_save_or_switch, depth_text, display_run_error, labels_from_profile_list,
+        listed_profiles, parse_loop_field, status_label, LOOP_DEPTH_UNSUPPORTED,
     };
     use meldi_core::{decode_run_view, encode_run_view, LoopDepth};
 
@@ -143,5 +139,39 @@ mod tests {
         assert_eq!(status_label(&status), "Runtime default");
         assert_eq!(status_label("applied"), "Applied depth");
         assert_eq!(status_label("failed"), "Failed");
+        assert_eq!(status_label("unsupported"), "Unsupported");
+    }
+
+    #[test]
+    fn a_profile_name_keeps_comma_brace_quote_and_newline() {
+        let list = concat!(
+            r#"[{"id":"comma","name":"x},{y","kind":"ollama","model":"llama3","version":1,"loop_depth":null},"#,
+            r#"{"id":"quote","name":"say \"hi\"","kind":"ollama","model":"llama3","version":1,"loop_depth":3},"#,
+            r#"{"id":"line","name":"line\nnext","kind":"ollama","model":"llama3","version":1,"loop_depth":null}]"#,
+        );
+        let rows = listed_profiles(list);
+        assert_eq!(rows[0].id, "comma");
+        assert_eq!(rows[0].label, "x},{y (runtime default)");
+        assert_eq!(rows[1].id, "quote");
+        assert_eq!(rows[1].label, "say \"hi\" (loop 3)");
+        assert_eq!(rows[2].id, "line");
+        assert_eq!(rows[2].label, "line\nnext (runtime default)");
+        assert!(rows[0].label.contains(','));
+        assert!(rows[0].label.contains('}'));
+        assert!(rows[0].label.contains('{'));
+    }
+
+    #[test]
+    fn an_unknown_status_is_not_the_runtime_default() {
+        assert_eq!(status_label("nope"), "Unknown");
+        assert_eq!(status_label(""), "Unknown");
+        assert_eq!(status_label("Runtime default"), "Unknown");
+        assert_eq!(status_label("runtime-default"), "Runtime default");
+    }
+
+    #[test]
+    fn a_save_or_a_switch_clears_the_depth_field() {
+        assert_eq!(depth_after_save_or_switch(), "");
+        assert_eq!(depth_after_save_or_switch(), depth_text(None));
     }
 }

@@ -58,6 +58,7 @@ These docs say what the harness must do and how we will build it. Humans and AI 
 | `design/trademark-knockout.md` | Phase 3 Q2 team knockout search | Dev Architect | Dev Security | Record. It is not legal advice. |
 | `design/spikes/s2b-results.md` | Spike S2b graph and diff measurements | Dev Design | Dev Architect | Measured. Option A accepted in ADR-0010. |
 | `design/spikes/s3-results.md` | Spike S3 sandbox tier results | Dev Security | Dev Architect | Measured. The spike does not ship an adapter. |
+| `design/looped-transformer-bench.md` | 16 GB CPU-only looped-transformer benchmark runbook | Dev AI Harness | Dev Security | Draft. No weight is pinned. |
 | `follow-ups.md` | Product-build carries from spike S2b | Dev Design | Dev Architect, Dev Security | Open |
 | `open-questions.md` | Open questions for Zachary | Dev Architect | All | Live |
 | `changes/_template/` | Change folder template | Dev Architect | All | Template |
