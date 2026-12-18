@@ -143,16 +143,34 @@ fn read_model(modules: &[(String, JsonValue)]) -> Result<Option<ModelRef>, Codec
         return Ok(None);
     }
     let fields = field(modules, "model")?.object()?;
-    model_from_fields(fields).map(Some)
+    model_from_fields(fields)
+        .map(Some)
+        .map_err(|_| CodecError::Rejected)
 }
 
-pub(crate) fn model_from_fields(fields: &[(String, JsonValue)]) -> Result<ModelRef, CodecError> {
-    let loop_depth = read_loop_depth(fields)?;
-    let kind = LocalKind::parse(field(fields, "kind")?.string()?).ok_or(CodecError::Rejected)?;
-    let name = field(fields, "name")?.string()?;
-    ModelRef::new(kind, name)
-        .ok_or(CodecError::Rejected)
-        .map(|model| model.with_loop_depth(loop_depth))
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModelFieldError {
+    Codec,
+    BadName,
+}
+
+pub(crate) fn model_from_fields(
+    fields: &[(String, JsonValue)],
+) -> Result<ModelRef, ModelFieldError> {
+    let loop_depth = read_loop_depth(fields).map_err(|_| ModelFieldError::Codec)?;
+    let kind = LocalKind::parse(
+        field(fields, "kind")
+            .map_err(|_| ModelFieldError::Codec)?
+            .string()
+            .map_err(|_| ModelFieldError::Codec)?,
+    )
+    .ok_or(ModelFieldError::Codec)?;
+    let name = field(fields, "name")
+        .map_err(|_| ModelFieldError::Codec)?
+        .string()
+        .map_err(|_| ModelFieldError::Codec)?;
+    let model = ModelRef::new(kind, name).ok_or(ModelFieldError::BadName)?;
+    Ok(model.with_loop_depth(loop_depth))
 }
 
 fn read_loop_depth(fields: &[(String, JsonValue)]) -> Result<Option<LoopDepth>, CodecError> {

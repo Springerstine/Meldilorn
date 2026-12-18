@@ -626,6 +626,7 @@ fn loop_depth_loads_from_old_json_and_rejects_bad_values() {
         r#"{"kind":"ollama","loop_depth":"4","name":"llama3"}"#,
         r#"{"kind":"ollama","loop_depth":4.0,"name":"llama3"}"#,
         r#"{"kind":"ollama","name":"llama3","extra":1}"#,
+        r#"{"kind":"ollama","loop_depth":4,"loop_depth":4,"name":"llama3"}"#,
     ] {
         assert!(
             codec.decode_profile(&model_profile_json(bad)).is_err(),

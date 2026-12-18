@@ -9,14 +9,18 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use meldi_core::{
-    AuditPort, AuditRow, LocalKind, LocalTarget, ModelRef, Outcome, Profile, ProfileStore,
+    AuditPort, AuditRow, ClientError, LocalKind, LocalTarget, LoopDepthAudit, ModelRef,
+    ModelRunNote, Outcome, Profile, ProfileStore,
 };
 #[cfg(test)]
 use meldi_local::health_is_pq;
 use meldi_local::{read_answer_text, ListenError, LocalClient, LoopbackListener};
-use meldi_store::{FileAudit, LocalEndpointConfig, DEFAULT_PORTS};
+use meldi_store::{FileAudit, LocalEndpointConfig};
 
 const OWNER_ID: &str = "local-owner";
+
+/// The prompt cap matches the local response body cap. 16 MiB.
+const PROMPT_CAP: usize = 16 * 1024 * 1024;
 
 /// The running listener and the owner directory.
 pub struct Demo {
@@ -46,17 +50,8 @@ impl Demo {
     }
 
     pub fn start_at(owner_dir: &Path) -> Result<Self, String> {
-        std::fs::create_dir_all(owner_dir).map_err(|_| "the owner directory was not created")?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = std::fs::metadata(owner_dir)
-                .map_err(|_| "the owner directory was not read")?
-                .permissions();
-            perms.set_mode(0o700);
-            std::fs::set_permissions(owner_dir, perms)
-                .map_err(|_| "the owner directory mode was not set")?;
-        }
+        meldi_store::ensure_owner_dir(owner_dir)
+            .map_err(|_| "the owner directory was not accepted")?;
         let port = free_port()?;
         let mut audit = FileAudit::open(&owner_dir.join("audit.jsonl")).map_err(|_| "audit")?;
         let listener =
@@ -143,20 +138,37 @@ pub fn save_profile(
     store
         .save(&profile, None, None)
         .map_err(|_| "the profile was not saved")?;
+    let saved = profile.model().ok_or("the profile has no model")?;
+    let row = AuditRow::profile_save(profile.owner_id(), profile.id(), saved.kind, &saved.name);
+    append_audit(owner_dir, row)?;
     Ok(())
 }
 
 pub fn run_profile(owner_dir: &Path, id: &str, prompt: &str) -> Result<String, String> {
-    run_profile_allowing(owner_dir, id, prompt, &DEFAULT_PORTS)
+    reject_long_prompt(prompt)?;
+    let endpoint = LocalEndpointConfig::open(owner_dir)
+        .map_err(|_| "the local model endpoint was not read")?;
+    run_loaded(owner_dir, id, prompt, &endpoint)
 }
 
-/// Product `run_profile` uses ports 11434 and 8080.
-/// A test may pass one ephemeral port here.
+/// A test may pass one ephemeral port. Product `run_profile` uses 11434 and 8080.
+#[cfg(test)]
 pub fn run_profile_allowing(
     owner_dir: &Path,
     id: &str,
     prompt: &str,
     ports: &[u16],
+) -> Result<String, String> {
+    reject_long_prompt(prompt)?;
+    let endpoint = read_test_endpoint(owner_dir, ports)?;
+    run_loaded(owner_dir, id, prompt, &endpoint)
+}
+
+fn run_loaded(
+    owner_dir: &Path,
+    id: &str,
+    prompt: &str,
+    endpoint: &LocalEndpointConfig,
 ) -> Result<String, String> {
     let store = ProfileStore::open(&owner_dir.join("profiles"))
         .map_err(|_| "the profile store did not open")?;
@@ -165,8 +177,6 @@ pub fn run_profile_allowing(
         .profile_at(id, latest.id())
         .map_err(|_| "the profile was not read")?;
     let model = profile.model().ok_or("the profile has no model")?;
-    let endpoint = LocalEndpointConfig::open_with_ports(owner_dir, ports)
-        .map_err(|_| "the local model endpoint was not read")?;
     let client = LocalClient::with_timeout(Duration::from_secs(5))
         .map_err(|_| "the client was not built")?;
     let target = LocalTarget {
@@ -177,26 +187,118 @@ pub fn run_profile_allowing(
         loop_depth: model.loop_depth,
         prompt,
     };
-    let raw = client
-        .complete(&target)
-        .map_err(|_| "the model did not answer")?;
-    let text =
-        read_answer_text(model.kind, &raw.text).map_err(|_| "the model answer was not read")?;
-    let row = AuditRow::model_run(
-        profile.owner_id(),
-        profile.id(),
-        model.kind,
-        &model.name,
-        prompt.len() as u64,
-        text.len() as u64,
-        Outcome::Allow,
-    );
+    match client.complete(&target) {
+        Ok(raw) => match read_answer_text(model.kind, &raw.text) {
+            Ok(text) => {
+                audit_model(
+                    owner_dir,
+                    &profile,
+                    model.kind,
+                    &model.name,
+                    Outcome::Allow,
+                    ModelRunNote {
+                        prompt_bytes: prompt.len() as u64,
+                        answer_bytes: text.len() as u64,
+                        loop_depth: model.loop_depth,
+                        loop_status: LoopDepthAudit::from_status(raw.loop_depth_status),
+                    },
+                )?;
+                Ok(text)
+            }
+            Err(_) => {
+                audit_model(
+                    owner_dir,
+                    &profile,
+                    model.kind,
+                    &model.name,
+                    Outcome::Deny,
+                    ModelRunNote {
+                        prompt_bytes: prompt.len() as u64,
+                        answer_bytes: 0,
+                        loop_depth: model.loop_depth,
+                        loop_status: LoopDepthAudit::from_status(raw.loop_depth_status),
+                    },
+                )?;
+                Err("the model answer was not read".to_string())
+            }
+        },
+        Err(err) => {
+            let status = if err == ClientError::LoopDepthUnsupported {
+                LoopDepthAudit::Unsupported
+            } else {
+                LoopDepthAudit::RuntimeDefault
+            };
+            audit_model(
+                owner_dir,
+                &profile,
+                model.kind,
+                &model.name,
+                Outcome::Deny,
+                ModelRunNote {
+                    prompt_bytes: prompt.len() as u64,
+                    answer_bytes: 0,
+                    loop_depth: model.loop_depth,
+                    loop_status: status,
+                },
+            )?;
+            Err(model_error(err))
+        }
+    }
+}
+
+fn reject_long_prompt(prompt: &str) -> Result<(), String> {
+    if prompt.len() > PROMPT_CAP {
+        Err("the prompt is too long".to_string())
+    } else {
+        Ok(())
+    }
+}
+
+fn model_error(err: ClientError) -> String {
+    match err {
+        ClientError::LoopDepthUnsupported => {
+            "this local runtime does not support per-request loop depth".to_string()
+        }
+        _ => "the model did not answer".to_string(),
+    }
+}
+
+fn audit_model(
+    owner_dir: &Path,
+    profile: &Profile,
+    kind: LocalKind,
+    name: &str,
+    outcome: Outcome,
+    note: ModelRunNote,
+) -> Result<(), String> {
+    let row = AuditRow::model_run(profile.owner_id(), profile.id(), kind, name, outcome, note);
+    append_audit(owner_dir, row)
+}
+
+fn append_audit(owner_dir: &Path, row: AuditRow) -> Result<(), String> {
     let mut audit = FileAudit::open(&owner_dir.join("audit.jsonl"))
-        .map_err(|_| "the audit file was not opened")?;
+        .map_err(|_| "the audit row was not written".to_string())?;
     audit
         .append(row)
-        .map_err(|_| "the audit row was not written")?;
-    Ok(text)
+        .map_err(|_| "the audit row was not written".to_string())
+}
+
+#[cfg(test)]
+fn read_test_endpoint(owner_dir: &Path, ports: &[u16]) -> Result<LocalEndpointConfig, String> {
+    let text = std::fs::read_to_string(LocalEndpointConfig::path(owner_dir))
+        .map_err(|_| "the local model endpoint was not read".to_string())?;
+    let rest = text
+        .strip_prefix("{\"url\":\"")
+        .ok_or_else(|| "the local model endpoint was not read".to_string())?;
+    let url = rest
+        .strip_suffix("\"}")
+        .or_else(|| rest.strip_suffix("\"}\n"))
+        .ok_or_else(|| "the local model endpoint was not read".to_string())?;
+    if url.contains('"') || url.contains('\\') {
+        return Err("the local model endpoint was not read".to_string());
+    }
+    LocalEndpointConfig::parse(url, ports)
+        .map_err(|_| "the local model endpoint was not read".to_string())
 }
 
 fn push_json(out: &mut String, text: &str) {
@@ -290,8 +392,7 @@ mod tests {
         });
 
         let url = format!("http://127.0.0.1:{model_port}/");
-        meldi_store::LocalEndpointConfig::write_with_ports(&root, &url, &[model_port])
-            .expect("endpoint");
+        write_endpoint(&root, &url, model_port);
 
         let demo = Demo::start_at(&root).expect("listener");
         assert_eq!(demo.owner_dir(), root.as_path());
@@ -310,8 +411,11 @@ mod tests {
         let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
         let runs = audit.matches("\"action\":\"model-run\"").count();
         assert_eq!(runs, 1);
+        assert!(audit.contains("\"action\":\"profile-save\""));
         assert!(audit.contains("\"prompt_bytes\":"));
         assert!(audit.contains("\"answer_bytes\":"));
+        assert!(audit.contains("\"loop_depth\":null"));
+        assert!(audit.contains("\"loop_depth_status\":\"runtime-default\""));
         assert!(audit.contains("\"timestamp\":"));
         assert!(!audit.contains("prompt-secret-xyz"));
         assert!(!audit.contains("answer-secret-xyz"));
@@ -331,5 +435,139 @@ mod tests {
         assert!(!token.exists());
         assert!(!pin.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_symlink_owner_dir_is_refused() {
+        let root = scratch_dir("meldi-link");
+        let real = root.join("real");
+        std::fs::create_dir(&real).expect("real");
+        let mut perms = std::fs::metadata(&real).expect("meta").permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&real, perms).expect("mode");
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&real, &link).expect("symlink");
+        let err = match Demo::start_at(&link) {
+            Err(err) => err,
+            Ok(_) => panic!("symlink"),
+        };
+        assert_eq!(err, "the owner directory was not accepted");
+        assert!(!real.join("listen-token").exists());
+        assert!(!real.join("audit.jsonl").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_prompt_over_the_body_cap_is_refused() {
+        assert_eq!(super::PROMPT_CAP, 16 * 1024 * 1024);
+        let prompt = "x".repeat(super::PROMPT_CAP + 1);
+        let err =
+            run_profile(std::path::Path::new("missing-owner"), "home", &prompt).expect_err("cap");
+        assert_eq!(err, "the prompt is too long");
+        assert!(!err.contains('x'));
+    }
+
+    #[test]
+    fn a_failed_run_records_the_loop_depth_and_hides_the_prompt() {
+        let root = scratch_dir("meldi-fail");
+        let mut perms = std::fs::metadata(&root).expect("meta").permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&root, perms).expect("mode");
+        let model = TcpListener::bind("127.0.0.1:0").expect("model");
+        let model_port = model.local_addr().expect("addr").port();
+        thread::spawn(move || {
+            let Ok((mut sock, _)) = model.accept() else {
+                return;
+            };
+            let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0u8; 1024];
+            let _ = sock.read(&mut buf);
+            let body = "not-json";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes());
+        });
+        let url = format!("http://127.0.0.1:{model_port}/");
+        write_endpoint(&root, &url, model_port);
+        let depth = meldi_core::LoopDepth::new(4).expect("depth");
+        let model_ref = meldi_core::ModelRef::new(meldi_core::LocalKind::Ollama, "llama3")
+            .expect("name")
+            .with_loop_depth(Some(depth));
+        let profile = meldi_core::Profile::new_with_model(
+            "home",
+            "local-owner",
+            "Home",
+            Vec::new(),
+            Some(model_ref),
+        )
+        .expect("profile");
+        let mut store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        store.save(&profile, None, None).expect("save");
+        let err = run_profile_allowing(&root, "home", "prompt-secret-xyz", &[model_port])
+            .expect_err("depth");
+        assert_eq!(
+            err,
+            "this local runtime does not support per-request loop depth"
+        );
+        assert!(!err.contains("prompt-secret-xyz"));
+        assert!(!err.contains("127.0.0.1"));
+        let plain =
+            meldi_core::ModelRef::new(meldi_core::LocalKind::Ollama, "llama3").expect("name");
+        let plain_profile = meldi_core::Profile::new_with_model(
+            "plain",
+            "local-owner",
+            "Plain",
+            Vec::new(),
+            Some(plain),
+        )
+        .expect("profile");
+        store.save(&plain_profile, None, None).expect("save");
+        let closed = TcpListener::bind("127.0.0.1:0").expect("closed");
+        let closed_port = closed.local_addr().expect("addr").port();
+        drop(closed);
+        let closed_url = format!("http://127.0.0.1:{closed_port}/");
+        let _ = std::fs::remove_file(meldi_store::LocalEndpointConfig::path(&root));
+        write_endpoint(&root, &closed_url, closed_port);
+        let err = run_profile_allowing(&root, "plain", "prompt-secret-xyz", &[closed_port])
+            .expect_err("down");
+        assert_eq!(err, "the model did not answer");
+        write_endpoint(&root, &url, model_port);
+        let err = run_profile_allowing(&root, "plain", "prompt-secret-xyz", &[model_port])
+            .expect_err("bad");
+        assert_eq!(err, "the model answer was not read");
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert!(audit.contains("\"loop_depth\":4"));
+        assert!(audit.contains("\"loop_depth_status\":\"unsupported\""));
+        assert!(audit.contains("\"outcome\":\"deny\""));
+        assert!(!audit.contains("prompt-secret-xyz"));
+        assert!(!audit.contains("not-json"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn scratch_dir(prefix: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("{prefix}-{nanos}"));
+        std::fs::create_dir_all(&root).expect("root");
+        root
+    }
+
+    fn write_endpoint(root: &std::path::Path, url: &str, port: u16) {
+        let checked = meldi_store::LocalEndpointConfig::parse(url, &[port]).expect("url");
+        let path = meldi_store::LocalEndpointConfig::path(root);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("config");
+        let mut perms = std::fs::metadata(path.parent().expect("parent"))
+            .expect("meta")
+            .permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(path.parent().expect("parent"), perms).expect("dir");
+        std::fs::write(&path, format!("{{\"url\":\"{}\"}}", checked.url())).expect("file");
+        let mut perms = std::fs::metadata(&path).expect("meta").permissions();
+        perms.set_mode(0o600);
+        std::fs::set_permissions(&path, perms).expect("mode");
     }
 }

@@ -217,8 +217,7 @@ async fn load_saved() -> Vec<String> {
 }
 
 /// Read-only fixture for the screen helper. The saved list comes from the shell.
-/// The shell owns the real adapter in the next slice.
-/// That adapter saves through the profile store.
+/// The shell saves through the profile store.
 struct PageProfiles;
 
 impl meldi_core::UiPort for PageProfiles {

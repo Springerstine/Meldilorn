@@ -136,7 +136,7 @@ impl LocalClient {
             Ok(text) => Ok(LocalAnswer {
                 text,
                 used_fallback: false,
-                loop_depth_status: depth_status(target.loop_depth),
+                loop_depth_status: LoopDepthStatus::RuntimeDefault,
             }),
             Err(ClientError::Unreachable) => {
                 let Some(fallback) = target.fallback_model else {
@@ -234,13 +234,6 @@ pub(crate) fn host_is_loopback(url: &str) -> bool {
         return false;
     }
     matches!(uri.host(), Some("127.0.0.1") | Some("::1") | Some("[::1]"))
-}
-
-fn depth_status(loop_depth: Option<LoopDepth>) -> LoopDepthStatus {
-    match loop_depth {
-        Some(depth) => LoopDepthStatus::Applied(depth),
-        None => LoopDepthStatus::RuntimeDefault,
-    }
 }
 
 fn endpoint(base: &str, kind: LocalKind) -> String {

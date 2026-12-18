@@ -272,35 +272,11 @@ fn bundle_has_model(fields: &[(String, JsonValue)]) -> Result<bool, BundleError>
 
 fn read_bundle_model(value: &JsonValue) -> Result<ModelRef, BundleError> {
     let fields = value.object().map_err(|_| BundleError::Codec)?;
-    let has_depth = fields.iter().any(|(key, _)| key == "loop_depth");
-    if has_depth {
-        super::codec::exact_keys(fields, &["kind", "loop_depth", "name"])
-            .map_err(|_| BundleError::Codec)?;
-    } else {
-        super::codec::exact_keys(fields, &["kind", "name"]).map_err(|_| BundleError::Codec)?;
-    }
     match super::codec::model_from_fields(fields) {
         Ok(model) => Ok(model),
-        Err(_) if model_name_rejected(fields) => Err(BundleError::BadName),
-        Err(_) => Err(BundleError::Codec),
+        Err(super::codec::ModelFieldError::BadName) => Err(BundleError::BadName),
+        Err(super::codec::ModelFieldError::Codec) => Err(BundleError::Codec),
     }
-}
-
-fn model_name_rejected(fields: &[(String, JsonValue)]) -> bool {
-    let Some(kind) = required(fields, "kind")
-        .ok()
-        .and_then(|value| value.string().ok())
-        .and_then(crate::model::LocalKind::parse)
-    else {
-        return false;
-    };
-    let Some(name) = required(fields, "name")
-        .ok()
-        .and_then(|value| value.string().ok())
-    else {
-        return false;
-    };
-    ModelRef::new(kind, name).is_none()
 }
 
 fn checked_profile(profile: &Profile) -> Result<(), BundleError> {
