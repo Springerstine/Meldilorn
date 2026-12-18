@@ -601,4 +601,30 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn bundle_rejects_a_duplicate_loop_depth_key() {
+        let local = owner_id_from_bytes(&owner());
+        let other = [9u8; 16];
+        let mut audit = Rec(Vec::new());
+        let depth = LoopDepth::new(4).expect("depth");
+        let model = ModelRef::new(LocalKind::Ollama, "llama3")
+            .expect("name")
+            .with_loop_depth(Some(depth));
+        let profile = Profile::new_with_model(
+            "home",
+            &local,
+            "Home",
+            vec!["search".to_string()],
+            Some(model),
+        )
+        .expect("profile");
+        let pin = pin_module("search", "1", b"bytes").expect("pin");
+        let exported = export_profile(&profile, &[pin], &[], &[]).expect("export");
+        let text = std::str::from_utf8(&exported).expect("utf8");
+        let dup = text.replace("\"loop_depth\":4", "\"loop_depth\":4,\"loop_depth\":1");
+        assert_ne!(dup, text);
+        assert!(import_profile(dup.as_bytes(), &other, &[], &mut audit).is_err());
+        assert!(!text.contains("local-model.json"));
+    }
 }

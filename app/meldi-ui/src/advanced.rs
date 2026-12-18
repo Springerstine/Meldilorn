@@ -40,7 +40,13 @@ pub fn advanced_screen(
 
 pub fn section_ids(advanced: bool) -> &'static [&'static str] {
     if advanced {
-        &["workflow", "diff", "profile-list", "profile-editor"]
+        &[
+            "workflow",
+            "diff",
+            "profile-list",
+            "profile-editor",
+            "loop-depth",
+        ]
     } else {
         &["profile-list", "profile-editor"]
     }
@@ -104,5 +110,7 @@ mod tests {
         assert!(!section_ids(false).contains(&"diff"));
         assert!(section_ids(true).contains(&"workflow"));
         assert!(section_ids(true).contains(&"diff"));
+        assert!(section_ids(true).contains(&"loop-depth"));
+        assert!(!section_ids(false).contains(&"loop-depth"));
     }
 }

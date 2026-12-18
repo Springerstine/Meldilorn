@@ -72,8 +72,10 @@ fn save_profile(
     name: String,
     kind: String,
     model_name: String,
+    loop_depth: String,
 ) -> Result<(), String> {
-    demo::save_profile(state.owner_dir(), &id, &name, &kind, &model_name)
+    let depth = meldi_core::LoopDepth::parse_field(&loop_depth).map_err(|err| err.to_string())?;
+    demo::save_profile(state.owner_dir(), &id, &name, &kind, &model_name, depth)
 }
 
 #[cfg(feature = "shell")]
@@ -83,7 +85,11 @@ fn run_profile(
     id: String,
     prompt: String,
 ) -> Result<String, String> {
-    demo::run_profile(state.owner_dir(), &id, &prompt)
+    let run = demo::run_profile(state.owner_dir(), &id, &prompt)?;
+    Ok(meldi_core::encode_run_view(
+        &run.text,
+        run.loop_status.as_str(),
+    ))
 }
 
 #[cfg(feature = "shell")]

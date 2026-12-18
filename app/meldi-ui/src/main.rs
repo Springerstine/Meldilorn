@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod advanced;
+mod loop_field;
 mod screen;
 
 #[cfg(target_arch = "wasm32")]
@@ -17,6 +18,9 @@ fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let screen = screen::simple_screen(&PageProfiles);
+        let depth = loop_field::parse_loop_field("").expect("depth");
+        let saved = loop_field::labels_from_profile_list("[]");
+        let shown = loop_field::display_run_error(loop_field::LOOP_DEPTH_UNSUPPORTED);
         let graph = advanced::page_graph();
         let rows = advanced::large_diff_fixture();
         let advanced = advanced::advanced_screen(&graph, &rows, 0, 24);
@@ -41,6 +45,10 @@ fn main() {
             advanced.diff_total,
             advanced::section_ids(false).len(),
             advanced.current_step.len(),
+            loop_field::depth_text(depth).len(),
+            loop_field::status_label("runtime-default").len(),
+            saved.len(),
+            shown.len(),
         );
         println!("meldi-ui: build this crate for wasm32-unknown-unknown.");
     }
@@ -71,7 +79,9 @@ fn App() -> impl leptos::prelude::IntoView {
     let (model_kind, set_model_kind) = signal(String::from("ollama"));
     let (model_name, set_model_name) = signal(String::new());
     let (prompt, set_prompt) = signal(String::new());
+    let (loop_depth, set_loop_depth) = signal(String::new());
     let (answer, set_answer) = signal(String::new());
+    let (loop_status, set_loop_status) = signal(String::new());
     let (run_error, set_run_error) = signal(String::new());
     spawn_local(async move {
         let text = match app_version().await {
@@ -113,6 +123,15 @@ fn App() -> impl leptos::prelude::IntoView {
                             .collect_view()}
                     </ul>
                 </section>
+                <section id="loop-depth">
+                    <h1>"Loop depth"</h1>
+                    <p>"Leave this empty for the runtime default. A whole number from 1 to 8 sets the depth."</p>
+                    <label for="loop-depth-value">"Loop depth"</label>
+                    <input id="loop-depth-value" type="text" prop:value=move || loop_depth.get() on:input=move |ev| set_loop_depth.set(event_target_value(&ev))/>
+                    <button id="clear-loop-depth" on:click=move |_| set_loop_depth.set(loop_field::depth_text(None))>
+                        "Runtime default"
+                    </button>
+                </section>
             </Show>
             <section id="profile-list">
                 <h1>{screen.list_label}</h1>
@@ -141,10 +160,17 @@ fn App() -> impl leptos::prelude::IntoView {
                     let id = profile_name.get();
                     let kind = model_kind.get();
                     let model = model_name.get();
+                    let depth = loop_depth.get();
+                    if let Err(err) = loop_field::parse_loop_field(&depth) {
+                        set_run_error.set(err.to_string());
+                        return;
+                    }
                     spawn_local(async move {
-                        match save_profile(&id, &id, &kind, &model).await {
+                        match save_profile(&id, &id, &kind, &model, &depth).await {
                             Ok(_) => set_saved.set(load_saved().await),
-                            Err(_) => set_run_error.set(String::from("The profile was not saved.")),
+                            Err(_) => {
+                                set_run_error.set(String::from("The profile was not saved."));
+                            }
                         }
                     });
                 }>"Save"</button>
@@ -156,14 +182,29 @@ fn App() -> impl leptos::prelude::IntoView {
                     spawn_local(async move {
                         match run_profile(&id, &prompt).await {
                             Ok(value) => {
-                                set_answer.set(value.as_string().unwrap_or_default());
-                                set_run_error.set(String::new());
+                                let raw = value.as_string().unwrap_or_default();
+                                match meldi_core::decode_run_view(&raw) {
+                                    Some((text, status)) => {
+                                        set_answer.set(text);
+                                        set_loop_status.set(loop_field::status_label(&status).to_string());
+                                        set_run_error.set(String::new());
+                                    }
+                                    None => {
+                                        set_run_error.set(String::from("The model did not answer."));
+                                    }
+                                }
                             }
-                            Err(_) => set_run_error.set(String::from("The model did not answer.")),
+                            Err(err) => {
+                                let raw = err.as_string().unwrap_or_default();
+                                set_answer.set(String::new());
+                                set_loop_status.set(String::new());
+                                set_run_error.set(loop_field::display_run_error(&raw));
+                            }
                         }
                     });
                 }>"Run"</button>
                 <p id="answer">{move || answer.get()}</p>
+                <p id="loop-status">{move || loop_status.get()}</p>
                 <p id="run-error">{move || run_error.get()}</p>
             </section>
             <section id="profile-editor">
@@ -199,21 +240,7 @@ async fn load_saved() -> Vec<String> {
     let Some(text) = value.as_string() else {
         return Vec::new();
     };
-    let Ok(parsed) = js_sys::JSON::parse(&text) else {
-        return Vec::new();
-    };
-    let array = js_sys::Array::from(&parsed);
-    let mut names = Vec::new();
-    for item in array.iter() {
-        let Some(name) = js_sys::Reflect::get(&item, &wasm_bindgen::JsValue::from_str("name"))
-            .ok()
-            .and_then(|value| value.as_string())
-        else {
-            continue;
-        };
-        names.push(name);
-    }
-    names
+    loop_field::labels_from_profile_list(&text)
 }
 
 /// Read-only fixture for the screen helper. The saved list comes from the shell.

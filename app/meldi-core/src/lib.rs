@@ -44,8 +44,8 @@ pub use grant::{Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest
 pub use hold::{HoldError, PathHold, PathHoldPlan, SandboxTier};
 pub use memory::{MemoryError, MemoryMode, MemoryPort, MemoryRow, MemoryStore};
 pub use model::{
-    ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget, LoopDepth, LoopDepthStatus,
-    ModelRef,
+    decode_run_view, encode_run_view, ClientError, LocalAnswer, LocalKind, LocalModelPort,
+    LocalTarget, LoopDepth, LoopDepthStatus, ModelRef,
 };
 pub use profile::{
     check_pin, export_profile, import_profile, instantiate, pin_module, save_conflict_labels,

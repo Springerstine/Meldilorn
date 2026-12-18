@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Loop depth field for the advanced settings view.
+//! Empty text is the runtime default. The page does not clamp a bad value.
+
+use meldi_core::LoopDepth;
+
+pub const LOOP_DEPTH_UNSUPPORTED: &str =
+    "this local runtime does not support per-request loop depth";
+
+pub fn parse_loop_field(text: &str) -> Result<Option<LoopDepth>, &'static str> {
+    LoopDepth::parse_field(text)
+}
+
+pub fn depth_text(depth: Option<LoopDepth>) -> String {
+    match depth {
+        Some(depth) => depth.get().to_string(),
+        None => String::new(),
+    }
+}
+
+pub fn status_label(status: &str) -> &'static str {
+    match status {
+        "runtime-default" => "Runtime default",
+        "applied" => "Applied depth",
+        "failed" => "Failed",
+        "unsupported" => "Unsupported",
+        _ => "Runtime default",
+    }
+}
+
+/// Show the shell's loop-depth error as itself.
+/// Any other shell text stays off the page, so a path cannot leak.
+pub fn display_run_error(raw: &str) -> String {
+    if raw.contains(LOOP_DEPTH_UNSUPPORTED) {
+        LOOP_DEPTH_UNSUPPORTED.to_string()
+    } else {
+        "The model did not answer.".to_string()
+    }
+}
+
+pub fn profile_depth_label(name: &str, depth: Option<u8>) -> String {
+    match depth.and_then(LoopDepth::new) {
+        Some(depth) => format!("{name} (loop {})", depth.get()),
+        None => format!("{name} (runtime default)"),
+    }
+}
+
+pub fn labels_from_profile_list(json: &str) -> Vec<String> {
+    let mut labels = Vec::new();
+    for object in json.split("},{") {
+        let Some(name) = string_field(object, "name") else {
+            continue;
+        };
+        let depth = number_field(object, "loop_depth");
+        labels.push(profile_depth_label(&name, depth));
+    }
+    labels
+}
+
+fn string_field(object: &str, key: &str) -> Option<String> {
+    let mark = format!("\"{key}\":\"");
+    let rest = object.split(&mark).nth(1)?;
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => return Some(out),
+            '\\' => out.push(chars.next()?),
+            other => out.push(other),
+        }
+    }
+    None
+}
+
+fn number_field(object: &str, key: &str) -> Option<u8> {
+    let mark = format!("\"{key}\":");
+    let rest = object.split(&mark).nth(1)?.trim_start();
+    if rest.starts_with("null") {
+        return None;
+    }
+    let digits: String = rest.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return None;
+    }
+    digits
+        .parse()
+        .ok()
+        .filter(|value| LoopDepth::new(*value).is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        depth_text, display_run_error, labels_from_profile_list, parse_loop_field, status_label,
+        LOOP_DEPTH_UNSUPPORTED,
+    };
+    use meldi_core::{decode_run_view, encode_run_view, LoopDepth};
+
+    #[test]
+    fn the_field_accepts_only_one_through_eight() {
+        assert_eq!(parse_loop_field("").unwrap(), None);
+        assert_eq!(parse_loop_field("  ").unwrap(), None);
+        assert_eq!(parse_loop_field("1").unwrap().unwrap().get(), 1);
+        assert_eq!(parse_loop_field("8").unwrap().unwrap().get(), 8);
+        assert_eq!(depth_text(None), "");
+        assert_eq!(depth_text(LoopDepth::new(4)), "4");
+        for bad in ["0", "9", "4.0", "04", "no", "-1"] {
+            let err = parse_loop_field(bad).expect_err(bad);
+            assert_eq!(
+                err,
+                "Enter a whole number from 1 to 8, or leave the field empty."
+            );
+            assert!(!err.contains(bad));
+        }
+    }
+
+    #[test]
+    fn the_unsupported_message_stays_distinct() {
+        let wrapped = format!("invoke failed: {LOOP_DEPTH_UNSUPPORTED}");
+        assert_eq!(display_run_error(&wrapped), LOOP_DEPTH_UNSUPPORTED);
+        assert_eq!(
+            display_run_error("the model did not answer"),
+            "The model did not answer."
+        );
+        assert!(!display_run_error("http://127.0.0.1:9/secret").contains("127.0.0.1"));
+        assert!(!display_run_error("prompt-secret").contains("prompt-secret"));
+    }
+
+    #[test]
+    fn a_saved_list_shows_the_depth_and_a_run_shows_the_status() {
+        let list = r#"[{"id":"home","name":"Home","kind":"ollama","model":"llama3","version":1,"loop_depth":4},{"id":"plain","name":"Plain","kind":"ollama","model":"llama3","version":1,"loop_depth":null}]"#;
+        let labels = labels_from_profile_list(list);
+        assert_eq!(labels, vec!["Home (loop 4)", "Plain (runtime default)"]);
+        let old = r#"[{"id":"home","name":"Home","kind":"ollama","model":"llama3","version":1}]"#;
+        assert_eq!(
+            labels_from_profile_list(old),
+            vec!["Home (runtime default)"]
+        );
+        let payload = encode_run_view("answer", "runtime-default");
+        let (text, status) = decode_run_view(&payload).expect("view");
+        assert_eq!(text, "answer");
+        assert_eq!(status_label(&status), "Runtime default");
+        assert_eq!(status_label("applied"), "Applied depth");
+        assert_eq!(status_label("failed"), "Failed");
+    }
+}

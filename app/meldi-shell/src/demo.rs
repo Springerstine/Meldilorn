@@ -5,6 +5,7 @@
 
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -25,8 +26,8 @@ const PROMPT_CAP: usize = 16 * 1024 * 1024;
 /// The running listener and the owner directory.
 pub struct Demo {
     owner_dir: PathBuf,
-    listener: LoopbackListener,
-    server: std::sync::Mutex<Option<JoinHandle<()>>>,
+    listener: Arc<Mutex<Option<LoopbackListener>>>,
+    server: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Demo {
@@ -36,17 +37,28 @@ impl Demo {
 
     #[cfg(test)]
     pub fn port(&self) -> u16 {
-        self.listener.port()
+        self.with_listener(|listener| listener.port())
+            .expect("listener")
     }
 
     #[cfg(test)]
     pub fn bearer_hex(&self) -> String {
-        self.listener.bearer_hex()
+        self.with_listener(|listener| listener.bearer_hex())
+            .expect("listener")
     }
 
     #[cfg(test)]
-    pub fn pin_hex(&self) -> &str {
-        self.listener.pin_hex()
+    pub fn pin_hex(&self) -> String {
+        self.with_listener(|listener| listener.pin_hex().to_string())
+            .expect("listener")
+    }
+
+    #[cfg(test)]
+    fn with_listener<T>(&self, body: impl FnOnce(&LoopbackListener) -> T) -> Option<T> {
+        self.listener
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(body))
     }
 
     pub fn start_at(owner_dir: &Path) -> Result<Self, String> {
@@ -57,27 +69,52 @@ impl Demo {
         let listener =
             LoopbackListener::start(owner_dir, port, OWNER_ID, &mut audit).map_err(listen_text)?;
         let background = listener.clone();
+        let held = Arc::new(Mutex::new(Some(listener)));
+        let release = Arc::clone(&held);
         let audit_path = owner_dir.join("audit.jsonl");
-        let server = std::thread::spawn(move || serve_loop(background, audit_path));
+        let server = std::thread::spawn(move || {
+            serve_loop(background, audit_path);
+            release_listener(&release);
+        });
         Ok(Self {
             owner_dir: owner_dir.to_path_buf(),
-            listener,
-            server: std::sync::Mutex::new(Some(server)),
+            listener: held,
+            server: Mutex::new(Some(server)),
         })
     }
 
     pub fn shutdown(&self) {
-        self.listener.stop();
+        if let Ok(guard) = self.listener.lock() {
+            if let Some(listener) = guard.as_ref() {
+                listener.stop();
+            }
+        }
         if let Ok(mut slot) = self.server.lock() {
             if let Some(handle) = slot.take() {
                 let _ = handle.join();
             }
         }
+        release_listener(&self.listener);
     }
 
     #[cfg(test)]
     pub fn health_ok(&self) -> bool {
-        health_is_pq(self.listener.port(), &self.bearer_hex(), self.pin_hex()).unwrap_or(false)
+        health_is_pq(self.port(), &self.bearer_hex(), &self.pin_hex()).unwrap_or(false)
+    }
+}
+
+impl Drop for Demo {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn release_listener(slot: &Mutex<Option<LoopbackListener>>) {
+    if let Ok(mut guard) = slot.lock() {
+        if let Some(listener) = guard.take() {
+            listener.stop();
+            drop(listener);
+        }
     }
 }
 
@@ -102,9 +139,9 @@ pub fn list_profiles(owner_dir: &Path) -> Result<String, String> {
         if index > 0 {
             out.push(',');
         }
-        let (kind, model) = match &row.model {
-            Some(model) => (model.kind.as_str(), model.name.as_str()),
-            None => ("", ""),
+        let (kind, model, depth) = match &row.model {
+            Some(model) => (model.kind.as_str(), model.name.as_str(), model.loop_depth),
+            None => ("", "", None),
         };
         out.push_str("{\"id\":");
         push_json(&mut out, &row.id);
@@ -116,6 +153,11 @@ pub fn list_profiles(owner_dir: &Path) -> Result<String, String> {
         push_json(&mut out, model);
         out.push_str(",\"version\":");
         out.push_str(&row.version.to_string());
+        out.push_str(",\"loop_depth\":");
+        match depth {
+            Some(depth) => out.push_str(&depth.get().to_string()),
+            None => out.push_str("null"),
+        }
         out.push('}');
     }
     out.push(']');
@@ -128,23 +170,41 @@ pub fn save_profile(
     name: &str,
     kind: &str,
     model_name: &str,
+    loop_depth: Option<meldi_core::LoopDepth>,
 ) -> Result<(), String> {
     let kind = LocalKind::parse(kind).ok_or("the model kind is not known")?;
-    let model = ModelRef::new(kind, model_name).ok_or("the model name is not allowed")?;
+    let model = ModelRef::new(kind, model_name)
+        .ok_or("the model name is not allowed")?
+        .with_loop_depth(loop_depth);
     let profile = Profile::new_with_model(id, OWNER_ID, name, Vec::new(), Some(model))
         .map_err(|_| "the profile was not accepted")?;
+    let saved = profile.model().ok_or("the profile has no model")?;
+    let row = AuditRow::profile_save(profile.owner_id(), profile.id(), saved.kind, &saved.name);
+    append_audit(owner_dir, row)?;
     let mut store = ProfileStore::open(&owner_dir.join("profiles"))
         .map_err(|_| "the profile store did not open")?;
     store
         .save(&profile, None, None)
         .map_err(|_| "the profile was not saved")?;
-    let saved = profile.model().ok_or("the profile has no model")?;
-    let row = AuditRow::profile_save(profile.owner_id(), profile.id(), saved.kind, &saved.name);
-    append_audit(owner_dir, row)?;
     Ok(())
 }
 
-pub fn run_profile(owner_dir: &Path, id: &str, prompt: &str) -> Result<String, String> {
+pub struct ProfileRun {
+    pub text: String,
+    pub loop_status: LoopDepthAudit,
+}
+
+impl std::fmt::Debug for ProfileRun {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ProfileRun")
+            .field("text", &"<redacted>")
+            .field("loop_status", &self.loop_status)
+            .finish()
+    }
+}
+
+pub fn run_profile(owner_dir: &Path, id: &str, prompt: &str) -> Result<ProfileRun, String> {
     reject_long_prompt(prompt)?;
     let endpoint = LocalEndpointConfig::open(owner_dir)
         .map_err(|_| "the local model endpoint was not read")?;
@@ -158,7 +218,7 @@ pub fn run_profile_allowing(
     id: &str,
     prompt: &str,
     ports: &[u16],
-) -> Result<String, String> {
+) -> Result<ProfileRun, String> {
     reject_long_prompt(prompt)?;
     let endpoint = read_test_endpoint(owner_dir, ports)?;
     run_loaded(owner_dir, id, prompt, &endpoint)
@@ -169,7 +229,7 @@ fn run_loaded(
     id: &str,
     prompt: &str,
     endpoint: &LocalEndpointConfig,
-) -> Result<String, String> {
+) -> Result<ProfileRun, String> {
     let store = ProfileStore::open(&owner_dir.join("profiles"))
         .map_err(|_| "the profile store did not open")?;
     let latest = store.latest(id).map_err(|_| "the profile was not found")?;
@@ -203,7 +263,10 @@ fn run_loaded(
                         loop_status: LoopDepthAudit::from_status(raw.loop_depth_status),
                     },
                 )?;
-                Ok(text)
+                Ok(ProfileRun {
+                    text,
+                    loop_status: LoopDepthAudit::from_status(raw.loop_depth_status),
+                })
             }
             Err(_) => {
                 audit_model(
@@ -216,7 +279,7 @@ fn run_loaded(
                         prompt_bytes: prompt.len() as u64,
                         answer_bytes: 0,
                         loop_depth: model.loop_depth,
-                        loop_status: LoopDepthAudit::from_status(raw.loop_depth_status),
+                        loop_status: LoopDepthAudit::Failed,
                     },
                 )?;
                 Err("the model answer was not read".to_string())
@@ -226,7 +289,7 @@ fn run_loaded(
             let status = if err == ClientError::LoopDepthUnsupported {
                 LoopDepthAudit::Unsupported
             } else {
-                LoopDepthAudit::RuntimeDefault
+                LoopDepthAudit::Failed
             };
             audit_model(
                 owner_dir,
@@ -333,7 +396,9 @@ fn listen_text(err: ListenError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{list_profiles, run_profile, run_profile_allowing, save_profile, Demo};
+    use super::{
+        list_profiles, run_profile, run_profile_allowing, save_profile, Demo, LoopDepthAudit,
+    };
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::os::unix::fs::PermissionsExt;
@@ -397,7 +462,7 @@ mod tests {
         let demo = Demo::start_at(&root).expect("listener");
         assert_eq!(demo.owner_dir(), root.as_path());
         assert!((1024..=65535).contains(&demo.port()));
-        save_profile(&root, "home", "Home", "ollama", "llama3").expect("save");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None).expect("save");
         let listed = list_profiles(&root).expect("list");
         assert!(listed.contains("\"id\":\"home\""));
         assert!(listed.contains("\"name\":\"Home\""));
@@ -405,7 +470,8 @@ mod tests {
         assert!(listed.contains("\"model\":\"llama3\""));
         let answer =
             run_profile_allowing(&root, "home", "prompt-secret-xyz", &[model_port]).expect("run");
-        assert_eq!(answer, "answer-secret-xyz");
+        assert_eq!(answer.text, "answer-secret-xyz");
+        assert_eq!(answer.loop_status, LoopDepthAudit::RuntimeDefault);
         assert!(run_profile(&root, "home", "prompt-secret-xyz").is_err());
 
         let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
@@ -465,6 +531,82 @@ mod tests {
             run_profile(std::path::Path::new("missing-owner"), "home", &prompt).expect_err("cap");
         assert_eq!(err, "the prompt is too long");
         assert!(!err.contains('x'));
+    }
+
+    #[test]
+    fn an_audit_failure_does_not_save_the_profile() {
+        let root = scratch_dir("meldi-audit-fail");
+        let mut perms = std::fs::metadata(&root).expect("meta").permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&root, perms).expect("mode");
+        std::os::unix::fs::symlink("missing-audit", root.join("audit.jsonl")).expect("link");
+        let err = save_profile(&root, "home", "Home", "ollama", "llama3", None).expect_err("audit");
+        assert_eq!(err, "the audit row was not written");
+        assert!(
+            meldi_core::ProfileStore::open(&root.join("profiles")).is_err()
+                || meldi_core::ProfileStore::open(&root.join("profiles"))
+                    .expect("store")
+                    .latest("home")
+                    .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn drop_shuts_the_listener_down() {
+        let root = scratch_dir("meldi-drop");
+        let mut perms = std::fs::metadata(&root).expect("meta").permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&root, perms).expect("mode");
+        let demo = Demo::start_at(&root).expect("start");
+        let port = demo.port();
+        drop(demo);
+        assert!(!root.join("listen-token").exists());
+        assert!(!root.join("listen-cert.sha384").exists());
+        let rebound = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port));
+        assert!(rebound.is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_early_serve_loop_exit_releases_the_listener() {
+        let root = scratch_dir("meldi-early");
+        let mut perms = std::fs::metadata(&root).expect("meta").permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&root, perms).expect("mode");
+        let mut audit = meldi_store::FileAudit::open(&root.join("audit.jsonl")).expect("audit");
+        let probe = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).expect("probe");
+        let port = probe.local_addr().expect("addr").port();
+        drop(probe);
+        let listener = meldi_local::LoopbackListener::start(&root, port, "local-owner", &mut audit)
+            .expect("listener");
+        let port = listener.port();
+        let held = std::sync::Arc::new(std::sync::Mutex::new(Some(listener.clone())));
+        let bad = root.join("closed-audit");
+        std::os::unix::fs::symlink("missing-audit", &bad).expect("link");
+        super::serve_loop(listener, bad);
+        super::release_listener(&held);
+        assert!(!root.join("listen-token").exists());
+        assert!(!root.join("listen-cert.sha384").exists());
+        let rebound = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port));
+        assert!(rebound.is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn save_profile_stores_and_clears_loop_depth() {
+        let root = scratch_dir("meldi-depth");
+        let mut perms = std::fs::metadata(&root).expect("meta").permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&root, perms).expect("mode");
+        let depth = meldi_core::LoopDepth::new(4).expect("depth");
+        save_profile(&root, "home", "Home", "ollama", "llama3", Some(depth)).expect("save");
+        let listed = list_profiles(&root).expect("list");
+        assert!(listed.contains("\"loop_depth\":4"));
+        save_profile(&root, "home", "Home", "ollama", "llama3", None).expect("clear");
+        let listed = list_profiles(&root).expect("list");
+        assert!(listed.contains("\"loop_depth\":null"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -540,6 +682,8 @@ mod tests {
         let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
         assert!(audit.contains("\"loop_depth\":4"));
         assert!(audit.contains("\"loop_depth_status\":\"unsupported\""));
+        assert!(audit.contains("\"loop_depth_status\":\"failed\""));
+        assert!(!audit.contains("runtime-default"));
         assert!(audit.contains("\"outcome\":\"deny\""));
         assert!(!audit.contains("prompt-secret-xyz"));
         assert!(!audit.contains("not-json"));
