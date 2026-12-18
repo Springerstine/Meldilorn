@@ -12,6 +12,7 @@ pub struct Control {
 pub struct SimpleScreen {
     pub list_label: &'static str,
     pub list_help: &'static str,
+    #[allow(dead_code)]
     pub profiles: Vec<ProfileSummary>,
     pub editor_label: &'static str,
     pub editor_help: &'static str,

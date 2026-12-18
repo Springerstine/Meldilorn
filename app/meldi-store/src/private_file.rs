@@ -6,7 +6,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 
-use crate::host_fs::{self, nofollow_flag};
+use crate::host_fs::{self, nofollow_flag, nofollow_nonblock_flags};
 
 pub(crate) fn ensure_private_dir(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
@@ -50,7 +50,8 @@ pub(crate) fn open_private_append(path: &Path) -> io::Result<File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(nofollow_flag());
+        // `O_NONBLOCK` returns before `fstat` when the path is a FIFO.
+        options.custom_flags(nofollow_nonblock_flags());
     }
     let file = options.open(path)?;
     check_file(&file)?;
@@ -63,7 +64,8 @@ pub(crate) fn open_private_read(path: &Path) -> io::Result<File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(nofollow_flag());
+        // `O_NONBLOCK` returns before `fstat` when the path is a FIFO.
+        options.custom_flags(nofollow_nonblock_flags());
     }
     let file = options.open(path)?;
     check_file(&file)?;

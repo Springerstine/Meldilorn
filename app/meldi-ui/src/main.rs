@@ -54,7 +54,7 @@ fn mount() {
 #[cfg(target_arch = "wasm32")]
 #[leptos::prelude::component]
 fn App() -> impl leptos::prelude::IntoView {
-    use bind::app_version;
+    use bind::{app_version, run_profile, save_profile};
     use leptos::prelude::*;
     use wasm_bindgen_futures::spawn_local;
 
@@ -66,6 +66,13 @@ fn App() -> impl leptos::prelude::IntoView {
     let simple_ids = advanced::section_ids(false);
     let (advanced_on, set_advanced) = signal(false);
     let (version, set_version) = signal(String::new());
+    let (saved, set_saved) = signal(Vec::<String>::new());
+    let (profile_name, set_profile_name) = signal(String::new());
+    let (model_kind, set_model_kind) = signal(String::from("ollama"));
+    let (model_name, set_model_name) = signal(String::new());
+    let (prompt, set_prompt) = signal(String::new());
+    let (answer, set_answer) = signal(String::new());
+    let (run_error, set_run_error) = signal(String::new());
     spawn_local(async move {
         let text = match app_version().await {
             Ok(value) => value.as_string().unwrap_or_default(),
@@ -73,7 +80,9 @@ fn App() -> impl leptos::prelude::IntoView {
         };
         set_version.set(text);
     });
-    let profiles = screen.profiles.clone();
+    spawn_local(async move {
+        set_saved.set(load_saved().await);
+    });
     let name = screen.values.name.clone();
     let model = screen.values.model_name.clone();
     let tools = screen.values.tools.clone();
@@ -108,12 +117,54 @@ fn App() -> impl leptos::prelude::IntoView {
             <section id="profile-list">
                 <h1>{screen.list_label}</h1>
                 <p>{screen.list_help}</p>
-                <ul>
-                    {profiles
-                        .into_iter()
-                        .map(|row| view! { <li>{row.name}</li> })
-                        .collect_view()}
+                <ul id="saved-profiles">
+                    {move || {
+                        saved
+                            .get()
+                            .into_iter()
+                            .map(|row| view! { <li>{row}</li> })
+                            .collect_view()
+                    }}
                 </ul>
+            </section>
+            <section id="model-run">
+                <label for="profile-name">"Name"</label>
+                <input id="profile-name" type="text" on:input=move |ev| set_profile_name.set(event_target_value(&ev))/>
+                <label for="model-kind">"Model kind"</label>
+                <select id="model-kind" on:change=move |ev| set_model_kind.set(event_target_value(&ev))>
+                    <option value="ollama">"ollama"</option>
+                    <option value="llama_cpp">"llama_cpp"</option>
+                </select>
+                <label for="model-name">"Model name"</label>
+                <input id="model-name" type="text" on:input=move |ev| set_model_name.set(event_target_value(&ev))/>
+                <button id="save-profile" on:click=move |_| {
+                    let id = profile_name.get();
+                    let kind = model_kind.get();
+                    let model = model_name.get();
+                    spawn_local(async move {
+                        match save_profile(&id, &id, &kind, &model).await {
+                            Ok(_) => set_saved.set(load_saved().await),
+                            Err(_) => set_run_error.set(String::from("The profile was not saved.")),
+                        }
+                    });
+                }>"Save"</button>
+                <label for="prompt">"Prompt"</label>
+                <input id="prompt" type="text" on:input=move |ev| set_prompt.set(event_target_value(&ev))/>
+                <button id="run-profile" on:click=move |_| {
+                    let id = profile_name.get();
+                    let prompt = prompt.get();
+                    spawn_local(async move {
+                        match run_profile(&id, &prompt).await {
+                            Ok(value) => {
+                                set_answer.set(value.as_string().unwrap_or_default());
+                                set_run_error.set(String::new());
+                            }
+                            Err(_) => set_run_error.set(String::from("The model did not answer.")),
+                        }
+                    });
+                }>"Run"</button>
+                <p id="answer">{move || answer.get()}</p>
+                <p id="run-error">{move || run_error.get()}</p>
             </section>
             <section id="profile-editor">
                 <h1>{screen.editor_label}</h1>
@@ -139,7 +190,33 @@ fn App() -> impl leptos::prelude::IntoView {
     }
 }
 
-/// Read-only fixture for this slice. It is not the product profile store.
+#[cfg(target_arch = "wasm32")]
+async fn load_saved() -> Vec<String> {
+    use bind::list_profiles;
+    let Ok(value) = list_profiles().await else {
+        return Vec::new();
+    };
+    let Some(text) = value.as_string() else {
+        return Vec::new();
+    };
+    let Ok(parsed) = js_sys::JSON::parse(&text) else {
+        return Vec::new();
+    };
+    let array = js_sys::Array::from(&parsed);
+    let mut names = Vec::new();
+    for item in array.iter() {
+        let Some(name) = js_sys::Reflect::get(&item, &wasm_bindgen::JsValue::from_str("name"))
+            .ok()
+            .and_then(|value| value.as_string())
+        else {
+            continue;
+        };
+        names.push(name);
+    }
+    names
+}
+
+/// Read-only fixture for the screen helper. The saved list comes from the shell.
 /// The shell owns the real adapter in the next slice.
 /// That adapter saves through the profile store.
 struct PageProfiles;
@@ -178,6 +255,12 @@ mod tests {
         assert!(source.contains("core"));
         assert!(source.contains("invoke"));
         assert!(source.contains("app_version"));
+        assert!(source.contains("list_profiles"));
+        assert!(source.contains("save_profile"));
+        assert!(source.contains("run_profile"));
+        assert!(!source.contains("listen-token"));
+        assert!(!source.contains("local-model"));
+        assert!(!source.contains("sha384"));
         let needle = format!("{}{}", "__TAURI", "_INTERNALS__");
         assert!(!source.contains(&needle));
         assert!(!source.contains("fetch("));

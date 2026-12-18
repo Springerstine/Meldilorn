@@ -2,6 +2,7 @@
 // `window.__TAURI__.core.invoke` is the public API when `withGlobalTauri` is true.
 // https://v2.tauri.app/reference/config/#withglobaltauri
 // https://v2.tauri.app/reference/javascript/api/namespacecore/
+// This file does not read a listener token, a cert pin, or the local endpoint file.
 
 use wasm_bindgen::prelude::*;
 
@@ -9,8 +10,45 @@ use wasm_bindgen::prelude::*;
 extern "C" {
     #[wasm_bindgen(js_namespace = ["__TAURI__", "core"], js_name = invoke, catch)]
     async fn invoke(cmd: &str) -> Result<JsValue, JsValue>;
+
+    #[wasm_bindgen(js_namespace = ["__TAURI__", "core"], js_name = invoke, catch)]
+    async fn invoke_args(cmd: &str, args: JsValue) -> Result<JsValue, JsValue>;
 }
 
 pub async fn app_version() -> Result<JsValue, JsValue> {
     invoke("app_version").await
+}
+
+pub async fn list_profiles() -> Result<JsValue, JsValue> {
+    invoke("list_profiles").await
+}
+
+pub async fn save_profile(
+    id: &str,
+    name: &str,
+    kind: &str,
+    model_name: &str,
+) -> Result<JsValue, JsValue> {
+    invoke_args(
+        "save_profile",
+        object(&[
+            ("id", id),
+            ("name", name),
+            ("kind", kind),
+            ("model_name", model_name),
+        ])?,
+    )
+    .await
+}
+
+pub async fn run_profile(id: &str, prompt: &str) -> Result<JsValue, JsValue> {
+    invoke_args("run_profile", object(&[("id", id), ("prompt", prompt)])?).await
+}
+
+fn object(pairs: &[(&str, &str)]) -> Result<JsValue, JsValue> {
+    let object = js_sys::Object::new();
+    for (key, value) in pairs {
+        js_sys::Reflect::set(&object, &JsValue::from_str(key), &JsValue::from_str(value))?;
+    }
+    Ok(object.into())
 }

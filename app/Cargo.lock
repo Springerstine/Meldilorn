@@ -2496,6 +2496,7 @@ dependencies = [
 name = "meldi-ui"
 version = "0.0.0"
 dependencies = [
+ "js-sys",
  "leptos",
  "meldi-core",
  "wasm-bindgen",

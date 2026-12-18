@@ -67,10 +67,13 @@ enum Json {
     Object(Vec<(String, Json)>),
 }
 
+const MAX_JSON_DEPTH: usize = 32;
+
 fn parse_json(text: &str) -> Result<Json, ()> {
     let mut parser = Parser {
         bytes: text.as_bytes(),
         index: 0,
+        depth: 0,
     };
     let value = parser.value()?;
     parser.skip();
@@ -83,6 +86,7 @@ fn parse_json(text: &str) -> Result<Json, ()> {
 struct Parser<'a> {
     bytes: &'a [u8],
     index: usize,
+    depth: usize,
 }
 
 impl Parser<'_> {
@@ -105,6 +109,13 @@ impl Parser<'_> {
     }
 
     fn array(&mut self) -> Result<Json, ()> {
+        self.enter()?;
+        let result = self.array_body();
+        self.depth -= 1;
+        result
+    }
+
+    fn array_body(&mut self) -> Result<Json, ()> {
         self.bump(b'[')?;
         let mut items = Vec::new();
         self.skip();
@@ -130,6 +141,13 @@ impl Parser<'_> {
     }
 
     fn object(&mut self) -> Result<Json, ()> {
+        self.enter()?;
+        let result = self.object_body();
+        self.depth -= 1;
+        result
+    }
+
+    fn object_body(&mut self) -> Result<Json, ()> {
         self.bump(b'{')?;
         let mut fields = Vec::new();
         self.skip();
@@ -182,16 +200,7 @@ impl Parser<'_> {
                         b'n' => out.push('\n'),
                         b'r' => out.push('\r'),
                         b't' => out.push('\t'),
-                        b'u' => {
-                            let mut hex = [0u8; 4];
-                            for slot in &mut hex {
-                                *slot = self.peek().ok_or(())?;
-                                self.index += 1;
-                            }
-                            let text = std::str::from_utf8(&hex).map_err(|_| ())?;
-                            let code = u32::from_str_radix(text, 16).map_err(|_| ())?;
-                            out.push(char::from_u32(code).ok_or(())?);
-                        }
+                        b'u' => out.push(self.unicode_char()?),
                         _ => return Err(()),
                     }
                 }
@@ -212,24 +221,93 @@ impl Parser<'_> {
         Err(())
     }
 
-    fn number(&mut self) -> Result<String, ()> {
-        let start = self.index;
+    fn enter(&mut self) -> Result<(), ()> {
+        if self.depth >= MAX_JSON_DEPTH {
+            return Err(());
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
+    fn unicode_char(&mut self) -> Result<char, ()> {
+        let unit = self.hex4()?;
+        if (0xDC00..=0xDFFF).contains(&unit) {
+            return Err(());
+        }
+        if (0xD800..=0xDBFF).contains(&unit) {
+            if self.peek() != Some(b'\\') {
+                return Err(());
+            }
+            self.index += 1;
+            if self.peek() != Some(b'u') {
+                return Err(());
+            }
+            self.index += 1;
+            let low = self.hex4()?;
+            if !(0xDC00..=0xDFFF).contains(&low) {
+                return Err(());
+            }
+            let code = 0x10000 + (((u32::from(unit) - 0xD800) << 10) | (u32::from(low) - 0xDC00));
+            char::from_u32(code).ok_or(())
+        } else {
+            char::from_u32(u32::from(unit)).ok_or(())
+        }
+    }
+
+    fn hex4(&mut self) -> Result<u16, ()> {
+        if self.index + 4 > self.bytes.len() {
+            return Err(());
+        }
+        let digits = &self.bytes[self.index..self.index + 4];
+        if !digits.iter().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(());
+        }
+        let text = std::str::from_utf8(digits).map_err(|_| ())?;
+        self.index += 4;
+        u16::from_str_radix(text, 16).map_err(|_| ())
+    }
+
+    fn number(&mut self) -> Result<(), ()> {
         if self.peek() == Some(b'-') {
             self.index += 1;
         }
-        let Some(first) = self.peek() else {
-            return Err(());
-        };
-        if !first.is_ascii_digit() {
-            return Err(());
+        match self.peek() {
+            Some(b'0') => {
+                self.index += 1;
+                if matches!(self.peek(), Some(b'0'..=b'9')) {
+                    return Err(());
+                }
+            }
+            Some(b'1'..=b'9') => {
+                self.index += 1;
+                while matches!(self.peek(), Some(b'0'..=b'9')) {
+                    self.index += 1;
+                }
+            }
+            _ => return Err(()),
         }
-        self.index += 1;
-        while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
+        if self.peek() == Some(b'.') {
             self.index += 1;
+            if !matches!(self.peek(), Some(b'0'..=b'9')) {
+                return Err(());
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.index += 1;
+            }
         }
-        Ok(std::str::from_utf8(&self.bytes[start..self.index])
-            .map_err(|_| ())?
-            .to_string())
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            self.index += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.index += 1;
+            }
+            if !matches!(self.peek(), Some(b'0'..=b'9')) {
+                return Err(());
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.index += 1;
+            }
+        }
+        Ok(())
     }
 
     fn literal(&mut self, text: &[u8]) -> Result<(), ()> {
@@ -278,7 +356,7 @@ fn utf8_width(byte: u8) -> Result<usize, ()> {
 
 #[cfg(test)]
 mod tests {
-    use super::read_answer_text;
+    use super::{parse_json, read_answer_text};
     use meldi_core::{ClientError, LocalKind};
 
     #[test]
@@ -292,6 +370,39 @@ mod tests {
         )
         .expect("llama");
         assert_eq!(llama, "ready");
+    }
+
+    #[test]
+    fn floats_exponents_and_surrogate_pairs_parse() {
+        let fraction = read_answer_text(LocalKind::Ollama, r#"{"response":"ready","n":1.5}"#)
+            .expect("fraction");
+        assert_eq!(fraction, "ready");
+        let exponent = read_answer_text(LocalKind::Ollama, r#"{"response":"ready","n":1.5e1}"#)
+            .expect("exponent");
+        assert_eq!(exponent, "ready");
+        let signed = read_answer_text(
+            LocalKind::LlamaCpp,
+            r#"{"choices":[{"message":{"content":"ready"},"n":1E-2}]}"#,
+        )
+        .expect("signed");
+        assert_eq!(signed, "ready");
+        let smile =
+            read_answer_text(LocalKind::Ollama, r#"{"response":"\uD83D\uDE00"}"#).expect("pair");
+        assert_eq!(smile, "\u{1F600}");
+        assert_eq!(
+            read_answer_text(LocalKind::Ollama, r#"{"response":"\uDE00"}"#),
+            Err(ClientError::BadAnswer)
+        );
+    }
+
+    #[test]
+    fn a_deep_document_is_rejected() {
+        let mut ok = vec![b'['; 32];
+        ok.extend(std::iter::repeat_n(b']', 32));
+        assert!(parse_json(std::str::from_utf8(&ok).expect("utf8")).is_ok());
+        let mut over = vec![b'['; 33];
+        over.extend(std::iter::repeat_n(b']', 33));
+        assert!(parse_json(std::str::from_utf8(&over).expect("utf8")).is_err());
     }
 
     #[test]

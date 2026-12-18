@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use crate::private_file;
 
 const FILE_NAME: &str = "local-model.json";
+const CONFIG_CAP: usize = 8 * 1024;
 
 /// Default ports the owner allows.
 pub const DEFAULT_PORTS: [u16; 2] = [11434, 8080];
@@ -44,17 +45,34 @@ impl LocalEndpointConfig {
         let path = Self::path(owner_dir);
         let parent = path.parent().ok_or(EndpointError::Io)?;
         private_file::ensure_private_dir(parent).map_err(|_| EndpointError::Io)?;
-        let mut file = private_file::open_private_read(&path).map_err(|_| EndpointError::Io)?;
-        let mut text = String::new();
-        file.read_to_string(&mut text)
-            .map_err(|_| EndpointError::Io)?;
+        let text = read_capped(&path)?;
         let url = parse_file(&text).ok_or(EndpointError::Url)?;
         Self::parse(&url, &DEFAULT_PORTS)
     }
 
+    /// Read with a caller port list. Product code uses `open`.
+    /// A test may pass one ephemeral port. The default list stays 11434 and 8080.
+    pub fn open_with_ports(owner_dir: &Path, ports: &[u16]) -> Result<Self, EndpointError> {
+        let path = Self::path(owner_dir);
+        let parent = path.parent().ok_or(EndpointError::Io)?;
+        private_file::ensure_private_dir(parent).map_err(|_| EndpointError::Io)?;
+        let text = read_capped(&path)?;
+        let url = parse_file(&text).ok_or(EndpointError::Url)?;
+        Self::parse(&url, ports)
+    }
+
     /// Write the owner file. Profile import does not call this function.
     pub fn write(owner_dir: &Path, url: &str) -> Result<Self, EndpointError> {
-        let checked = Self::parse(url, &DEFAULT_PORTS)?;
+        Self::write_with_ports(owner_dir, url, &DEFAULT_PORTS)
+    }
+
+    /// Write with a caller port list. Product code uses `write`.
+    pub fn write_with_ports(
+        owner_dir: &Path,
+        url: &str,
+        ports: &[u16],
+    ) -> Result<Self, EndpointError> {
+        let checked = Self::parse(url, ports)?;
         let path = Self::path(owner_dir);
         let parent = path.parent().ok_or(EndpointError::Io)?;
         private_file::ensure_private_dir(parent).map_err(|_| EndpointError::Io)?;
@@ -97,6 +115,25 @@ impl LocalEndpointConfig {
         };
         Ok(Self { url: stored, port })
     }
+}
+
+fn read_capped(path: &Path) -> Result<String, EndpointError> {
+    let mut file = private_file::open_private_read(path).map_err(|_| EndpointError::Io)?;
+    let mut buf = [0u8; CONFIG_CAP + 1];
+    let mut filled = 0;
+    while filled < buf.len() {
+        match file.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return Err(EndpointError::Io),
+        }
+    }
+    if filled > CONFIG_CAP {
+        return Err(EndpointError::Io);
+    }
+    let text = std::str::from_utf8(&buf[..filled]).map_err(|_| EndpointError::Url)?;
+    Ok(text.to_string())
 }
 
 fn parse_file(text: &str) -> Option<String> {
@@ -184,6 +221,21 @@ mod tests {
         }
         meldi_core::import_profile(&bytes, &[2u8; 16], &[], &mut Rec).expect("import");
         assert!(!LocalEndpointConfig::path(&root).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_long_config_file_is_rejected() {
+        let root = scratch();
+        LocalEndpointConfig::write(&root, "http://127.0.0.1:11434/").expect("write");
+        let path = LocalEndpointConfig::path(&root);
+        let mut big = std::fs::read(&path).expect("read");
+        big.extend(std::iter::repeat_n(b' ', 9000));
+        std::fs::write(&path, big).expect("grow");
+        let mut perms = std::fs::metadata(&path).expect("meta").permissions();
+        perms.set_mode(0o600);
+        std::fs::set_permissions(&path, perms).expect("mode");
+        assert!(LocalEndpointConfig::open(&root).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

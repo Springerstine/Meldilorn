@@ -6,7 +6,12 @@ fn main() {
     println!("cargo:rerun-if-changed=../dist");
     #[cfg(feature = "shell")]
     {
-        let manifest = tauri_build::AppManifest::new().commands(&["app_version"]);
+        let manifest = tauri_build::AppManifest::new().commands(&[
+            "app_version",
+            "list_profiles",
+            "save_profile",
+            "run_profile",
+        ]);
         let attrs = tauri_build::Attributes::new().app_manifest(manifest);
         if let Err(error) = tauri_build::try_build(attrs) {
             println!("{error:#}");
