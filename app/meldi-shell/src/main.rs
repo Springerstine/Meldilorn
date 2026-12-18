@@ -2,6 +2,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(any(test, feature = "shell"))]
+mod demo;
+
 #[cfg_attr(feature = "shell", tauri::command)]
 fn app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
@@ -56,11 +59,66 @@ fn fail_startup(err: &meldi_core::StageError) -> ! {
 }
 
 #[cfg(feature = "shell")]
+#[tauri::command]
+fn list_profiles(state: tauri::State<'_, demo::Demo>) -> Result<String, String> {
+    demo::list_profiles(state.owner_dir())
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn save_profile(
+    state: tauri::State<'_, demo::Demo>,
+    id: String,
+    name: String,
+    kind: String,
+    model_name: String,
+) -> Result<(), String> {
+    demo::save_profile(state.owner_dir(), &id, &name, &kind, &model_name)
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn run_profile(
+    state: tauri::State<'_, demo::Demo>,
+    id: String,
+    prompt: String,
+) -> Result<String, String> {
+    demo::run_profile(state.owner_dir(), &id, &prompt)
+}
+
+#[cfg(feature = "shell")]
 fn run_shell() {
-    tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![app_version])
-        .run(tauri::generate_context!())
+    let dir = match meldi_core::owner_data_dir() {
+        Ok(dir) => dir,
+        Err(_) => {
+            eprintln!("meldi: the data directory was not found");
+            std::process::exit(1);
+        }
+    };
+    let demo = match demo::Demo::start_at(&dir) {
+        Ok(demo) => demo,
+        Err(err) => {
+            eprintln!("meldi: {err}");
+            std::process::exit(1);
+        }
+    };
+    let app = tauri::Builder::default()
+        .manage(demo)
+        .invoke_handler(tauri::generate_handler![
+            app_version,
+            list_profiles,
+            save_profile,
+            run_profile
+        ])
+        .build(tauri::generate_context!())
         .expect("meldi-shell failed");
+    app.run(|app, event| {
+        if let tauri::RunEvent::Exit = event {
+            if let Some(demo) = app.try_state::<demo::Demo>() {
+                demo.shutdown();
+            }
+        }
+    });
 }
 
 #[cfg(test)]
@@ -112,11 +170,22 @@ mod tests {
     }
 
     #[test]
-    fn capabilities_allow_only_the_version_command() {
+    fn capabilities_name_each_command() {
         let caps = include_str!("../capabilities/default.json");
         let build = include_str!("../build.rs");
-        assert!(caps.contains("allow-app-version"));
-        assert!(build.contains("commands(&[\"app_version\"])"));
+        for name in [
+            "allow-app-version",
+            "allow-list-profiles",
+            "allow-save-profile",
+            "allow-run-profile",
+        ] {
+            assert!(caps.contains(name), "{name}");
+        }
+        assert!(build.contains("\"app_version\""));
+        assert!(build.contains("\"list_profiles\""));
+        assert!(build.contains("\"save_profile\""));
+        assert!(build.contains("\"run_profile\""));
+        assert!(!build.contains('*'));
         assert!(!build.contains("not_allowed"));
         assert!(!caps.contains("core:default"));
         assert!(!caps.contains("shell:"));
@@ -126,12 +195,15 @@ mod tests {
     }
 
     #[test]
-    fn product_handler_lists_app_version_only() {
+    fn product_handler_lists_the_demo_commands() {
         let source = include_str!("main.rs");
-        let start = source.find("fn run_shell()").expect("run_shell");
-        let end = source[start..].find("\n}").expect("run_shell end") + start;
-        let body = &source[start..=end];
-        assert!(body.contains("generate_handler![app_version]"));
+        let start = source.find("generate_handler!").expect("handler");
+        let end = source[start..].find("])").expect("handler end") + start;
+        let body = &source[start..end];
+        assert!(body.contains("app_version"));
+        assert!(body.contains("list_profiles"));
+        assert!(body.contains("save_profile"));
+        assert!(body.contains("run_profile"));
         assert!(!body.contains("not_allowed"));
         let cargo = include_str!("../Cargo.toml");
         let shell = cargo

@@ -1,6 +1,11 @@
 {
   "identifier": "default",
-  "description": "The main window may call app_version. No other command.",
+  "description": "The main window may call app_version, list_profiles, save_profile, and run_profile. No other command.",
   "windows": ["main"],
-  "permissions": ["allow-app-version"]
+  "permissions": [
+    "allow-app-version",
+    "allow-list-profiles",
+    "allow-save-profile",
+    "allow-run-profile"
+  ]
 }

@@ -113,6 +113,10 @@ pub(crate) fn nofollow_flag() -> i32 {
     O_NOFOLLOW
 }
 
+pub(crate) fn nofollow_nonblock_flags() -> i32 {
+    O_NOFOLLOW | O_NONBLOCK
+}
+
 pub(crate) fn try_lock_file(path: &Path) -> io::Result<Option<File>> {
     let mut options = OpenOptions::new();
     options.read(true).write(true);

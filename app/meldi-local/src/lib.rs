@@ -17,7 +17,7 @@ mod trust;
 
 pub use answer::read_answer_text;
 
-pub use listen::{request_health, ListenError, LoopbackListener};
+pub use listen::{health_is_pq, request_health, ListenError, LoopbackListener};
 
 pub use trust::{AwsLcSigner, AwsLcVerifier, TrustParts, TrustPaths};
 

@@ -162,6 +162,14 @@ pub struct LoopbackListener {
     inner: Arc<Inner>,
 }
 
+impl Clone for LoopbackListener {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+}
+
 impl Drop for LoopbackListener {
     fn drop(&mut self) {
         self.inner.stop.store(true, Ordering::SeqCst);
@@ -242,6 +250,11 @@ impl LoopbackListener {
 
     pub fn pin_hex(&self) -> &str {
         &self.inner.pin_hex
+    }
+
+    /// The bearer token stays in this process. The page does not receive it.
+    pub fn bearer_hex(&self) -> String {
+        String::from_utf8_lossy(&self.inner.token.hex).into_owned()
     }
 
     #[cfg(test)]
@@ -511,11 +524,29 @@ fn bad_cert() -> rustls::Error {
     rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding)
 }
 
+/// `Ok(true)` means `/health` returned 200 on TLS 1.3 with `X25519MLKEM768`.
+pub fn health_is_pq(port: u16, token_hex: &str, pin_hex: &str) -> Result<bool, ListenError> {
+    let got = exchange(
+        port,
+        pin_hex,
+        &health_request(port, token_hex),
+        local_provider(),
+        &rustls::version::TLS13,
+    )?;
+    Ok(got.status == 200
+        && got.suite == rustls::CipherSuite::TLS13_AES_256_GCM_SHA384
+        && got.group == rustls::NamedGroup::X25519MLKEM768)
+}
+
+fn health_request(port: u16, token_hex: &str) -> String {
+    format!(
+        "GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token_hex}\r\nConnection: close\r\n\r\n"
+    )
+}
+
 /// Send one pinned `GET /health`. A pin mismatch fails closed.
 pub fn request_health(port: u16, token_hex: &str, pin_hex: &str) -> Result<u16, ListenError> {
-    let request = format!(
-        "GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token_hex}\r\nConnection: close\r\n\r\n"
-    );
+    let request = health_request(port, token_hex);
     exchange(
         port,
         pin_hex,
