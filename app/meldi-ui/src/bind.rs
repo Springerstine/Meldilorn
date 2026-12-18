@@ -28,6 +28,7 @@ pub async fn save_profile(
     name: &str,
     kind: &str,
     model_name: &str,
+    loop_depth: &str,
 ) -> Result<JsValue, JsValue> {
     invoke_args(
         "save_profile",
@@ -36,6 +37,7 @@ pub async fn save_profile(
             ("name", name),
             ("kind", kind),
             ("model_name", model_name),
+            ("loop_depth", loop_depth),
         ])?,
     )
     .await

@@ -46,6 +46,89 @@ impl LoopDepth {
     pub fn get(self) -> u8 {
         self.0
     }
+
+    /// Empty text is the runtime default. A whole number from 1 to 8 is a depth.
+    /// Any other text is refused. This function does not clamp.
+    pub fn parse_field(text: &str) -> Result<Option<Self>, &'static str> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let digits = text.bytes().all(|byte| byte.is_ascii_digit());
+        let canonical = digits && !(text.len() > 1 && text.starts_with('0'));
+        if !canonical {
+            return Err(LOOP_FIELD_ERROR);
+        }
+        let Ok(value) = text.parse::<u8>() else {
+            return Err(LOOP_FIELD_ERROR);
+        };
+        match Self::new(value) {
+            Some(depth) => Ok(Some(depth)),
+            None => Err(LOOP_FIELD_ERROR),
+        }
+    }
+}
+
+const LOOP_FIELD_ERROR: &str = "Enter a whole number from 1 to 8, or leave the field empty.";
+
+/// The page shows this pair after a successful run.
+pub fn encode_run_view(text: &str, status: &str) -> String {
+    let mut out = String::from("{\"text\":");
+    push_json_string(&mut out, text);
+    out.push_str(",\"loop_depth_status\":");
+    push_json_string(&mut out, status);
+    out.push('}');
+    out
+}
+
+/// Read the text and the status from `encode_run_view`.
+pub fn decode_run_view(raw: &str) -> Option<(String, String)> {
+    let rest = raw.strip_prefix("{\"text\":")?;
+    let (text, rest) = read_json_string(rest)?;
+    let rest = rest.strip_prefix(",\"loop_depth_status\":")?;
+    let (status, rest) = read_json_string(rest)?;
+    if rest == "}" {
+        Some((text, status))
+    } else {
+        None
+    }
+}
+
+fn push_json_string(out: &mut String, text: &str) {
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            control if control.is_control() => {}
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+}
+
+fn read_json_string(raw: &str) -> Option<(String, &str)> {
+    let raw = raw.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => {
+                let used = raw.len() - chars.as_str().len();
+                return Some((out, &raw[used..]));
+            }
+            '\\' => match chars.next()? {
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                'n' => out.push('\n'),
+                _ => return None,
+            },
+            control if control.is_control() => return None,
+            other => out.push(other),
+        }
+    }
+    None
 }
 
 /// What the adapter did with the requested loop depth.
@@ -237,6 +320,20 @@ mod tests {
         assert!(LoopDepth::new(9).is_none());
         assert_eq!(LoopDepth::MIN, 1);
         assert_eq!(LoopDepth::MAX, 8);
+        assert_eq!(LoopDepth::parse_field("").unwrap(), None);
+        assert_eq!(LoopDepth::parse_field("   ").unwrap(), None);
+        assert_eq!(LoopDepth::parse_field("1").unwrap().unwrap().get(), 1);
+        assert_eq!(LoopDepth::parse_field("8").unwrap().unwrap().get(), 8);
+        assert!(LoopDepth::parse_field("0").is_err());
+        assert!(LoopDepth::parse_field("9").is_err());
+        assert!(LoopDepth::parse_field("4.0").is_err());
+        assert!(LoopDepth::parse_field("04").is_err());
+        assert!(LoopDepth::parse_field("no").is_err());
+        let view = super::encode_run_view("say \"hi\"", "runtime-default");
+        assert_eq!(
+            super::decode_run_view(&view).unwrap(),
+            ("say \"hi\"".to_string(), "runtime-default".to_string())
+        );
     }
 
     struct DepthAdapter;

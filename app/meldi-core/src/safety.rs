@@ -63,6 +63,7 @@ pub enum LoopDepthAudit {
     RuntimeDefault,
     Applied,
     Unsupported,
+    Failed,
 }
 
 /// Counts for one model-run row. The note holds no prompt text and no answer text.
@@ -80,6 +81,7 @@ impl LoopDepthAudit {
             Self::RuntimeDefault => "runtime-default",
             Self::Applied => "applied",
             Self::Unsupported => "unsupported",
+            Self::Failed => "failed",
         }
     }
 
