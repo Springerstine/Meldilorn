@@ -38,6 +38,9 @@ const MAX_HEADERS: usize = 32;
 const MAX_BODY: u64 = 64 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const IO_BUDGET: Duration = Duration::from_secs(5);
+
+#[cfg(test)]
+static FAIL_SERVER_CONFIG: AtomicBool = AtomicBool::new(false);
 const ACCEPT_POLL: Duration = Duration::from_millis(20);
 
 const LABEL_BIND: &str = "listen-deny-bind";
@@ -152,7 +155,8 @@ struct Inner {
 /// One loopback TLS listener.
 /// `serve_one` borrows this value. Drop does not run during that call.
 /// When Drop runs, it sets the stop flag.
-/// It deletes `listen-token` and `listen-cert.sha384`.
+/// `stop` and Drop each delete `listen-token` and `listen-cert.sha384`.
+/// `stop` has no audit handle. The unlink is the stop record.
 /// The listen socket closes when the last owner of the value drops. That releases the port.
 pub struct LoopbackListener {
     inner: Arc<Inner>,
@@ -196,7 +200,13 @@ impl LoopbackListener {
             let _ = std::fs::remove_file(owner_dir.join("listen-token"));
             return Err(ListenError::Io);
         }
-        let config = server_config(&cert).map_err(|_| ListenError::Cert)?;
+        let config = match server_config(&cert) {
+            Ok(config) => config,
+            Err(_) => {
+                unlink_listen_files(owner_dir);
+                return Err(ListenError::Cert);
+            }
+        };
         let listener = match TcpListener::bind(address) {
             Ok(listener) => listener,
             Err(_) => {
@@ -243,8 +253,11 @@ impl LoopbackListener {
     }
 
     /// Unblock `serve_one` while it waits in accept.
+    /// This call deletes `listen-token` and `listen-cert.sha384`.
+    /// Drop deletes the same two files again.
     pub fn stop(&self) {
         self.inner.stop.store(true, Ordering::SeqCst);
+        unlink_listen_files(&self.inner.dir);
     }
 
     pub fn serve_one(&self, owner_id: &str, audit: &mut dyn AuditPort) -> Result<(), ListenError> {
@@ -389,7 +402,16 @@ fn handle_stream(
     write_status(&mut tls_stream, decision.code, decision.body, deadline)
 }
 
+fn unlink_listen_files(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join("listen-token"));
+    let _ = std::fs::remove_file(dir.join("listen-cert.sha384"));
+}
+
 fn server_config(cert: &LoopbackCert) -> Result<ServerConfig, rustls::Error> {
+    #[cfg(test)]
+    if FAIL_SERVER_CONFIG.swap(false, Ordering::SeqCst) {
+        return Err(rustls::Error::General("test config".into()));
+    }
     let der = CertificateDer::from(cert.der().to_vec());
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.pkcs8().to_vec()));
     let mut config = ServerConfig::builder_with_provider(Arc::new(local_provider()))
@@ -960,7 +982,10 @@ fn hex_bytes(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{admits_connection, bind_address, peer_allowed, request_health, ListenError};
+    use super::{
+        admits_connection, bind_address, peer_allowed, request_health, ListenError,
+        FAIL_SERVER_CONFIG,
+    };
     use crate::listen::LoopbackListener;
     use meldi_core::{AuditError, AuditPort, AuditRow};
     use std::fs;
@@ -1272,6 +1297,29 @@ mod tests {
         server.join().expect("join").expect("serve");
         let saved = rows.lock().map(|rows| rows.clone()).unwrap_or_default();
         assert!(saved.iter().any(|row| row.action() == "listen-deny-auth"));
+        let _ = fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn stop_and_a_config_error_unlink_the_files() {
+        let path = dir();
+        let mut audit = MemAudit {
+            rows: Arc::new(Mutex::new(Vec::new())),
+            fail: false,
+        };
+        let listener = start(&path, &mut audit);
+        assert!(path.join("listen-token").is_file());
+        assert!(path.join("listen-cert.sha384").is_file());
+        listener.stop();
+        assert!(!path.join("listen-token").exists());
+        assert!(!path.join("listen-cert.sha384").exists());
+        drop(listener);
+        FAIL_SERVER_CONFIG.store(true, Ordering::SeqCst);
+        let error = LoopbackListener::start(&path, 11434, "local-owner", &mut audit);
+        assert_eq!(error.err(), Some(ListenError::Cert));
+        assert!(!path.join("listen-token").exists());
+        assert!(!path.join("listen-cert.sha384").exists());
+        assert!(!FAIL_SERVER_CONFIG.load(Ordering::SeqCst));
         let _ = fs::remove_dir_all(&path);
     }
 

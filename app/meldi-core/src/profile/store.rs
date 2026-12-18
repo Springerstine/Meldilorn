@@ -86,6 +86,48 @@ impl ProfileStore {
         self.write_new_profile(&profile, to, None)
     }
 
+    pub fn list(&self) -> Result<Vec<crate::ui::ProfileSummary>, StoreError> {
+        let mut ids = Vec::new();
+        for entry in fs::read_dir(&self.root).map_err(|_| StoreError::Io)? {
+            let entry = entry.map_err(|_| StoreError::Io)?;
+            let Some(id) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if !valid_profile_id(&id) {
+                continue;
+            }
+            let dir = self.root.join(&id);
+            match fs::symlink_metadata(&dir).map_err(|_| StoreError::Io)? {
+                meta if meta.file_type().is_symlink() => return Err(StoreError::Io),
+                meta if meta.is_dir() => {}
+                _ => continue,
+            }
+            match self.latest_id(&id) {
+                Ok(_) => ids.push(id),
+                Err(StoreError::UnknownProfile) => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        ids.sort();
+        let mut rows = Vec::with_capacity(ids.len());
+        for id in ids {
+            let version = self.latest_id(&id)?;
+            let profile = self.profile_at(&id, version)?;
+            rows.push(crate::ui::ProfileSummary {
+                id: profile.id().to_string(),
+                name: profile.name().to_string(),
+                model: profile.model().cloned(),
+                version,
+            });
+        }
+        Ok(rows)
+    }
+
+    pub fn latest(&self, id: &str) -> Result<Version, StoreError> {
+        let version = self.latest_id(id)?;
+        self.read_version(id, version)
+    }
+
     pub fn history(&self, id: &str) -> Result<Vec<Version>, StoreError> {
         self.require_id(id)?;
         let ids = version_ids(&self.profile_dir(id)?)?;
@@ -165,6 +207,7 @@ impl ProfileStore {
             profile.owner_id(),
             profile.name(),
             profile.tools().to_vec(),
+            profile.model().cloned(),
         )
         .map_err(|_| StoreError::BadId)?;
         let bytes = self

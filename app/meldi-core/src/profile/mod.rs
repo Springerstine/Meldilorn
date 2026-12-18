@@ -12,6 +12,8 @@ mod templates;
 use std::fmt;
 use std::path::{Component, Path};
 
+use crate::model::ModelRef;
+
 pub use bundle::{
     check_pin, export_profile, import_profile, pin_module, BundleError, ImportedProfile, ModulePin,
 };
@@ -30,6 +32,7 @@ pub struct Profile {
     owner_id: String,
     name: String,
     tools: Vec<String>,
+    model: Option<ModelRef>,
 }
 
 impl Profile {
@@ -39,7 +42,17 @@ impl Profile {
         name: &str,
         tools: Vec<String>,
     ) -> Result<Self, StoreError> {
-        Self::from_parts(id, owner_id, name, tools)
+        Self::new_with_model(id, owner_id, name, tools, None)
+    }
+
+    pub fn new_with_model(
+        id: &str,
+        owner_id: &str,
+        name: &str,
+        tools: Vec<String>,
+        model: Option<ModelRef>,
+    ) -> Result<Self, StoreError> {
+        Self::from_parts(id, owner_id, name, tools, model)
     }
 
     pub(crate) fn from_parts(
@@ -47,15 +60,23 @@ impl Profile {
         owner_id: &str,
         name: &str,
         tools: Vec<String>,
+        model: Option<ModelRef>,
     ) -> Result<Self, StoreError> {
         if !valid_profile_id(id) {
             return Err(StoreError::BadId);
         }
+        let model = match model {
+            None => None,
+            Some(model) => {
+                Some(ModelRef::new(model.kind, &model.name).ok_or(StoreError::BadModel)?)
+            }
+        };
         Ok(Self {
             id: id.to_string(),
             owner_id: owner_id.to_string(),
             name: name.to_string(),
             tools,
+            model,
         })
     }
 
@@ -73,6 +94,10 @@ impl Profile {
 
     pub fn tools(&self) -> &[String] {
         &self.tools
+    }
+
+    pub fn model(&self) -> Option<&ModelRef> {
+        self.model.as_ref()
     }
 }
 
@@ -105,6 +130,7 @@ pub enum StoreError {
     SameId,
     ProfileExists,
     IdsExhausted,
+    BadModel,
 }
 
 impl fmt::Display for StoreError {
@@ -119,6 +145,7 @@ impl fmt::Display for StoreError {
             Self::SameId => "the copy uses the same profile id",
             Self::ProfileExists => "the profile id is already in the store",
             Self::IdsExhausted => "the version counter cannot advance",
+            Self::BadModel => "the model name is not allowed",
         };
         formatter.write_str(text)
     }

@@ -77,10 +77,14 @@ mod tests {
                 ProfileSummary {
                     id: "home".to_string(),
                     name: "Home".to_string(),
+                    model: None,
+                    version: 0,
                 },
                 ProfileSummary {
                     id: "notes".to_string(),
                     name: "Notes".to_string(),
+                    model: None,
+                    version: 0,
                 },
             ]
         }

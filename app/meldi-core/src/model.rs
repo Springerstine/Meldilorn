@@ -10,6 +10,53 @@ pub enum LocalKind {
     LlamaCpp,
 }
 
+impl LocalKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ollama => "ollama",
+            Self::LlamaCpp => "llama_cpp",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "ollama" => Some(Self::Ollama),
+            "llama_cpp" => Some(Self::LlamaCpp),
+            _ => None,
+        }
+    }
+}
+
+/// A logical model name. The loopback URL is not stored here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelRef {
+    pub kind: LocalKind,
+    pub name: String,
+}
+
+impl ModelRef {
+    pub fn new(kind: LocalKind, name: &str) -> Option<Self> {
+        if !model_name_ok(name) {
+            return None;
+        }
+        Some(Self {
+            kind,
+            name: name.to_string(),
+        })
+    }
+}
+
+/// ASCII name, 1 to 128 bytes. `..` is rejected.
+pub fn model_name_ok(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 128
+        && !name.contains("..")
+        && bytes.iter().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'/' | b'-')
+        })
+}
+
 /// One local call. `fallback_model` is set only when the profile names one.
 /// Debug output redacts the model names and the prompt.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,6 +105,7 @@ pub enum ClientError {
     BodyLimit,
     TlsRootsMissing,
     TlsRootsInvalid,
+    BadAnswer,
     TimeoutBound,
 }
 
@@ -71,7 +119,8 @@ impl std::fmt::Display for ClientError {
             ClientError::BodyLimit => f.write_str("the body cap is above 16 MiB"),
             ClientError::TlsRootsMissing => f.write_str("tls roots are not configured"),
             ClientError::TlsRootsInvalid => f.write_str("the tls root is not a certificate"),
-            ClientError::TimeoutBound => f.write_str("the timeout is outside the 2 second budget"),
+            ClientError::BadAnswer => f.write_str("the model answer is missing"),
+            ClientError::TimeoutBound => f.write_str("the timeout is outside the 60 second budget"),
         }
     }
 }

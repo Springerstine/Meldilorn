@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::codec::{ProfileCodec, StrictJson};
 use super::{save_conflict_labels, Profile, ProfileStore, SaveChoice, StoreError};
+use crate::model::{LocalKind, ModelRef};
 
 fn err_only<T, E>(result: Result<T, E>, label: &str) -> E {
     match result {
@@ -557,6 +558,61 @@ fn codec_rejects_an_unknown_profile_key() {
 }
 
 #[test]
+fn a_valid_model_round_trips_and_a_bad_model_fails() {
+    let codec = StrictJson;
+    let model = ModelRef::new(LocalKind::Ollama, "llama3.1:8b").expect("name");
+    let profile = Profile::new_with_model(
+        "p",
+        "owner",
+        "work",
+        vec!["planner".to_string()],
+        Some(model.clone()),
+    )
+    .expect("profile");
+    let bytes = codec.encode_profile(&profile).expect("encode");
+    let back = codec.decode_profile(&bytes).expect("decode");
+    assert_eq!(back.model(), Some(&model));
+    let text = std::str::from_utf8(&bytes).expect("utf8");
+    assert!(text.contains("\"kind\":\"ollama\""));
+    assert!(!text.contains("127.0.0.1"));
+    let bad = br#"{"schema_version":0,"profile_id":"p","owner_id":"o","name":"n","modules":{"tools":[],"model":{"kind":"ollama","name":"a..b"}}}"#;
+    assert!(codec.decode_profile(bad).is_err());
+    let blank = br#"{"schema_version":0,"profile_id":"p","owner_id":"o","name":"n","modules":{"tools":[],"model":{"kind":"llama_cpp","name":" "}}}"#;
+    assert!(codec.decode_profile(blank).is_err());
+    let kind = br#"{"schema_version":0,"profile_id":"p","owner_id":"o","name":"n","modules":{"tools":[],"model":{"kind":"remote","name":"ok"}}}"#;
+    assert!(codec.decode_profile(kind).is_err());
+    assert!(ModelRef::new(LocalKind::LlamaCpp, "has\u{200E}bidi").is_none());
+    let bad_name = Profile::new_with_model(
+        "p",
+        "owner",
+        "work",
+        Vec::new(),
+        Some(ModelRef {
+            kind: LocalKind::Ollama,
+            name: "..".to_string(),
+        }),
+    );
+    assert!(matches!(bad_name, Err(StoreError::BadModel)));
+}
+
+#[test]
+fn the_store_lists_the_latest_profile() {
+    let mut scratch = Scratch::new();
+    let model = ModelRef::new(LocalKind::LlamaCpp, "local/model").expect("name");
+    let profile = Profile::new_with_model("home", "owner", "Home", Vec::new(), Some(model.clone()))
+        .expect("profile");
+    scratch.store.save(&profile, None, None).expect("save");
+    let listed = scratch.store.list().expect("list");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, "home");
+    assert_eq!(listed[0].name, "Home");
+    assert_eq!(listed[0].model.as_ref(), Some(&model));
+    assert_eq!(listed[0].version, 1);
+    let latest = scratch.store.latest("home").expect("latest");
+    assert_eq!(latest.id(), 1);
+}
+
+#[test]
 fn codec_rejects_a_schema_version_other_than_zero() {
     let codec = StrictJson;
     let bytes = br#"{"schema_version":1,"profile_id":"p","owner_id":"o","name":"n","modules":{"tools":[]}}"#;
@@ -573,6 +629,7 @@ fn codec_round_trips_a_profile() {
     assert_eq!(back.owner_id(), profile.owner_id());
     assert_eq!(back.name(), profile.name());
     assert_eq!(back.tools(), profile.tools());
+    assert!(back.model().is_none());
     assert_eq!(
         bytes,
         br#"{"schema_version":0,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["planner"]}}"#
