@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+#![forbid(unsafe_code)]
+
 //! Local Laya spike runner. Pass a directory that already holds the pinned files.
 
 use std::env;

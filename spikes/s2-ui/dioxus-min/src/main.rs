@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+#![forbid(unsafe_code)]
+
 use spike_s2_screen::{status_line, title};
 
 #[cfg(not(any(feature = "web", feature = "desktop")))]

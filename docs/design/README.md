@@ -19,6 +19,7 @@ A design note marked PROPOSED is not a decision. Do not build the product agains
 | `data-and-memory.md` | Dev Data | Where do memory and records live? | ADR-0002, ADR-0006, ADR-0011, Q5, Q7 |
 | `deployment.md` | Dev Networking | Where does the harness run, and what does it need? | ADR-0003, ADR-0007, ADR-0008, ADR-0009, ADR-0014, November Q3, Q8, Q11, Q17, Q20, phase 3 Q1 |
 | `phase3-build-plan.md` | Dev Architect | In which order does the product build proceed? | PRD v0.1, ADR-0001 to ADR-0017, `../follow-ups.md` |
+| `trademark-knockout.md` | Dev Architect | What did the Phase 3 Q2 name search find? | Phase 3 Q2. Team search only. It is not legal advice. |
 | `spikes/s2b-results.md` | Dev Design | What did the graph and diff spike measure? | ADR-0007, ADR-0010, Q23 |
 | `spikes/s3-results.md` | Dev Security | What did the sandbox spike record? | ADR-0008, ADR-0016, PRD section 7 S3 |
 | `harness-comparison-spike.md` | Dev AI Harness | How do harness variants compare on one local model? | ADR-0017, PRD R-NFR-3, phase 3 Q26. PROPOSED. Not built. |

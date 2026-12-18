@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+#![forbid(unsafe_code)]
+
 //! Spike S3 sandbox sketch.
 //! The core checks a grant before it calls `SandboxPort`.
 //! Wasmtime, Podman, and Docker use one manifest.

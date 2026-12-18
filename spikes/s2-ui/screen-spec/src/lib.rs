@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+#![forbid(unsafe_code)]
+
 //! The two spike apps render these strings. Change them in one place.
 
 pub fn title() -> &'static str {

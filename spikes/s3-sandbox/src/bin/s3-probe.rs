@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+#![forbid(unsafe_code)]
+
 //! Native probe for the Podman and Docker tiers.
 //! The container runtime is the fence. This process is the module.
 

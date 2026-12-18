@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+#![forbid(unsafe_code)]
+
 //! Wasmtime guest for spike S3. Stdio carries one JSON-RPC request.
 
 mod probe_body;
