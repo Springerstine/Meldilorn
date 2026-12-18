@@ -43,6 +43,7 @@ These docs say what the harness must do and how we will build it. Humans and AI 
 | `decisions/0019-private-staging-copy.md` | ADR: private staging copy | Dev Security | Dev Architect, Dev Networking | ACCEPTED 2026-12-10 (Option A with D, fail closed) |
 | `decisions/0020-adapter-crates.md` | ADR: adapter crates for the model client and the file store | Dev Architect | Dev Security, Dev Design | ACCEPTED 2026-12-11 (Option B). Zachary approved Option B on 2026-12-11 at 08:53 CT. The approval is an owner chat decision. |
 | `decisions/0021-trust-verifier.md` | ADR: built-in trust verifier | Dev Security | Dev Architect, Dev Networking | ACCEPTED 2026-12-11 (Option A). Zachary approved Option A on 2026-12-11 at 11:21 CT. |
+| `decisions/0022-looped-transformer-runtime.md` | ADR: looped transformer runtime | Dev AI Harness | Dev Architect, Dev Security | ACCEPTED 2026-12-18 (Option A). Zachary Springer selected Option A on 2026-12-18 at 6:25 AM CT. |
 | `design/README.md` | Design doc index | Dev Architect | All | Draft |
 | `design/rfc-template.md` | RFC template for design docs | Dev Architect | All | Template |
 | `design/c4-context-and-containers.md` | C4 level 1 and 2 diagrams | Dev Architect | All | Draft |

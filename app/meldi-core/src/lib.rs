@@ -43,7 +43,10 @@ pub use contract::{ModuleContract, PermissionManifest, ACCEPTED_MAJOR, MODULE_TY
 pub use grant::{Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest, OpenedGrant};
 pub use hold::{HoldError, PathHold, PathHoldPlan, SandboxTier};
 pub use memory::{MemoryError, MemoryMode, MemoryPort, MemoryRow, MemoryStore};
-pub use model::{ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget, ModelRef};
+pub use model::{
+    ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget, LoopDepth, LoopDepthStatus,
+    ModelRef,
+};
 pub use profile::{
     check_pin, export_profile, import_profile, instantiate, pin_module, save_conflict_labels,
     starter_templates, BundleError, ImportedProfile, ModulePin, PlainDiff, Profile, ProfileStore,

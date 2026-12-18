@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::codec::{ProfileCodec, StrictJson};
 use super::{save_conflict_labels, Profile, ProfileStore, SaveChoice, StoreError};
-use crate::model::{LocalKind, ModelRef};
+use crate::model::{LocalKind, LoopDepth, ModelRef};
 
 fn err_only<T, E>(result: Result<T, E>, label: &str) -> E {
     match result {
@@ -590,9 +590,55 @@ fn a_valid_model_round_trips_and_a_bad_model_fails() {
         Some(ModelRef {
             kind: LocalKind::Ollama,
             name: "..".to_string(),
+            loop_depth: None,
         }),
     );
     assert!(matches!(bad_name, Err(StoreError::BadModel)));
+}
+
+#[test]
+fn loop_depth_loads_from_old_json_and_rejects_bad_values() {
+    let codec = StrictJson;
+    let old = model_profile_json(r#"{"kind":"ollama","name":"llama3"}"#);
+    let loaded = codec.decode_profile(&old).expect("old");
+    assert_eq!(loaded.model().expect("model").loop_depth, None);
+    let model = ModelRef::new(LocalKind::Ollama, "llama3")
+        .expect("name")
+        .with_loop_depth(LoopDepth::new(4));
+    let profile =
+        Profile::new_with_model("p", "o", "n", Vec::new(), Some(model.clone())).expect("profile");
+    let bytes = codec.encode_profile(&profile).expect("encode");
+    let text = std::str::from_utf8(&bytes).expect("utf8");
+    assert!(text.contains("\"loop_depth\":4"));
+    assert_eq!(
+        codec.decode_profile(&bytes).expect("round").model(),
+        Some(&model)
+    );
+    let plain = ModelRef::new(LocalKind::LlamaCpp, "local").expect("name");
+    let stored = Profile::new_with_model("p", "o", "n", Vec::new(), Some(plain)).expect("profile");
+    let encoded = codec.encode_profile(&stored).expect("encode");
+    assert!(!std::str::from_utf8(&encoded)
+        .expect("utf8")
+        .contains("loop_depth"));
+    for bad in [
+        r#"{"kind":"ollama","loop_depth":0,"name":"llama3"}"#,
+        r#"{"kind":"ollama","loop_depth":9,"name":"llama3"}"#,
+        r#"{"kind":"ollama","loop_depth":"4","name":"llama3"}"#,
+        r#"{"kind":"ollama","loop_depth":4.0,"name":"llama3"}"#,
+        r#"{"kind":"ollama","name":"llama3","extra":1}"#,
+    ] {
+        assert!(
+            codec.decode_profile(&model_profile_json(bad)).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+fn model_profile_json(model: &str) -> Vec<u8> {
+    format!(
+        r#"{{"schema_version":0,"profile_id":"p","owner_id":"o","name":"n","modules":{{"tools":[],"model":{model}}}}}"#
+    )
+    .into_bytes()
 }
 
 #[test]

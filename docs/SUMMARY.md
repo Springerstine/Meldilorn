@@ -30,6 +30,10 @@
 - [ADR-0016: Module protocol and config schemas](decisions/0016-module-protocol-and-schemas.md)
 - [ADR-0017: Local generation model and embeddings](decisions/0017-local-models-and-embeddings.md)
 - [ADR-0018: Laya confidence measure](decisions/0018-laya-confidence-measure.md)
+- [ADR-0019: Private staging copy](decisions/0019-private-staging-copy.md)
+- [ADR-0020: Adapter crates for the model client and the file store](decisions/0020-adapter-crates.md)
+- [ADR-0021: Built-in trust verifier](decisions/0021-trust-verifier.md)
+- [ADR-0022: Looped transformer runtime](decisions/0022-looped-transformer-runtime.md)
 
 # Design
 

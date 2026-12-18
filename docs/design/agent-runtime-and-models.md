@@ -2,8 +2,8 @@
 
 - RFC ID: RFC-0003
 - Owner: Dev AI Harness. Reviewers: Dev Architect, Dev Data.
-- Status: DRAFT. Created: 2026-11-29. Updated: 2026-12-05.
-- Related: ADR-0003, ADR-0004, ADR-0006, ADR-0016, ADR-0017. PRD R-MDL-1 to R-MDL-6, R-WF-1 to R-WF-4, R-OFF-1 to R-OFF-4, R-NFR-3. Phase 3 Q13, Q15, Q26, Q27.
+- Status: DRAFT. Created: 2026-11-29. Updated: 2026-12-18.
+- Related: ADR-0003, ADR-0004, ADR-0006, ADR-0016, ADR-0017, ADR-0022. PRD R-MDL-1 to R-MDL-6, R-WF-1 to R-WF-4, R-OFF-1 to R-OFF-4, R-NFR-3. Phase 3 Q13, Q15, Q26, Q27.
 
 ## 1. Summary
 
@@ -61,6 +61,10 @@ All clients are Rust. They live behind the ports (ADR-0003 C1).
 HTTP to a local server is preferred over an in-process C++ binding (ADR-0003). Community crates named in ADR-0003 stay optional. They are not a decision of this doc.
 
 ADR-0017 records phase 3 Q15. Own words (2026-12-05, 1:23:59 PM CT): "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm". Selected option (not the team pick): "Record roles only, pick model after test". Team detail, Dev Tech Lead wording, not the card answer: a Laya-type classifier and orchestrator, and a lightweight open-source LLM. Choose that LLM after the 16 GB CPU-only test. The test records peak RAM, tokens per second, and tool-call validity (PRD R-NFR-3). This doc names no weight file and claims no speed. Team detail: Qwen3-4B, Qwen2.5-1.5B, Qwen3-8B, Q4_K_M, and Apache-2.0 in that ADR. He did not choose these names.
+
+ADR-0022 keeps that split. `DecisionModelPort` stays the Laya port. The local LLM role is a looped transformer behind `LocalModelPort`. The caller may set a per-step loop depth. `LoopDepth` accepts 1 to 8. `LoopDepth::new` returns `None` for 0 and for 9. An adapter that cannot set the depth per request returns `ClientError::LoopDepthUnsupported`. That error happens before an HTTP request. The client does not run the fallback for that error. The client does not add an unverified JSON field to the request body. An absent `loop_depth` keeps the current Ollama and llama.cpp bodies. The answer status is `LoopDepthStatus::RuntimeDefault`. A fallback runs only after `ClientError::Unreachable`. The fallback uses no requested depth.
+
+A future llama.cpp build can load Ouro. That support is not in stock llama.cpp master. The open pull request is https://github.com/ggml-org/llama.cpp/pull/29823. The operator sets the loop count at launch with `--override-kv`. The server README documents that flag (https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md). The same pull request gives the Ouro example `--override-kv ouro.num_loops=int:N`. This client does not send that value on the wire. Ollama issue https://github.com/ollama/ollama/issues/14252 and Candle issue https://github.com/huggingface/candle/issues/3659 are still the watchlist notes. No weight file is pinned. The 16 GB CPU-only record still has to measure peak RAM, tokens per second, tool-call validity, and loop depth.
 
 ### 4.5 Offline
 

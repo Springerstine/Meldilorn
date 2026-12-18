@@ -174,6 +174,7 @@ pub fn run_profile_allowing(
         kind: model.kind,
         model: &model.name,
         fallback_model: None,
+        loop_depth: model.loop_depth,
         prompt,
     };
     let raw = client

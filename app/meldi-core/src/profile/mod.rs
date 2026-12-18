@@ -12,7 +12,7 @@ mod templates;
 use std::fmt;
 use std::path::{Component, Path};
 
-use crate::model::ModelRef;
+use crate::model::{LoopDepth, ModelRef};
 
 pub use bundle::{
     check_pin, export_profile, import_profile, pin_module, BundleError, ImportedProfile, ModulePin,
@@ -68,7 +68,13 @@ impl Profile {
         let model = match model {
             None => None,
             Some(model) => {
-                Some(ModelRef::new(model.kind, &model.name).ok_or(StoreError::BadModel)?)
+                let mut checked =
+                    ModelRef::new(model.kind, &model.name).ok_or(StoreError::BadModel)?;
+                if let Some(depth) = model.loop_depth {
+                    let depth = LoopDepth::new(depth.get()).ok_or(StoreError::BadModel)?;
+                    checked = checked.with_loop_depth(Some(depth));
+                }
+                Some(checked)
             }
         };
         Ok(Self {

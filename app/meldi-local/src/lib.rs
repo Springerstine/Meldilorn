@@ -29,7 +29,9 @@ use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768;
 use rustls::crypto::CryptoProvider;
 
-pub use meldi_core::{ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget};
+pub use meldi_core::{
+    ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget, LoopDepth, LoopDepthStatus,
+};
 
 /// Default response cap. 16 MiB.
 const DEFAULT_BODY_LIMIT: u64 = 16 * 1024 * 1024;
@@ -121,32 +123,45 @@ impl LocalClient {
     }
 
     pub fn complete(&self, target: &LocalTarget<'_>) -> Result<LocalAnswer, ClientError> {
+        if target.loop_depth.is_some() && !self.supports_per_request_loop_depth(target.kind) {
+            return Err(ClientError::LoopDepthUnsupported);
+        }
         if !host_is_loopback(target.base) {
             return Err(ClientError::HostBlocked);
         }
         if target.base.starts_with("https://") && !self.has_tls_roots {
             return Err(ClientError::TlsRootsMissing);
         }
-        match self.once(target, target.model) {
+        match self.once(target, target.model, target.loop_depth) {
             Ok(text) => Ok(LocalAnswer {
                 text,
                 used_fallback: false,
+                loop_depth_status: depth_status(target.loop_depth),
             }),
             Err(ClientError::Unreachable) => {
                 let Some(fallback) = target.fallback_model else {
                     return Err(ClientError::Unreachable);
                 };
-                let text = self.once(target, fallback)?;
+                let text = self.once(target, fallback, None)?;
                 Ok(LocalAnswer {
                     text,
                     used_fallback: true,
+                    loop_depth_status: LoopDepthStatus::RuntimeDefault,
                 })
             }
             Err(err) => Err(err),
         }
     }
 
-    fn once(&self, target: &LocalTarget<'_>, model: &str) -> Result<String, ClientError> {
+    fn once(
+        &self,
+        target: &LocalTarget<'_>,
+        model: &str,
+        loop_depth: Option<LoopDepth>,
+    ) -> Result<String, ClientError> {
+        if loop_depth.is_some() {
+            return Err(ClientError::LoopDepthUnsupported);
+        }
         let url = endpoint(target.base, target.kind);
         let body = request_body(target.kind, model, target.prompt);
         match self.agent.post(&url).send(body) {
@@ -219,6 +234,13 @@ pub(crate) fn host_is_loopback(url: &str) -> bool {
         return false;
     }
     matches!(uri.host(), Some("127.0.0.1") | Some("::1") | Some("[::1]"))
+}
+
+fn depth_status(loop_depth: Option<LoopDepth>) -> LoopDepthStatus {
+    match loop_depth {
+        Some(depth) => LoopDepthStatus::Applied(depth),
+        None => LoopDepthStatus::RuntimeDefault,
+    }
 }
 
 fn endpoint(base: &str, kind: LocalKind) -> String {
@@ -427,6 +449,7 @@ mod tests {
                 kind: LocalKind::Ollama,
                 model: "primary",
                 fallback_model: Some("fallback"),
+                loop_depth: None,
                 prompt: "hi",
             })
             .expect_err("blocked");

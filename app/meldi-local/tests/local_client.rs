@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use meldi_local::{ClientError, LocalClient, LocalKind, LocalTarget};
+use meldi_local::{
+    ClientError, LocalClient, LocalKind, LocalModelPort, LocalTarget, LoopDepth, LoopDepthStatus,
+};
 
 fn read_request(sock: &mut TcpStream) -> String {
     let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
@@ -88,6 +90,7 @@ fn a_fake_local_server_answers_one_request() {
             kind: LocalKind::Ollama,
             model: "primary-ok",
             fallback_model: None,
+            loop_depth: None,
             prompt: "hi",
         })
         .expect("answer");
@@ -110,6 +113,7 @@ fn llama_cpp_uses_the_chat_path() {
             kind: LocalKind::LlamaCpp,
             model: "chat-ok",
             fallback_model: None,
+            loop_depth: None,
             prompt: "hi",
         })
         .expect("answer");
@@ -129,11 +133,13 @@ fn a_named_fallback_runs_after_the_primary_fails() {
             kind: LocalKind::Ollama,
             model: "primary",
             fallback_model: Some("fallback"),
+            loop_depth: None,
             prompt: "hi",
         })
         .expect("fallback");
     assert!(answer.used_fallback);
     assert_eq!(answer.text, "local-ok");
+    assert_eq!(answer.loop_depth_status, LoopDepthStatus::RuntimeDefault);
     let seen = hits.lock().expect("hits");
     assert_eq!(seen.len(), 2);
     assert!(seen[1].contains("\"model\":\"fallback\""));
@@ -150,6 +156,7 @@ fn a_missing_fallback_is_an_error() {
             kind: LocalKind::Ollama,
             model: "primary",
             fallback_model: None,
+            loop_depth: None,
             prompt: "hi",
         })
         .expect_err("missing");
@@ -180,6 +187,7 @@ fn a_redirect_off_loopback_fails_closed() {
             kind: LocalKind::Ollama,
             model: "stay",
             fallback_model: None,
+            loop_depth: None,
             prompt: "hi",
         })
         .expect_err("redirect");
@@ -201,6 +209,7 @@ fn https_connect_refused_is_unreachable() {
             kind: LocalKind::Ollama,
             model: "primary",
             fallback_model: Some("fallback"),
+            loop_depth: None,
             prompt: "hi",
         })
         .expect_err("refused");
@@ -235,6 +244,7 @@ fn https_timeout_runs_the_fallback() {
             kind: LocalKind::Ollama,
             model: "primary",
             fallback_model: Some("fallback"),
+            loop_depth: None,
             prompt: "hi",
         })
         .expect_err("timeout");
@@ -266,6 +276,7 @@ fn https_handshake_failure_is_tls_failed() {
             kind: LocalKind::Ollama,
             model: "primary",
             fallback_model: Some("fallback"),
+            loop_depth: None,
             prompt: "hi",
         })
         .expect_err("tls");
@@ -299,6 +310,7 @@ fn the_client_ignores_proxy_env() {
             kind: LocalKind::Ollama,
             model: "proxy-ok",
             fallback_model: None,
+            loop_depth: None,
             prompt: "hi",
         })
         .expect("direct");
@@ -321,6 +333,7 @@ fn a_large_body_is_an_error() {
             kind: LocalKind::Ollama,
             model: "big",
             fallback_model: Some("also-big"),
+            loop_depth: None,
             prompt: "hi",
         })
         .expect_err("big");
@@ -340,6 +353,7 @@ fn https_without_roots_fails_before_a_socket() {
             kind: LocalKind::Ollama,
             model: "primary",
             fallback_model: Some("fallback"),
+            loop_depth: None,
             prompt: "hi",
         })
         .expect_err("roots");
@@ -363,6 +377,7 @@ fn a_loopback_tls_handshake_negotiates_x25519mlkem768() {
             kind: LocalKind::Ollama,
             model: "pq",
             fallback_model: None,
+            loop_depth: None,
             prompt: "hi",
         })
         .expect("tls");
@@ -383,11 +398,75 @@ fn a_classical_group_is_rejected() {
             kind: LocalKind::Ollama,
             model: "pq",
             fallback_model: Some("fallback"),
+            loop_depth: None,
             prompt: "hi",
         })
         .expect_err("classical");
     assert_eq!(err, ClientError::TlsFailed);
     assert_eq!(hits.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_requested_loop_depth_fails_before_http_and_skips_fallback() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits2 = Arc::clone(&hits);
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    thread::spawn(move || {
+        if let Ok((_sock, _)) = listener.accept() {
+            hits2.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let client = LocalClient::new();
+    assert!(!client.supports_per_request_loop_depth(LocalKind::Ollama));
+    assert!(!client.supports_per_request_loop_depth(LocalKind::LlamaCpp));
+    let depth = LoopDepth::new(4).expect("depth");
+    for kind in [LocalKind::Ollama, LocalKind::LlamaCpp] {
+        let err = client
+            .complete(&LocalTarget {
+                base: &format!("http://127.0.0.1:{port}"),
+                kind,
+                model: "primary-secret",
+                fallback_model: Some("fallback-secret"),
+                loop_depth: Some(depth),
+                prompt: "prompt-secret",
+            })
+            .expect_err("depth");
+        assert_eq!(err, ClientError::LoopDepthUnsupported);
+        let text = err.to_string();
+        assert!(!text.contains("primary-secret"));
+        assert!(!text.contains("fallback-secret"));
+        assert!(!text.contains("prompt-secret"));
+        assert!(!text.contains("127.0.0.1"));
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn an_unset_loop_depth_keeps_the_runtime_default() {
+    let hits = Arc::new(Mutex::new(Vec::new()));
+    let base = serve(Arc::clone(&hits));
+    let client = LocalClient::new();
+    for kind in [LocalKind::Ollama, LocalKind::LlamaCpp] {
+        let answer = client
+            .complete(&LocalTarget {
+                base: &base,
+                kind,
+                model: "plain",
+                fallback_model: None,
+                loop_depth: None,
+                prompt: "hi",
+            })
+            .expect("answer");
+        assert_eq!(answer.loop_depth_status, LoopDepthStatus::RuntimeDefault);
+        assert!(!answer.used_fallback);
+    }
+    let seen = hits.lock().expect("hits");
+    assert_eq!(seen.len(), 2);
+    assert!(!seen[0].contains("loop_depth"));
+    assert!(!seen[1].contains("loop_depth"));
+    assert!(seen[0].contains(r#"{"model":"plain","prompt":"hi","stream":false}"#));
+    assert!(seen[1].contains(r#"{"model":"plain","messages":[{"role":"user","content":"hi"}]}"#));
 }
 
 fn pq_server(
