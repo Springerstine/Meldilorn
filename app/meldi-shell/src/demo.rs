@@ -181,11 +181,24 @@ pub fn save_profile(
     let saved = profile.model().ok_or("the profile has no model")?;
     let row = AuditRow::profile_save(profile.owner_id(), profile.id(), saved.kind, &saved.name);
     append_audit(owner_dir, row)?;
-    let mut store = ProfileStore::open(&owner_dir.join("profiles"))
-        .map_err(|_| "the profile store did not open")?;
-    store
-        .save(&profile, None, None)
-        .map_err(|_| "the profile was not saved")?;
+    let store_result = ProfileStore::open(&owner_dir.join("profiles"))
+        .map_err(|_| "the profile store did not open".to_string())
+        .and_then(|mut store| {
+            store
+                .save(&profile, None, None)
+                .map(|_| ())
+                .map_err(|_| "the profile was not saved".to_string())
+        });
+    if let Err(err) = store_result {
+        let deny = AuditRow::profile_save_denied(
+            profile.owner_id(),
+            profile.id(),
+            saved.kind,
+            &saved.name,
+        );
+        append_audit(owner_dir, deny)?;
+        return Err(err);
+    }
     Ok(())
 }
 
@@ -606,6 +619,48 @@ mod tests {
         save_profile(&root, "home", "Home", "ollama", "llama3", None).expect("clear");
         let listed = list_profiles(&root).expect("list");
         assert!(listed.contains("\"loop_depth\":null"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_failed_save_after_the_audit_records_a_deny() {
+        let root = scratch_dir("meldi-save-fail");
+        let mut perms = std::fs::metadata(&root).expect("meta").permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&root, perms).expect("mode");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None).expect("first");
+        let head = root.join("profiles").join("home").join("profile.json");
+        let mut bytes = std::fs::read(&head).expect("head");
+        bytes.push(b'\n');
+        std::fs::write(&head, &bytes).expect("tamper");
+        let mut file_perms = std::fs::metadata(&head).expect("file").permissions();
+        file_perms.set_mode(0o600);
+        std::fs::set_permissions(&head, file_perms).expect("file mode");
+        let err =
+            save_profile(&root, "home", "Away", "ollama", "llama3", None).expect_err("second");
+        assert_eq!(err, "the profile was not saved");
+        let store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        let version = store.latest("home").expect("latest");
+        assert_eq!(version.id(), 1);
+        assert!(!root
+            .join("profiles")
+            .join("home")
+            .join("versions")
+            .join("2")
+            .exists());
+        let body = std::str::from_utf8(version.profile_bytes()).expect("utf8");
+        assert!(body.contains("Home"));
+        assert!(!body.contains("Away"));
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert_eq!(audit.matches("\"action\":\"profile-save\"").count(), 3);
+        assert_eq!(audit.matches("\"outcome\":\"allow\"").count(), 2);
+        assert_eq!(audit.matches("\"outcome\":\"deny\"").count(), 1);
+        let last = audit.lines().next_back().expect("last");
+        assert!(last.contains("\"outcome\":\"deny\""));
+        assert!(last.contains("\"action\":\"profile-save\""));
+        assert!(!audit.contains("prompt"));
+        assert!(!audit.contains("Away"));
+        assert!(!audit.contains("secret"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

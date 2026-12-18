@@ -194,6 +194,18 @@ impl AuditRow {
         }
     }
 
+    /// The save was audited, then the store rejected it. The row has no prompt.
+    pub fn profile_save_denied(
+        owner_id: &str,
+        profile_id: &str,
+        kind: crate::model::LocalKind,
+        name: &str,
+    ) -> Self {
+        let mut row = Self::profile_save(owner_id, profile_id, kind, name);
+        row.outcome = Outcome::Deny;
+        row
+    }
+
     pub fn owner_id(&self) -> &str {
         &self.owner_id
     }

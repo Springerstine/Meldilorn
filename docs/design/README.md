@@ -24,6 +24,7 @@ A design note marked PROPOSED is not a decision. Do not build the product agains
 | `spikes/s3-results.md` | Dev Security | What did the sandbox spike record? | ADR-0008, ADR-0016, PRD section 7 S3 |
 | `harness-comparison-spike.md` | Dev AI Harness | How do harness variants compare on one local model? | ADR-0017, PRD R-NFR-3, phase 3 Q26. PROPOSED. Not built. |
 | `checked-fd-handoff-options.md` | Dev Security | Why does container binding fail closed, and what are the later options? | ADR-0019. DECIDED. Option A plus Option D. P3-1 / PR3-3 stays open. |
+| `looped-transformer-bench.md` | Dev AI Harness | How do you record a 16 GB CPU-only looped-transformer run? | ADR-0022. No weight is pinned. |
 
 ## Open picks that these docs do not close
 

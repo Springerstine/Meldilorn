@@ -157,6 +157,74 @@ impl fmt::Display for StoreError {
     }
 }
 
+/// One row from a profile list. The name is decoded JSON text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileListRow {
+    pub id: String,
+    pub name: String,
+    pub loop_depth: Option<u8>,
+}
+
+/// Read profile rows from a JSON array. Invalid JSON yields an empty list.
+pub fn profile_list_rows(text: &str) -> Vec<ProfileListRow> {
+    let Ok(value) = codec::decode(text.as_bytes()) else {
+        return Vec::new();
+    };
+    let Ok(items) = value.array() else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    for item in items {
+        let Ok(fields) = item.object() else {
+            continue;
+        };
+        let Some(name) = object_string(fields, "name") else {
+            continue;
+        };
+        let id = object_string(fields, "id").unwrap_or_else(|| name.clone());
+        rows.push(ProfileListRow {
+            id,
+            name,
+            loop_depth: object_depth(fields),
+        });
+    }
+    rows
+}
+
+pub(crate) fn json_string_map(text: &str) -> Option<Vec<(String, String)>> {
+    let value = codec::decode(text.as_bytes()).ok()?;
+    let fields = value.object().ok()?;
+    let mut pairs = Vec::with_capacity(fields.len());
+    for (key, item) in fields {
+        let text = item.string().ok()?.to_string();
+        pairs.push((key.clone(), text));
+    }
+    Some(pairs)
+}
+
+fn object_string(fields: &[(String, codec::JsonValue)], key: &str) -> Option<String> {
+    fields
+        .iter()
+        .find(|(name, _)| name == key)?
+        .1
+        .string()
+        .ok()
+        .map(str::to_string)
+}
+
+fn object_depth(fields: &[(String, codec::JsonValue)]) -> Option<u8> {
+    let item = &fields.iter().find(|(name, _)| name == "loop_depth")?.1;
+    match item {
+        codec::JsonValue::Null => None,
+        codec::JsonValue::Number(_) => {
+            let raw = item.canonical_u64().ok()?;
+            let narrow = u8::try_from(raw).ok()?;
+            LoopDepth::new(narrow).map(|depth| depth.get())
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn valid_profile_id(id: &str) -> bool {
     if id.is_empty() {
         return false;

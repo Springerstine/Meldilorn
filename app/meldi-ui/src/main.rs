@@ -19,7 +19,8 @@ fn main() {
     {
         let screen = screen::simple_screen(&PageProfiles);
         let depth = loop_field::parse_loop_field("").expect("depth");
-        let saved = loop_field::labels_from_profile_list("[]");
+        let saved = loop_field::rows_from_list("[]");
+        let cleared = loop_field::depth_after_save_or_switch();
         let shown = loop_field::display_run_error(loop_field::LOOP_DEPTH_UNSUPPORTED);
         let graph = advanced::page_graph();
         let rows = advanced::large_diff_fixture();
@@ -48,6 +49,11 @@ fn main() {
             loop_field::depth_text(depth).len(),
             loop_field::status_label("runtime-default").len(),
             saved.len(),
+            saved
+                .first()
+                .map(|row| row.id.len() + row.label.len())
+                .unwrap_or(0),
+            cleared.len(),
             shown.len(),
         );
         println!("meldi-ui: build this crate for wasm32-unknown-unknown.");
@@ -74,7 +80,7 @@ fn App() -> impl leptos::prelude::IntoView {
     let simple_ids = advanced::section_ids(false);
     let (advanced_on, set_advanced) = signal(false);
     let (version, set_version) = signal(String::new());
-    let (saved, set_saved) = signal(Vec::<String>::new());
+    let (saved, set_saved) = signal(Vec::<loop_field::ListedProfile>::new());
     let (profile_name, set_profile_name) = signal(String::new());
     let (model_kind, set_model_kind) = signal(String::from("ollama"));
     let (model_name, set_model_name) = signal(String::new());
@@ -141,14 +147,25 @@ fn App() -> impl leptos::prelude::IntoView {
                         saved
                             .get()
                             .into_iter()
-                            .map(|row| view! { <li>{row}</li> })
+                            .map(|row| {
+                                let id = row.id.clone();
+                                let label = row.label.clone();
+                                view! {
+                                    <li>
+                                        <button type="button" on:click=move |_| {
+                                            set_profile_name.set(id.clone());
+                                            set_loop_depth.set(loop_field::depth_after_save_or_switch());
+                                        }>{label}</button>
+                                    </li>
+                                }
+                            })
                             .collect_view()
                     }}
                 </ul>
             </section>
             <section id="model-run">
                 <label for="profile-name">"Name"</label>
-                <input id="profile-name" type="text" on:input=move |ev| set_profile_name.set(event_target_value(&ev))/>
+                <input id="profile-name" type="text" prop:value=move || profile_name.get() on:input=move |ev| set_profile_name.set(event_target_value(&ev))/>
                 <label for="model-kind">"Model kind"</label>
                 <select id="model-kind" on:change=move |ev| set_model_kind.set(event_target_value(&ev))>
                     <option value="ollama">"ollama"</option>
@@ -167,7 +184,10 @@ fn App() -> impl leptos::prelude::IntoView {
                     }
                     spawn_local(async move {
                         match save_profile(&id, &id, &kind, &model, &depth).await {
-                            Ok(_) => set_saved.set(load_saved().await),
+                            Ok(_) => {
+                                set_loop_depth.set(loop_field::depth_after_save_or_switch());
+                                set_saved.set(load_saved().await);
+                            }
                             Err(_) => {
                                 set_run_error.set(String::from("The profile was not saved."));
                             }
@@ -232,7 +252,7 @@ fn App() -> impl leptos::prelude::IntoView {
 }
 
 #[cfg(target_arch = "wasm32")]
-async fn load_saved() -> Vec<String> {
+async fn load_saved() -> Vec<loop_field::ListedProfile> {
     use bind::list_profiles;
     let Ok(value) = list_profiles().await else {
         return Vec::new();
@@ -240,7 +260,7 @@ async fn load_saved() -> Vec<String> {
     let Some(text) = value.as_string() else {
         return Vec::new();
     };
-    loop_field::labels_from_profile_list(&text)
+    loop_field::rows_from_list(&text)
 }
 
 /// Read-only fixture for the screen helper. The saved list comes from the shell.
