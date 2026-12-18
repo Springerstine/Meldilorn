@@ -10,9 +10,12 @@
 //! This crate does not name a weight file.
 //! The trust adapter signs with Ed25519 and ML-DSA-65. The model client does not sign.
 
+mod answer;
 mod listen;
 mod tls;
 mod trust;
+
+pub use answer::read_answer_text;
 
 pub use listen::{request_health, ListenError, LoopbackListener};
 
@@ -55,10 +58,10 @@ impl LocalClient {
     }
 
     /// Sets the request budget. The default is 2 seconds.
-    /// The budget must be above zero and at most 2 seconds.
+    /// The budget must be above zero and at most 60 seconds.
     /// `new` does not open a socket.
     pub fn with_timeout(timeout: Duration) -> Result<Self, ClientError> {
-        if timeout.is_zero() || timeout > Duration::from_secs(2) {
+        if timeout.is_zero() || timeout > Duration::from_secs(60) {
             return Err(ClientError::TimeoutBound);
         }
         Ok(Self::build(DEFAULT_BODY_LIMIT, timeout, Vec::new()))
@@ -350,15 +353,16 @@ mod tests {
     }
 
     #[test]
-    fn with_timeout_stays_inside_two_seconds() {
+    fn with_timeout_stays_inside_sixty_seconds() {
         assert!(LocalClient::with_timeout(std::time::Duration::from_millis(200)).is_ok());
         assert!(LocalClient::with_timeout(std::time::Duration::from_secs(2)).is_ok());
+        assert!(LocalClient::with_timeout(std::time::Duration::from_secs(60)).is_ok());
         match LocalClient::with_timeout(std::time::Duration::ZERO) {
             Err(ClientError::TimeoutBound) => {}
             Err(err) => panic!("{err}"),
             Ok(_) => panic!("accepted"),
         }
-        match LocalClient::with_timeout(std::time::Duration::from_secs(3)) {
+        match LocalClient::with_timeout(std::time::Duration::from_secs(61)) {
             Err(ClientError::TimeoutBound) => {}
             Err(err) => panic!("{err}"),
             Ok(_) => panic!("accepted"),

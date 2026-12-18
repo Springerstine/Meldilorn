@@ -3,11 +3,15 @@
 //! The page reaches the core only through this trait.
 //! This module does not open a socket. It does not sign.
 
+use crate::model::ModelRef;
+
 /// One row in the profile list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileSummary {
     pub id: String,
     pub name: String,
+    pub model: Option<ModelRef>,
+    pub version: u64,
 }
 
 /// The settings the profile editor shows.

@@ -6,6 +6,7 @@
 use super::codec::{decode, encode, JsonValue};
 use super::sha384::sha384_hex;
 use super::{valid_profile_id, Profile};
+use crate::model::{LocalKind, ModelRef};
 use crate::safety::{AuditPort, AuditRow, Outcome};
 use crate::share::{owner_id_from_bytes, parse_scope_name, sharing_text_ok};
 
@@ -150,19 +151,7 @@ pub fn import_profile(
     let value = decode(bytes).map_err(|_| BundleError::Codec)?;
     reject_secret_tree(&value, secret_values)?;
     let fields = value.object().map_err(|_| BundleError::Codec)?;
-    super::codec::exact_keys(
-        fields,
-        &[
-            "schema_version",
-            "profile_id",
-            "owner_id",
-            "name",
-            "tools",
-            "secret_names",
-            "modules",
-        ],
-    )
-    .map_err(|_| BundleError::Codec)?;
+    let has_model = bundle_has_model(fields)?;
     let schema = required(fields, "schema_version")?
         .canonical_u64()
         .map_err(|_| BundleError::Codec)?;
@@ -198,9 +187,14 @@ pub fn import_profile(
             return Err(BundleError::BadName);
         }
     }
+    let model = if has_model {
+        Some(read_bundle_model(required(fields, "model")?)?)
+    } else {
+        None
+    };
     let local = owner_id_from_bytes(local_owner);
-    let profile =
-        Profile::new(profile_id, &local, name, tools).map_err(|_| BundleError::BadName)?;
+    let profile = Profile::new_with_model(profile_id, &local, name, tools, model)
+        .map_err(|_| BundleError::BadName)?;
     let row = AuditRow::profile_import(&local, Outcome::Allow);
     audit.append(row).map_err(|_| BundleError::AuditFailed)?;
     Ok(ImportedProfile {
@@ -233,7 +227,7 @@ fn bundle_value(profile: &Profile, pins: &[ModulePin], secret_names: &[&str]) ->
             ])
         })
         .collect();
-    JsonValue::Object(vec![
+    let mut fields = vec![
         ("schema_version".to_string(), JsonValue::number_u64(0)),
         (
             "profile_id".to_string(),
@@ -250,7 +244,54 @@ fn bundle_value(profile: &Profile, pins: &[ModulePin], secret_names: &[&str]) ->
         ("tools".to_string(), JsonValue::Array(tools)),
         ("secret_names".to_string(), JsonValue::Array(names)),
         ("modules".to_string(), JsonValue::Array(modules)),
-    ])
+    ];
+    if let Some(model) = profile.model() {
+        fields.push((
+            "model".to_string(),
+            JsonValue::Object(vec![
+                (
+                    "kind".to_string(),
+                    JsonValue::String(model.kind.as_str().to_string()),
+                ),
+                ("name".to_string(), JsonValue::String(model.name.clone())),
+            ]),
+        ));
+    }
+    JsonValue::Object(fields)
+}
+
+fn bundle_has_model(fields: &[(String, JsonValue)]) -> Result<bool, BundleError> {
+    let base = [
+        "schema_version",
+        "profile_id",
+        "owner_id",
+        "name",
+        "tools",
+        "secret_names",
+        "modules",
+    ];
+    if super::codec::exact_keys(fields, &base).is_ok() {
+        return Ok(false);
+    }
+    let mut with_model = base.to_vec();
+    with_model.push("model");
+    super::codec::exact_keys(fields, &with_model).map_err(|_| BundleError::Codec)?;
+    Ok(true)
+}
+
+fn read_bundle_model(value: &JsonValue) -> Result<ModelRef, BundleError> {
+    let fields = value.object().map_err(|_| BundleError::Codec)?;
+    super::codec::exact_keys(fields, &["kind", "name"]).map_err(|_| BundleError::Codec)?;
+    let kind = LocalKind::parse(
+        required(fields, "kind")?
+            .string()
+            .map_err(|_| BundleError::Codec)?,
+    )
+    .ok_or(BundleError::Codec)?;
+    let name = required(fields, "name")?
+        .string()
+        .map_err(|_| BundleError::Codec)?;
+    ModelRef::new(kind, name).ok_or(BundleError::BadName)
 }
 
 fn checked_profile(profile: &Profile) -> Result<(), BundleError> {
@@ -265,6 +306,11 @@ fn checked_profile(profile: &Profile) -> Result<(), BundleError> {
     }
     for tool in profile.tools() {
         checked_tool(tool)?;
+    }
+    if let Some(model) = profile.model() {
+        if ModelRef::new(model.kind, &model.name).is_none() {
+            return Err(BundleError::BadName);
+        }
     }
     Ok(())
 }
@@ -405,6 +451,7 @@ fn pin_list(value: &JsonValue) -> Result<Vec<ModulePin>, BundleError> {
 #[cfg(test)]
 mod tests {
     use super::{check_pin, export_profile, import_profile, pin_module, BundleError};
+    use crate::model::{LocalKind, ModelRef};
     use crate::profile::Profile;
     use crate::safety::{AuditError, AuditPort, AuditRow};
     use crate::share::owner_id_from_bytes;
@@ -485,5 +532,27 @@ mod tests {
         assert!(import_profile(&dirty, &other, &[], &mut audit).is_err());
         let extra = text.replace("\"modules\"", "\"extra\":1,\"modules\"");
         assert!(import_profile(extra.as_bytes(), &other, &[], &mut audit).is_err());
+        let model = ModelRef::new(LocalKind::Ollama, "llama3").expect("name");
+        let with_model = Profile::new_with_model(
+            "home",
+            &local,
+            "Home",
+            vec!["search".to_string()],
+            Some(model.clone()),
+        )
+        .expect("profile");
+        let pin = pin_module("search", "1", b"bytes").expect("pin");
+        let exported =
+            export_profile(&with_model, &[pin], &["api_token"], &["raw-secret"]).expect("export");
+        let loaded =
+            import_profile(&exported, &other, &["raw-secret"], &mut audit).expect("import");
+        assert_eq!(loaded.profile.model(), Some(&model));
+        let bad = std::str::from_utf8(&exported)
+            .expect("utf8")
+            .replace("llama3", "a..b");
+        assert!(import_profile(bad.as_bytes(), &other, &[], &mut audit).is_err());
+        assert!(!std::str::from_utf8(&exported)
+            .expect("utf8")
+            .contains("local-model.json"));
     }
 }

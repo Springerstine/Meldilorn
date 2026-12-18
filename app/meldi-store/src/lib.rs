@@ -5,11 +5,17 @@
 
 #![forbid(unsafe_code)]
 
+mod audit_file;
 mod host_fs;
+mod local_endpoint;
 mod owner_id;
+mod private_file;
 mod share_file;
 mod sqlite;
 mod stage_host;
+
+pub use audit_file::FileAudit;
+pub use local_endpoint::{EndpointError, LocalEndpointConfig, DEFAULT_PORTS};
 
 #[cfg(test)]
 mod tests;

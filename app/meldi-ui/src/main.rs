@@ -149,6 +149,8 @@ impl meldi_core::UiPort for PageProfiles {
         vec![meldi_core::ProfileSummary {
             id: "home".to_string(),
             name: "Home".to_string(),
+            model: None,
+            version: 0,
         }]
     }
 

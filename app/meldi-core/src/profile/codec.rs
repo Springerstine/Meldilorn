@@ -4,6 +4,7 @@
 //! RFC 8259 allows one syntax. This codec rejects duplicate keys.
 
 use super::Profile;
+use crate::model::{LocalKind, ModelRef};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CodecError {
@@ -68,6 +69,10 @@ fn profile_value(profile: &Profile) -> JsonValue {
         .iter()
         .map(|tool| JsonValue::String(tool.clone()))
         .collect();
+    let mut modules = vec![("tools".to_string(), JsonValue::Array(tools))];
+    if let Some(model) = profile.model() {
+        modules.push(("model".to_string(), model_value(model)));
+    }
     JsonValue::Object(vec![
         ("schema_version".to_string(), JsonValue::number_u64(0)),
         (
@@ -82,10 +87,17 @@ fn profile_value(profile: &Profile) -> JsonValue {
             "name".to_string(),
             JsonValue::String(profile.name().to_string()),
         ),
+        ("modules".to_string(), JsonValue::Object(modules)),
+    ])
+}
+
+fn model_value(model: &ModelRef) -> JsonValue {
+    JsonValue::Object(vec![
         (
-            "modules".to_string(),
-            JsonValue::Object(vec![("tools".to_string(), JsonValue::Array(tools))]),
+            "kind".to_string(),
+            JsonValue::String(model.kind.as_str().to_string()),
         ),
+        ("name".to_string(), JsonValue::String(model.name.clone())),
     ])
 }
 
@@ -108,13 +120,30 @@ fn profile_from_value(value: &JsonValue) -> Result<Profile, CodecError> {
     let owner_id = field(fields, "owner_id")?.string()?;
     let name = field(fields, "name")?.string()?;
     let modules = field(fields, "modules")?.object()?;
-    exact_keys(modules, &["tools"])?;
+    let model = read_model(modules)?;
     let tools_value = field(modules, "tools")?.array()?;
     let mut tools = Vec::with_capacity(tools_value.len());
     for tool in tools_value {
         tools.push(tool.string()?.to_string());
     }
-    Profile::from_parts(id, owner_id, name, tools).map_err(|_| CodecError::Rejected)
+    Profile::from_parts(id, owner_id, name, tools, model).map_err(|_| CodecError::Rejected)
+}
+
+fn read_model(modules: &[(String, JsonValue)]) -> Result<Option<ModelRef>, CodecError> {
+    let has_model = modules.iter().any(|(key, _)| key == "model");
+    if has_model {
+        exact_keys(modules, &["model", "tools"])?;
+    } else {
+        exact_keys(modules, &["tools"])?;
+        return Ok(None);
+    }
+    let fields = field(modules, "model")?.object()?;
+    exact_keys(fields, &["kind", "name"])?;
+    let kind = LocalKind::parse(field(fields, "kind")?.string()?).ok_or(CodecError::Rejected)?;
+    let name = field(fields, "name")?.string()?;
+    ModelRef::new(kind, name)
+        .ok_or(CodecError::Rejected)
+        .map(Some)
 }
 
 fn field<'a>(fields: &'a [(String, JsonValue)], key: &str) -> Result<&'a JsonValue, CodecError> {

@@ -64,6 +64,11 @@ pub struct AuditRow {
     owner_id: String,
     outcome: Outcome,
     action: String,
+    profile_id: Option<String>,
+    model_kind: Option<String>,
+    model_name: Option<String>,
+    prompt_bytes: Option<u64>,
+    answer_bytes: Option<u64>,
 }
 
 impl AuditRow {
@@ -73,6 +78,43 @@ impl AuditRow {
             owner_id: owner_id.to_string(),
             outcome,
             action: label.to_string(),
+            profile_id: None,
+            model_kind: None,
+            model_name: None,
+            prompt_bytes: None,
+            answer_bytes: None,
+        }
+    }
+
+    /// One redacted model run. The row stores byte counts. It stores no prompt and no answer.
+    pub fn model_run(
+        owner_id: &str,
+        profile_id: &str,
+        kind: crate::model::LocalKind,
+        name: &str,
+        prompt_bytes: u64,
+        answer_bytes: u64,
+        outcome: Outcome,
+    ) -> Self {
+        let profile_id = if crate::profile::valid_profile_id(profile_id) {
+            profile_id
+        } else {
+            "rejected-profile"
+        };
+        let model_name = if crate::model::model_name_ok(name) {
+            name
+        } else {
+            "rejected-name"
+        };
+        Self {
+            owner_id: owner_id.to_string(),
+            outcome,
+            action: "model-run".to_string(),
+            profile_id: Some(profile_id.to_string()),
+            model_kind: Some(kind.as_str().to_string()),
+            model_name: Some(model_name.to_string()),
+            prompt_bytes: Some(prompt_bytes),
+            answer_bytes: Some(answer_bytes),
         }
     }
 
@@ -86,6 +128,26 @@ impl AuditRow {
 
     pub fn action(&self) -> &str {
         &self.action
+    }
+
+    pub fn profile_id(&self) -> Option<&str> {
+        self.profile_id.as_deref()
+    }
+
+    pub fn model_kind(&self) -> Option<&str> {
+        self.model_kind.as_deref()
+    }
+
+    pub fn model_name(&self) -> Option<&str> {
+        self.model_name.as_deref()
+    }
+
+    pub fn prompt_bytes(&self) -> Option<u64> {
+        self.prompt_bytes
+    }
+
+    pub fn answer_bytes(&self) -> Option<u64> {
+        self.answer_bytes
     }
 
     /// One deny row for a trust check. The label is a fixed reason. It holds no raw bytes.
@@ -665,6 +727,36 @@ mod tests {
         assert_eq!(audit.rows()[0].outcome(), Outcome::Deny);
         assert_eq!(audit.rows()[0].action(), "rejected-label");
         assert!(!audit.rows()[0].action().contains('\n'));
+    }
+
+    #[test]
+    fn a_model_run_stores_counts_and_not_text() {
+        let row = AuditRow::model_run(
+            "owner",
+            "home",
+            crate::model::LocalKind::Ollama,
+            "llama3",
+            12,
+            34,
+            Outcome::Allow,
+        );
+        assert_eq!(row.action(), "model-run");
+        assert_eq!(row.profile_id(), Some("home"));
+        assert_eq!(row.model_kind(), Some("ollama"));
+        assert_eq!(row.model_name(), Some("llama3"));
+        assert_eq!(row.prompt_bytes(), Some(12));
+        assert_eq!(row.answer_bytes(), Some(34));
+        let bad = AuditRow::model_run(
+            "owner",
+            "../x",
+            crate::model::LocalKind::LlamaCpp,
+            "a..b",
+            1,
+            1,
+            Outcome::Deny,
+        );
+        assert_eq!(bad.profile_id(), Some("rejected-profile"));
+        assert_eq!(bad.model_name(), Some("rejected-name"));
     }
 
     #[test]
