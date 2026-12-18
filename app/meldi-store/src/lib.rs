@@ -17,6 +17,12 @@ mod stage_host;
 pub use audit_file::FileAudit;
 pub use local_endpoint::{EndpointError, LocalEndpointConfig, DEFAULT_PORTS};
 
+/// Accept one owner directory. It must be a real directory, mode `0700`, owned by this user.
+/// A symlink is refused. A missing directory is created at mode `0700`.
+pub fn ensure_owner_dir(path: &std::path::Path) -> std::io::Result<()> {
+    private_file::ensure_private_dir(path)
+}
+
 #[cfg(test)]
 mod tests;
 

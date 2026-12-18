@@ -67,6 +67,15 @@ fn encode_line(row: &AuditRow, timestamp: u64) -> Result<String, AuditError> {
     if let Some(bytes) = row.answer_bytes() {
         push_field(&mut line, "answer_bytes", &bytes.to_string(), false);
     }
+    if let Some(depth) = row.requested_loop_depth() {
+        match depth {
+            Some(value) => push_field(&mut line, "loop_depth", &value.to_string(), false),
+            None => push_field(&mut line, "loop_depth", "null", false),
+        }
+    }
+    if let Some(status) = row.loop_depth_status() {
+        push_string(&mut line, "loop_depth_status", status.as_str());
+    }
     line.push('}');
     Ok(line)
 }
@@ -143,15 +152,21 @@ mod tests {
             "home",
             meldi_core::LocalKind::Ollama,
             "llama3",
-            4,
-            8,
             Outcome::Allow,
+            meldi_core::ModelRunNote {
+                prompt_bytes: 4,
+                answer_bytes: 8,
+                loop_depth: None,
+                loop_status: meldi_core::LoopDepthAudit::RuntimeDefault,
+            },
         );
         audit.append(row).expect("append");
         let text = std::fs::read_to_string(&path).expect("read");
         assert!(text.contains("\"action\":\"model-run\""));
         assert!(text.contains("\"prompt_bytes\":4"));
         assert!(text.contains("\"answer_bytes\":8"));
+        assert!(text.contains("\"loop_depth\":null"));
+        assert!(text.contains("\"loop_depth_status\":\"runtime-default\""));
         assert!(text.contains("\"timestamp\":"));
         assert!(!text.contains("prompt-secret"));
         assert!(!text.contains("answer-secret"));

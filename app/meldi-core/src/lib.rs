@@ -53,8 +53,8 @@ pub use profile::{
     SaveChoice, StarterTemplate, StoreError, Version,
 };
 pub use safety::{
-    AuditError, AuditPort, AuditRow, Decision, Outcome, PolicyPort, Rule, SafetyError,
-    SafetyProfile, SecretName,
+    AuditError, AuditPort, AuditRow, Decision, LoopDepthAudit, ModelRunNote, Outcome, PolicyPort,
+    Rule, SafetyError, SafetyProfile, SecretName,
 };
 pub use share::{
     confirm_profile_name, owner_id_from_bytes, parse_scope_name, sharing_text_ok, ShareAudit,

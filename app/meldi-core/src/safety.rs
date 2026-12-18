@@ -57,6 +57,40 @@ pub enum Outcome {
     Deny,
 }
 
+/// How a model run treated loop depth. The label holds no prompt and no host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopDepthAudit {
+    RuntimeDefault,
+    Applied,
+    Unsupported,
+}
+
+/// Counts for one model-run row. The note holds no prompt text and no answer text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelRunNote {
+    pub prompt_bytes: u64,
+    pub answer_bytes: u64,
+    pub loop_depth: Option<crate::model::LoopDepth>,
+    pub loop_status: LoopDepthAudit,
+}
+
+impl LoopDepthAudit {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RuntimeDefault => "runtime-default",
+            Self::Applied => "applied",
+            Self::Unsupported => "unsupported",
+        }
+    }
+
+    pub fn from_status(status: crate::model::LoopDepthStatus) -> Self {
+        match status {
+            crate::model::LoopDepthStatus::RuntimeDefault => Self::RuntimeDefault,
+            crate::model::LoopDepthStatus::Applied(_) => Self::Applied,
+        }
+    }
+}
+
 /// One audit row. The action field is a short label.
 /// It holds an owner id. It does not hold a secret value.
 #[derive(Clone, PartialEq, Eq)]
@@ -69,6 +103,9 @@ pub struct AuditRow {
     model_name: Option<String>,
     prompt_bytes: Option<u64>,
     answer_bytes: Option<u64>,
+    loop_depth: Option<u8>,
+    loop_depth_status: Option<LoopDepthAudit>,
+    records_loop: bool,
 }
 
 impl AuditRow {
@@ -83,6 +120,9 @@ impl AuditRow {
             model_name: None,
             prompt_bytes: None,
             answer_bytes: None,
+            loop_depth: None,
+            loop_depth_status: None,
+            records_loop: false,
         }
     }
 
@@ -92,9 +132,8 @@ impl AuditRow {
         profile_id: &str,
         kind: crate::model::LocalKind,
         name: &str,
-        prompt_bytes: u64,
-        answer_bytes: u64,
         outcome: Outcome,
+        note: ModelRunNote,
     ) -> Self {
         let profile_id = if crate::profile::valid_profile_id(profile_id) {
             profile_id
@@ -113,8 +152,43 @@ impl AuditRow {
             profile_id: Some(profile_id.to_string()),
             model_kind: Some(kind.as_str().to_string()),
             model_name: Some(model_name.to_string()),
-            prompt_bytes: Some(prompt_bytes),
-            answer_bytes: Some(answer_bytes),
+            prompt_bytes: Some(note.prompt_bytes),
+            answer_bytes: Some(note.answer_bytes),
+            loop_depth: note.loop_depth.map(|depth| depth.get()),
+            loop_depth_status: Some(note.loop_status),
+            records_loop: true,
+        }
+    }
+
+    /// One redacted profile save. The row stores the model name. It stores no prompt.
+    pub fn profile_save(
+        owner_id: &str,
+        profile_id: &str,
+        kind: crate::model::LocalKind,
+        name: &str,
+    ) -> Self {
+        let profile_id = if crate::profile::valid_profile_id(profile_id) {
+            profile_id
+        } else {
+            "rejected-profile"
+        };
+        let model_name = if crate::model::model_name_ok(name) {
+            name
+        } else {
+            "rejected-name"
+        };
+        Self {
+            owner_id: owner_id.to_string(),
+            outcome: Outcome::Allow,
+            action: "profile-save".to_string(),
+            profile_id: Some(profile_id.to_string()),
+            model_kind: Some(kind.as_str().to_string()),
+            model_name: Some(model_name.to_string()),
+            prompt_bytes: None,
+            answer_bytes: None,
+            loop_depth: None,
+            loop_depth_status: None,
+            records_loop: false,
         }
     }
 
@@ -148,6 +222,20 @@ impl AuditRow {
 
     pub fn answer_bytes(&self) -> Option<u64> {
         self.answer_bytes
+    }
+
+    /// `None` means the row does not record a loop depth.
+    /// A model run with no requested depth returns `Some(None)`.
+    pub fn requested_loop_depth(&self) -> Option<Option<u8>> {
+        if self.records_loop {
+            Some(self.loop_depth)
+        } else {
+            None
+        }
+    }
+
+    pub fn loop_depth_status(&self) -> Option<LoopDepthAudit> {
+        self.loop_depth_status
     }
 
     /// One deny row for a trust check. The label is a fixed reason. It holds no raw bytes.
@@ -477,8 +565,8 @@ impl SafetyProfile {
 #[cfg(test)]
 mod tests {
     use super::{
-        AuditError, AuditPort, AuditRow, Decision, MemoryAudit, MemoryPolicy, Outcome, PolicyPort,
-        Rule, SafetyError, SafetyProfile, SecretName,
+        AuditError, AuditPort, AuditRow, Decision, LoopDepthAudit, MemoryAudit, MemoryPolicy,
+        ModelRunNote, Outcome, PolicyPort, Rule, SafetyError, SafetyProfile, SecretName,
     };
 
     fn err_of<T>(result: Result<T, SafetyError>) -> SafetyError {
@@ -736,10 +824,16 @@ mod tests {
             "home",
             crate::model::LocalKind::Ollama,
             "llama3",
-            12,
-            34,
             Outcome::Allow,
+            ModelRunNote {
+                prompt_bytes: 12,
+                answer_bytes: 34,
+                loop_depth: Some(crate::model::LoopDepth::new(4).expect("depth")),
+                loop_status: LoopDepthAudit::Applied,
+            },
         );
+        assert_eq!(row.requested_loop_depth(), Some(Some(4)));
+        assert_eq!(row.loop_depth_status(), Some(LoopDepthAudit::Applied));
         assert_eq!(row.action(), "model-run");
         assert_eq!(row.profile_id(), Some("home"));
         assert_eq!(row.model_kind(), Some("ollama"));
@@ -751,10 +845,16 @@ mod tests {
             "../x",
             crate::model::LocalKind::LlamaCpp,
             "a..b",
-            1,
-            1,
             Outcome::Deny,
+            ModelRunNote {
+                prompt_bytes: 1,
+                answer_bytes: 1,
+                loop_depth: None,
+                loop_status: LoopDepthAudit::Unsupported,
+            },
         );
+        assert_eq!(bad.requested_loop_depth(), Some(None));
+        assert_eq!(bad.loop_depth_status(), Some(LoopDepthAudit::Unsupported));
         assert_eq!(bad.profile_id(), Some("rejected-profile"));
         assert_eq!(bad.model_name(), Some("rejected-name"));
     }

@@ -40,7 +40,19 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const IO_BUDGET: Duration = Duration::from_secs(5);
 
 #[cfg(test)]
-static FAIL_SERVER_CONFIG: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    static FAIL_SERVER_CONFIG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn set_fail_server_config(value: bool) {
+    FAIL_SERVER_CONFIG.with(|cell| cell.set(value));
+}
+
+#[cfg(test)]
+fn take_fail_server_config() -> bool {
+    FAIL_SERVER_CONFIG.with(|cell| cell.replace(false))
+}
 const ACCEPT_POLL: Duration = Duration::from_millis(20);
 
 const LABEL_BIND: &str = "listen-deny-bind";
@@ -149,32 +161,41 @@ struct Inner {
     port: u16,
     dir: PathBuf,
     active: AtomicUsize,
-    stop: AtomicBool,
+    stop: Arc<AtomicBool>,
+}
+
+/// Deletes the listen files when the last owner drops.
+/// `serve_one` holds the owner, so this guard cannot run during that call.
+struct ListenCleanup {
+    dir: PathBuf,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for ListenCleanup {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = std::fs::remove_file(self.dir.join("listen-token"));
+        let _ = std::fs::remove_file(self.dir.join("listen-cert.sha384"));
+    }
 }
 
 /// One loopback TLS listener.
 /// `serve_one` borrows this value. Drop does not run during that call.
-/// When Drop runs, it sets the stop flag.
-/// `stop` and Drop each delete `listen-token` and `listen-cert.sha384`.
-/// `stop` has no audit handle. The unlink is the stop record.
+/// The last owner sets the stop flag and deletes `listen-token` and `listen-cert.sha384`.
+/// A cloned owner does not delete those files.
+/// `stop` deletes the same two files. `stop` has no audit handle. The unlink is the stop record.
 /// The listen socket closes when the last owner of the value drops. That releases the port.
 pub struct LoopbackListener {
+    cleanup: Arc<ListenCleanup>,
     inner: Arc<Inner>,
 }
 
 impl Clone for LoopbackListener {
     fn clone(&self) -> Self {
         Self {
+            cleanup: Arc::clone(&self.cleanup),
             inner: Arc::clone(&self.inner),
         }
-    }
-}
-
-impl Drop for LoopbackListener {
-    fn drop(&mut self) {
-        self.inner.stop.store(true, Ordering::SeqCst);
-        let _ = std::fs::remove_file(self.inner.dir.join("listen-token"));
-        let _ = std::fs::remove_file(self.inner.dir.join("listen-cert.sha384"));
     }
 }
 
@@ -230,16 +251,22 @@ impl LoopbackListener {
             let _ = audit_label(audit, owner_id, LABEL_BIND);
             return Err(ListenError::Bind);
         }
+        let stop = Arc::new(AtomicBool::new(false));
+        let dir = owner_dir.to_path_buf();
         Ok(Self {
+            cleanup: Arc::new(ListenCleanup {
+                dir: dir.clone(),
+                stop: Arc::clone(&stop),
+            }),
             inner: Arc::new(Inner {
                 listener,
                 token,
                 config: Arc::new(config),
                 pin_hex,
                 port,
-                dir: owner_dir.to_path_buf(),
+                dir,
                 active: AtomicUsize::new(0),
-                stop: AtomicBool::new(false),
+                stop,
             }),
         })
     }
@@ -283,7 +310,7 @@ impl LoopbackListener {
         audit: &mut dyn AuditPort,
         budget: Duration,
     ) -> Result<(), ListenError> {
-        let (stream, peer) = accept_one(&self.inner.listener, &self.inner.stop)?;
+        let (stream, peer) = accept_one(&self.inner.listener, self.inner.stop.as_ref())?;
         serve_accepted(&self.inner, stream, peer, owner_id, audit, budget)
     }
 
@@ -422,7 +449,7 @@ fn unlink_listen_files(dir: &Path) {
 
 fn server_config(cert: &LoopbackCert) -> Result<ServerConfig, rustls::Error> {
     #[cfg(test)]
-    if FAIL_SERVER_CONFIG.swap(false, Ordering::SeqCst) {
+    if take_fail_server_config() {
         return Err(rustls::Error::General("test config".into()));
     }
     let der = CertificateDer::from(cert.der().to_vec());
@@ -1014,8 +1041,8 @@ fn hex_bytes(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        admits_connection, bind_address, peer_allowed, request_health, ListenError,
-        FAIL_SERVER_CONFIG,
+        admits_connection, bind_address, peer_allowed, request_health, set_fail_server_config,
+        take_fail_server_config, ListenError,
     };
     use crate::listen::LoopbackListener;
     use meldi_core::{AuditError, AuditPort, AuditRow};
@@ -1345,12 +1372,36 @@ mod tests {
         assert!(!path.join("listen-token").exists());
         assert!(!path.join("listen-cert.sha384").exists());
         drop(listener);
-        FAIL_SERVER_CONFIG.store(true, Ordering::SeqCst);
+        set_fail_server_config(true);
         let error = LoopbackListener::start(&path, 11434, "local-owner", &mut audit);
         assert_eq!(error.err(), Some(ListenError::Cert));
         assert!(!path.join("listen-token").exists());
         assert!(!path.join("listen-cert.sha384").exists());
-        assert!(!FAIL_SERVER_CONFIG.load(Ordering::SeqCst));
+        assert!(!take_fail_server_config());
+        let _ = fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn a_clone_drop_keeps_the_listener_until_the_last_owner_drops() {
+        let path = dir();
+        let mut audit = MemAudit {
+            rows: Arc::new(Mutex::new(Vec::new())),
+            fail: false,
+        };
+        let listener = start(&path, &mut audit);
+        let port = listener.local_addr().expect("local").port();
+        let token = fs::read(path.join("listen-token")).expect("token");
+        let pin = fs::read(path.join("listen-cert.sha384")).expect("pin");
+        let cloned = listener.clone();
+        drop(cloned);
+        assert_eq!(fs::read(path.join("listen-token")).expect("token"), token);
+        assert_eq!(fs::read(path.join("listen-cert.sha384")).expect("pin"), pin);
+        assert_eq!(listener.local_addr().expect("still bound").port(), port);
+        drop(listener);
+        assert!(!path.join("listen-token").exists());
+        assert!(!path.join("listen-cert.sha384").exists());
+        let rebound = TcpListener::bind((Ipv4Addr::LOCALHOST, port));
+        assert!(rebound.is_ok());
         let _ = fs::remove_dir_all(&path);
     }
 

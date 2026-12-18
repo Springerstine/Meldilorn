@@ -52,7 +52,8 @@ impl LocalEndpointConfig {
 
     /// Read with a caller port list. Product code uses `open`.
     /// A test may pass one ephemeral port. The default list stays 11434 and 8080.
-    pub fn open_with_ports(owner_dir: &Path, ports: &[u16]) -> Result<Self, EndpointError> {
+    #[cfg(test)]
+    pub(crate) fn open_with_ports(owner_dir: &Path, ports: &[u16]) -> Result<Self, EndpointError> {
         let path = Self::path(owner_dir);
         let parent = path.parent().ok_or(EndpointError::Io)?;
         private_file::ensure_private_dir(parent).map_err(|_| EndpointError::Io)?;
@@ -67,7 +68,7 @@ impl LocalEndpointConfig {
     }
 
     /// Write with a caller port list. Product code uses `write`.
-    pub fn write_with_ports(
+    pub(crate) fn write_with_ports(
         owner_dir: &Path,
         url: &str,
         ports: &[u16],
@@ -236,6 +237,21 @@ mod tests {
         perms.set_mode(0o600);
         std::fs::set_permissions(&path, perms).expect("mode");
         assert!(LocalEndpointConfig::open(&root).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_test_may_pass_one_ephemeral_port() {
+        let root = scratch();
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = probe.local_addr().expect("addr").port();
+        let url = format!("http://127.0.0.1:{port}");
+        let saved = LocalEndpointConfig::write_with_ports(&root, &url, &[port]).expect("write");
+        assert_eq!(saved.port(), port);
+        let loaded = LocalEndpointConfig::open_with_ports(&root, &[port]).expect("open");
+        assert_eq!(loaded.url(), saved.url());
+        assert!(LocalEndpointConfig::open(&root).is_err());
+        drop(probe);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
