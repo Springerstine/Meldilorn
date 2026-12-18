@@ -4,7 +4,7 @@
 //! RFC 8259 allows one syntax. This codec rejects duplicate keys.
 
 use super::Profile;
-use crate::model::{LocalKind, ModelRef};
+use crate::model::{LocalKind, LoopDepth, ModelRef};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CodecError {
@@ -91,14 +91,19 @@ fn profile_value(profile: &Profile) -> JsonValue {
     ])
 }
 
-fn model_value(model: &ModelRef) -> JsonValue {
-    JsonValue::Object(vec![
-        (
-            "kind".to_string(),
-            JsonValue::String(model.kind.as_str().to_string()),
-        ),
-        ("name".to_string(), JsonValue::String(model.name.clone())),
-    ])
+pub(crate) fn model_value(model: &ModelRef) -> JsonValue {
+    let mut fields = vec![(
+        "kind".to_string(),
+        JsonValue::String(model.kind.as_str().to_string()),
+    )];
+    if let Some(depth) = model.loop_depth {
+        fields.push((
+            "loop_depth".to_string(),
+            JsonValue::number_u64(u64::from(depth.get())),
+        ));
+    }
+    fields.push(("name".to_string(), JsonValue::String(model.name.clone())));
+    JsonValue::Object(fields)
 }
 
 fn profile_from_value(value: &JsonValue) -> Result<Profile, CodecError> {
@@ -138,12 +143,29 @@ fn read_model(modules: &[(String, JsonValue)]) -> Result<Option<ModelRef>, Codec
         return Ok(None);
     }
     let fields = field(modules, "model")?.object()?;
-    exact_keys(fields, &["kind", "name"])?;
+    model_from_fields(fields).map(Some)
+}
+
+pub(crate) fn model_from_fields(fields: &[(String, JsonValue)]) -> Result<ModelRef, CodecError> {
+    let loop_depth = read_loop_depth(fields)?;
     let kind = LocalKind::parse(field(fields, "kind")?.string()?).ok_or(CodecError::Rejected)?;
     let name = field(fields, "name")?.string()?;
     ModelRef::new(kind, name)
         .ok_or(CodecError::Rejected)
-        .map(Some)
+        .map(|model| model.with_loop_depth(loop_depth))
+}
+
+fn read_loop_depth(fields: &[(String, JsonValue)]) -> Result<Option<LoopDepth>, CodecError> {
+    let has_depth = fields.iter().any(|(key, _)| key == "loop_depth");
+    if has_depth {
+        exact_keys(fields, &["kind", "loop_depth", "name"])?;
+        let raw = field(fields, "loop_depth")?.canonical_u64()?;
+        let narrow = u8::try_from(raw).map_err(|_| CodecError::Rejected)?;
+        LoopDepth::new(narrow).map(Some).ok_or(CodecError::Rejected)
+    } else {
+        exact_keys(fields, &["kind", "name"])?;
+        Ok(None)
+    }
 }
 
 fn field<'a>(fields: &'a [(String, JsonValue)], key: &str) -> Result<&'a JsonValue, CodecError> {

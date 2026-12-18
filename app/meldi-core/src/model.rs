@@ -27,11 +27,40 @@ impl LocalKind {
     }
 }
 
+/// One loop pass count. The bound is 1 to 8.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LoopDepth(u8);
+
+impl LoopDepth {
+    pub const MIN: u8 = 1;
+    pub const MAX: u8 = 8;
+
+    pub fn new(value: u8) -> Option<Self> {
+        if (Self::MIN..=Self::MAX).contains(&value) {
+            Some(Self(value))
+        } else {
+            None
+        }
+    }
+
+    pub fn get(self) -> u8 {
+        self.0
+    }
+}
+
+/// What the adapter did with the requested loop depth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopDepthStatus {
+    RuntimeDefault,
+    Applied(LoopDepth),
+}
+
 /// A logical model name. The loopback URL is not stored here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelRef {
     pub kind: LocalKind,
     pub name: String,
+    pub loop_depth: Option<LoopDepth>,
 }
 
 impl ModelRef {
@@ -42,7 +71,13 @@ impl ModelRef {
         Some(Self {
             kind,
             name: name.to_string(),
+            loop_depth: None,
         })
+    }
+
+    pub fn with_loop_depth(mut self, loop_depth: Option<LoopDepth>) -> Self {
+        self.loop_depth = loop_depth;
+        self
     }
 }
 
@@ -65,6 +100,7 @@ pub struct LocalTarget<'a> {
     pub kind: LocalKind,
     pub model: &'a str,
     pub fallback_model: Option<&'a str>,
+    pub loop_depth: Option<LoopDepth>,
     pub prompt: &'a str,
 }
 
@@ -75,6 +111,7 @@ impl std::fmt::Debug for LocalTarget<'_> {
             .field("kind", &self.kind)
             .field("model", &"<redacted>")
             .field("fallback_model", &self.fallback_model.map(|_| "<redacted>"))
+            .field("loop_depth", &self.loop_depth)
             .field("prompt", &"<redacted>")
             .finish()
     }
@@ -85,6 +122,7 @@ impl std::fmt::Debug for LocalTarget<'_> {
 pub struct LocalAnswer {
     pub text: String,
     pub used_fallback: bool,
+    pub loop_depth_status: LoopDepthStatus,
 }
 
 impl std::fmt::Debug for LocalAnswer {
@@ -92,6 +130,7 @@ impl std::fmt::Debug for LocalAnswer {
         f.debug_struct("LocalAnswer")
             .field("text", &"<redacted>")
             .field("used_fallback", &self.used_fallback)
+            .field("loop_depth_status", &self.loop_depth_status)
             .finish()
     }
 }
@@ -107,6 +146,7 @@ pub enum ClientError {
     TlsRootsInvalid,
     BadAnswer,
     TimeoutBound,
+    LoopDepthUnsupported,
 }
 
 impl std::fmt::Display for ClientError {
@@ -121,18 +161,29 @@ impl std::fmt::Display for ClientError {
             ClientError::TlsRootsInvalid => f.write_str("the tls root is not a certificate"),
             ClientError::BadAnswer => f.write_str("the model answer is missing"),
             ClientError::TimeoutBound => f.write_str("the timeout is outside the 60 second budget"),
+            ClientError::LoopDepthUnsupported => {
+                f.write_str("the adapter does not support a per-request loop depth")
+            }
         }
     }
 }
 
 /// The local model adapter implements this port.
 pub trait LocalModelPort {
+    /// `false` means a set loop depth fails closed before a request.
+    fn supports_per_request_loop_depth(&self, _kind: LocalKind) -> bool {
+        false
+    }
+
     fn complete(&self, target: &LocalTarget<'_>) -> Result<LocalAnswer, ClientError>;
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{LocalAnswer, LocalKind, LocalTarget};
+    use super::{
+        ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget, LoopDepth,
+        LoopDepthStatus,
+    };
 
     #[test]
     fn debug_redacts_the_prompt_and_the_model() {
@@ -141,6 +192,7 @@ mod tests {
             kind: LocalKind::Ollama,
             model: "model-secret-xyz",
             fallback_model: Some("fallback-secret-xyz"),
+            loop_depth: None,
             prompt: "prompt-secret-xyz",
         };
         let shown = format!("{target:?}");
@@ -151,6 +203,7 @@ mod tests {
         let answer = LocalAnswer {
             text: "answer-secret-xyz".to_string(),
             used_fallback: false,
+            loop_depth_status: LoopDepthStatus::RuntimeDefault,
         };
         let shown = format!("{answer:?}");
         assert!(!shown.contains("answer-secret-xyz"));
@@ -174,5 +227,49 @@ mod tests {
         let memory = include_str!("memory/mod.rs");
         assert!(!memory.contains("fn stored_row_count"));
         assert!(!memory.contains("fn file_contains"));
+    }
+
+    #[test]
+    fn loop_depth_accepts_one_through_eight() {
+        assert!(LoopDepth::new(0).is_none());
+        assert_eq!(LoopDepth::new(1).map(LoopDepth::get), Some(1));
+        assert_eq!(LoopDepth::new(8).map(LoopDepth::get), Some(8));
+        assert!(LoopDepth::new(9).is_none());
+        assert_eq!(LoopDepth::MIN, 1);
+        assert_eq!(LoopDepth::MAX, 8);
+    }
+
+    struct DepthAdapter;
+
+    impl LocalModelPort for DepthAdapter {
+        fn supports_per_request_loop_depth(&self, _kind: LocalKind) -> bool {
+            true
+        }
+
+        fn complete(&self, target: &LocalTarget<'_>) -> Result<LocalAnswer, ClientError> {
+            let depth = target.loop_depth.expect("depth");
+            Ok(LocalAnswer {
+                text: "applied".to_string(),
+                used_fallback: false,
+                loop_depth_status: LoopDepthStatus::Applied(depth),
+            })
+        }
+    }
+
+    #[test]
+    fn a_supporting_adapter_reports_the_applied_depth() {
+        let depth = LoopDepth::new(4).expect("depth");
+        let answer = DepthAdapter
+            .complete(&LocalTarget {
+                base: "http://127.0.0.1:9",
+                kind: LocalKind::LlamaCpp,
+                model: "local",
+                fallback_model: Some("other"),
+                loop_depth: Some(depth),
+                prompt: "hi",
+            })
+            .expect("applied");
+        assert_eq!(answer.loop_depth_status, LoopDepthStatus::Applied(depth));
+        assert!(DepthAdapter.supports_per_request_loop_depth(LocalKind::Ollama));
     }
 }

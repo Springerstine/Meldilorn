@@ -4,7 +4,7 @@
 - Date: 2026-12-05
 - Owner: Dev AI Harness. Reviewers: Dev Data, Dev Architect.
 - Format: MADR (https://adr.github.io/madr/)
-- Related: ADR-0003, ADR-0004. Phase 3 Q15 and Q17. PRD R-MDL-3, R-NFR-3. `../design/agent-runtime-and-models.md`. `../design/data-and-memory.md`.
+- Related: ADR-0003, ADR-0004, ADR-0022. Phase 3 Q15 and Q17. PRD R-MDL-3, R-NFR-3. `../design/agent-runtime-and-models.md`. `../design/data-and-memory.md`.
 - **Own words** (2026-12-05, 1:23:59 PM CT): "For the local model we want a Laya type classifier/orchestrator, as well as a light weight open source llm".
 - **Selected option (not the team pick).** "Record roles only, pick model after test".
 
@@ -75,6 +75,10 @@ S1b compares the Python package and the Rust Candle output before a product Laya
 ## Architecture lesson
 
 Split the classifier from the generator. Name candidates only. Pin a weight file after a measurement on the hardware floor. Store the embedding model id beside the vectors so a later model cannot read old vectors by accident.
+
+## Update (2026-12-18)
+
+ADR-0022 records the local LLM role. That role is a looped transformer behind `LocalModelPort`. This ADR still keeps `DecisionModelPort` for Laya. This ADR still requires a 16 GB CPU-only measurement before a weight pin. The measurement records peak RAM, tokens per second, and tool-call validity. ADR-0022 adds loop depth to that record. This ADR still names no weight file.
 
 ## Team detail
 

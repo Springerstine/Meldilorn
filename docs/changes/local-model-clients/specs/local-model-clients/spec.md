@@ -131,6 +131,41 @@ THE SYSTEM SHALL cap a response body at 16 MiB. `with_body_limit` SHALL allow a 
 - THEN `the_client_ignores_proxy_env` passes
 - AND the loopback server receives the request
 
+### Requirement: Loop depth fails closed
+
+WHEN the caller sets a loop depth, THE SYSTEM SHALL accept only the integers 1 to 8. WHEN the adapter does not support a per-request loop depth, THE SYSTEM SHALL return `ClientError::LoopDepthUnsupported`. THE SYSTEM SHALL NOT open an HTTP request. THE SYSTEM SHALL NOT run the fallback. WHEN `loop_depth` is absent, THE SYSTEM SHALL send the existing JSON body. THE SYSTEM SHALL report `LoopDepthStatus::RuntimeDefault`. WHEN the fallback runs, THE SYSTEM SHALL use the runtime default.
+
+#### Scenario: Bounds and the wire
+
+- WHEN `LoopDepth::new` receives 0
+- THEN the result is `None`
+- WHEN the value is 1 or 8
+- THEN the result is `Some`
+- AND `loop_depth_accepts_one_through_eight` passes
+- WHEN the value is 9
+- THEN the result is `None`
+- WHEN `loop_depth` is 4
+- AND the adapter does not support a per-request depth
+- THEN `a_requested_loop_depth_fails_before_http_and_skips_fallback` passes
+- AND the client makes zero HTTP calls
+- WHEN `loop_depth` is absent
+- THEN `an_unset_loop_depth_keeps_the_runtime_default` passes
+- AND the body has no `loop_depth` field
+- WHEN a test adapter reports support
+- THEN `a_supporting_adapter_reports_the_applied_depth` passes
+- AND the status is `Applied`
+
+### Requirement: Old profiles omit loop depth
+
+WHEN a profile or a bundle has no `loop_depth` key, THE SYSTEM SHALL load that model with `loop_depth` absent. WHEN the stored value is 4, THE SYSTEM SHALL round-trip it. WHEN the value is 0, 9, the string `"4"`, the number `4.0`, or an unknown key, THE SYSTEM SHALL reject the file. `schema_version` stays 0. A bundle import still writes no `local-model.json`.
+
+#### Scenario: Codec and bundle
+
+- WHEN the old JSON has no `loop_depth` key
+- THEN `loop_depth_loads_from_old_json_and_rejects_bad_values` passes
+- AND `bundle_loop_depth_round_trips_and_rejects_bad_values` passes
+- AND the pin digest does not change
+
 ## MODIFIED Requirements
 
 ## REMOVED Requirements

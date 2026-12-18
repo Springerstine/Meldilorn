@@ -6,7 +6,7 @@
 use super::codec::{decode, encode, JsonValue};
 use super::sha384::sha384_hex;
 use super::{valid_profile_id, Profile};
-use crate::model::{LocalKind, ModelRef};
+use crate::model::ModelRef;
 use crate::safety::{AuditPort, AuditRow, Outcome};
 use crate::share::{owner_id_from_bytes, parse_scope_name, sharing_text_ok};
 
@@ -246,16 +246,7 @@ fn bundle_value(profile: &Profile, pins: &[ModulePin], secret_names: &[&str]) ->
         ("modules".to_string(), JsonValue::Array(modules)),
     ];
     if let Some(model) = profile.model() {
-        fields.push((
-            "model".to_string(),
-            JsonValue::Object(vec![
-                (
-                    "kind".to_string(),
-                    JsonValue::String(model.kind.as_str().to_string()),
-                ),
-                ("name".to_string(), JsonValue::String(model.name.clone())),
-            ]),
-        ));
+        fields.push(("model".to_string(), super::codec::model_value(model)));
     }
     JsonValue::Object(fields)
 }
@@ -281,17 +272,35 @@ fn bundle_has_model(fields: &[(String, JsonValue)]) -> Result<bool, BundleError>
 
 fn read_bundle_model(value: &JsonValue) -> Result<ModelRef, BundleError> {
     let fields = value.object().map_err(|_| BundleError::Codec)?;
-    super::codec::exact_keys(fields, &["kind", "name"]).map_err(|_| BundleError::Codec)?;
-    let kind = LocalKind::parse(
-        required(fields, "kind")?
-            .string()
-            .map_err(|_| BundleError::Codec)?,
-    )
-    .ok_or(BundleError::Codec)?;
-    let name = required(fields, "name")?
-        .string()
-        .map_err(|_| BundleError::Codec)?;
-    ModelRef::new(kind, name).ok_or(BundleError::BadName)
+    let has_depth = fields.iter().any(|(key, _)| key == "loop_depth");
+    if has_depth {
+        super::codec::exact_keys(fields, &["kind", "loop_depth", "name"])
+            .map_err(|_| BundleError::Codec)?;
+    } else {
+        super::codec::exact_keys(fields, &["kind", "name"]).map_err(|_| BundleError::Codec)?;
+    }
+    match super::codec::model_from_fields(fields) {
+        Ok(model) => Ok(model),
+        Err(_) if model_name_rejected(fields) => Err(BundleError::BadName),
+        Err(_) => Err(BundleError::Codec),
+    }
+}
+
+fn model_name_rejected(fields: &[(String, JsonValue)]) -> bool {
+    let Some(kind) = required(fields, "kind")
+        .ok()
+        .and_then(|value| value.string().ok())
+        .and_then(crate::model::LocalKind::parse)
+    else {
+        return false;
+    };
+    let Some(name) = required(fields, "name")
+        .ok()
+        .and_then(|value| value.string().ok())
+    else {
+        return false;
+    };
+    ModelRef::new(kind, name).is_none()
 }
 
 fn checked_profile(profile: &Profile) -> Result<(), BundleError> {
@@ -451,7 +460,7 @@ fn pin_list(value: &JsonValue) -> Result<Vec<ModulePin>, BundleError> {
 #[cfg(test)]
 mod tests {
     use super::{check_pin, export_profile, import_profile, pin_module, BundleError};
-    use crate::model::{LocalKind, ModelRef};
+    use crate::model::{LocalKind, LoopDepth, ModelRef};
     use crate::profile::Profile;
     use crate::safety::{AuditError, AuditPort, AuditRow};
     use crate::share::owner_id_from_bytes;
@@ -554,5 +563,66 @@ mod tests {
         assert!(!std::str::from_utf8(&exported)
             .expect("utf8")
             .contains("local-model.json"));
+    }
+
+    #[test]
+    fn bundle_loop_depth_round_trips_and_rejects_bad_values() {
+        let local = owner_id_from_bytes(&owner());
+        let other = [9u8; 16];
+        let mut audit = Rec(Vec::new());
+        let pin = pin_module("search", "1", b"bytes").expect("pin");
+        let digest = pin.digest().to_string();
+        let plain = ModelRef::new(LocalKind::Ollama, "llama3").expect("name");
+        let profile = Profile::new_with_model(
+            "home",
+            &local,
+            "Home",
+            vec!["search".to_string()],
+            Some(plain.clone()),
+        )
+        .expect("profile");
+        let exported =
+            export_profile(&profile, &[pin], &["api_token"], &["raw-secret"]).expect("export");
+        let text = std::str::from_utf8(&exported).expect("utf8");
+        assert!(!text.contains("loop_depth"));
+        assert!(!text.contains("local-model.json"));
+        let loaded = import_profile(&exported, &other, &["raw-secret"], &mut audit).expect("old");
+        assert_eq!(loaded.profile.model(), Some(&plain));
+        let depth = LoopDepth::new(4).expect("depth");
+        let deep = plain.clone().with_loop_depth(Some(depth));
+        let with_depth = Profile::new_with_model(
+            "home",
+            &local,
+            "Home",
+            vec!["search".to_string()],
+            Some(deep.clone()),
+        )
+        .expect("profile");
+        let pin = pin_module("search", "1", b"bytes").expect("pin");
+        assert_eq!(pin.digest(), digest);
+        let exported =
+            export_profile(&with_depth, &[pin], &["api_token"], &["raw-secret"]).expect("export");
+        let text = std::str::from_utf8(&exported).expect("utf8");
+        assert!(text.contains("\"loop_depth\":4"));
+        let loaded = import_profile(&exported, &other, &["raw-secret"], &mut audit).expect("round");
+        assert_eq!(loaded.profile.model(), Some(&deep));
+        let old = text.replace(",\"loop_depth\":4", "");
+        let loaded =
+            import_profile(old.as_bytes(), &other, &["raw-secret"], &mut audit).expect("omit");
+        assert_eq!(loaded.profile.model(), Some(&plain));
+        let model = r#"{"kind":"ollama","loop_depth":4,"name":"llama3"}"#;
+        for bad in [
+            r#"{"kind":"ollama","loop_depth":0,"name":"llama3"}"#,
+            r#"{"kind":"ollama","loop_depth":9,"name":"llama3"}"#,
+            r#"{"kind":"ollama","loop_depth":"4","name":"llama3"}"#,
+            r#"{"kind":"ollama","loop_depth":4.0,"name":"llama3"}"#,
+            r#"{"kind":"ollama","name":"llama3","extra":1}"#,
+        ] {
+            let replaced = text.replace(model, bad);
+            assert!(
+                import_profile(replaced.as_bytes(), &other, &["raw-secret"], &mut audit).is_err(),
+                "{bad}"
+            );
+        }
     }
 }
