@@ -88,6 +88,8 @@ fn run_profile(
 
 #[cfg(feature = "shell")]
 fn run_shell() {
+    use tauri::Manager;
+
     let dir = match meldi_core::owner_data_dir() {
         Ok(dir) => dir,
         Err(_) => {
