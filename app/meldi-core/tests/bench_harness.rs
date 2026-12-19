@@ -69,6 +69,10 @@ fn an_in_process_stub_passes_the_gate() {
         assert!(!shown.contains(case.prompt));
     }
     assert!(!shown.contains("alpha-path"));
+    assert!(!shown.contains("notes/today.md"));
+    assert!(!shown.contains("notes/work"));
+    assert!(!shown.contains("notes/plan.md"));
+    assert!(!shown.contains("roadmap"));
 }
 
 #[test]

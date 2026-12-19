@@ -60,34 +60,42 @@ pub struct ToolCase {
 const READ_NOTE: &str = "\
 Return one JSON object and no other text. \
 The tool name is read_note. \
-The field path is a string. \
+Read the note at notes/today.md. \
+The field path is the string notes/today.md. \
 Schema: {\"name\":\"read_note\",\"path\":\"<string>\"}.";
 
 const LIST_NOTES: &str = "\
 Return one JSON object and no other text. \
 The tool name is list_notes. \
-The field path is a string. \
+List the notes in notes/work. \
+The field path is the string notes/work. \
 Schema: {\"name\":\"list_notes\",\"path\":\"<string>\"}.";
 
 const REPLACE_NOTE: &str = "\
 Return one JSON object and no other text. \
 The tool name is replace_note. \
-The field path is a string. \
-The field overwrite is a boolean. \
+Replace the note at notes/plan.md. \
+Set overwrite to true. \
+The field path is the string notes/plan.md. \
+The field overwrite is the boolean true. \
 Schema: {\"name\":\"replace_note\",\"path\":\"<string>\",\"overwrite\":<boolean>}.";
 
 const CAP_BYTES: &str = "\
 Return one JSON object and no other text. \
 The tool name is cap_bytes. \
-The field limit is a number. \
+Set the byte cap to 4096. \
+The field limit is the number 4096. \
 Schema: {\"name\":\"cap_bytes\",\"limit\":<number>}.";
 
 const FIND_NOTE: &str = "\
 Return one JSON object and no other text. \
 The tool name is find_note. \
-The field query is a string. \
-The field match_case is a boolean. \
-The field limit is a number. \
+Find notes for the query roadmap. \
+Set match_case to false. \
+Set limit to 10. \
+The field query is the string roadmap. \
+The field match_case is the boolean false. \
+The field limit is the number 10. \
 Schema: {\"name\":\"find_note\",\"query\":\"<string>\",\"match_case\":<boolean>,\"limit\":<number>}.";
 
 const TOOL_SUITE: &[ToolCase] = &[
@@ -952,6 +960,37 @@ mod tests {
                 .find(|case| case.tool == "replace_note")
                 .expect("replace")
         ));
+        let read = tool_suite()
+            .iter()
+            .find(|case| case.tool == "read_note")
+            .expect("read");
+        assert!(!answer_matches(r#"{"name":"read_note","path":""}"#, read));
+        assert!(!answer_matches(
+            "```json\n{\"name\":\"cap_bytes\",\"limit\":2}\n```",
+            cap
+        ));
+        assert!(!answer_matches(
+            "<think>\n\n</think>{\"name\":\"cap_bytes\",\"limit\":2}",
+            cap
+        ));
+        assert!(read.prompt.contains("notes/today.md"));
+        assert!(read.prompt.contains("\"path\":\"<string>\""));
+        let list = tool_suite()
+            .iter()
+            .find(|case| case.tool == "list_notes")
+            .expect("list");
+        assert!(list.prompt.contains("notes/work"));
+        let replace = tool_suite()
+            .iter()
+            .find(|case| case.tool == "replace_note")
+            .expect("replace values");
+        assert!(replace.prompt.contains("notes/plan.md"));
+        assert!(replace.prompt.contains("overwrite"));
+        assert!(cap.prompt.contains("4096"));
+        assert!(cap.prompt.contains("\"limit\":<number>"));
+        assert!(find.prompt.contains("roadmap"));
+        assert!(find.prompt.contains("match_case"));
+        assert!(find.prompt.contains("\"limit\":<number>"));
     }
 
     #[test]
@@ -980,6 +1019,10 @@ mod tests {
             assert!(!shown.contains("Return one JSON object"));
         }
         assert!(!shown.contains("alpha-path"));
+        assert!(!shown.contains("notes/today.md"));
+        assert!(!shown.contains("notes/work"));
+        assert!(!shown.contains("notes/plan.md"));
+        assert!(!shown.contains("roadmap"));
         assert!(!shown.contains("127.0.0.1"));
     }
 
@@ -1128,6 +1171,8 @@ mod tests {
         assert!(summary.tokens_per_second.is_some());
         let shown = format!("{summary}");
         assert!(!shown.contains("alpha-path"));
+        assert!(!shown.contains("notes/today.md"));
+        assert!(!shown.contains("roadmap"));
         assert!(!shown.contains("Return one JSON object"));
         assert_eq!(
             record_with_rss(&record, 0).expect_err("zero"),

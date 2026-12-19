@@ -30,9 +30,12 @@ Use llama.cpp `llama-server`. The server README is https://github.com/ggml-org/l
 2. Pass `--host 127.0.0.1`. The README default host is `127.0.0.1`.
 3. Pass `--port` with the port you choose. Point the harness at that loopback URL.
 4. Pass `--n-gpu-layers 0`. The run stays on the CPU. The README default for that flag is `auto`.
-5. Leave `--model-url` unset. Leave `--hf-repo` unset. Those options download a weight.
+5. Pass `--ctx-size 8192` and `--parallel 1` on a 16 GiB CPU-only host. `--ctx-size` defaults to 0. Zero loads the model context. The flag is documented at https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md. `--parallel` sets the server slot count. The same README documents that flag.
+6. Leave `--model-url` unset. Leave `--hf-repo` unset. Those options download a weight.
 
-`Nanbeige4.3-3B` and `Spark-X2.6-4B` enable thinking by default. The Spark chat template sets `enable_thinking` to true when that field is absent. The Nanbeige4.3-3B chat template starts a thinking block when `enable_thinking` is not false. Thinking can fill `choices[0].message.content` with reasoning text. Thinking can also leave that field empty. Start `llama-server` with the same thinking flags for every candidate. Pass `--chat-template-kwargs` with `{"enable_thinking": false}`. You can also pass `--reasoning-format deepseek`. The server README documents both flags: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md. Record the flag with the results.
+On Dec 19 the owner saw an unbounded model context default, from 262K to 1M tokens, OOM-kill `llama-server` on a 15 to 16 GiB host. The owner observed about 12.15 GiB anon-rss. That number is one live observation. It is not a product target.
+
+`Nanbeige4.3-3B` and `Spark-X2.6-4B` enable thinking by default. The Spark chat template sets `enable_thinking` to true when that field is absent. The Nanbeige4.3-3B chat template starts a thinking block when `enable_thinking` is not false. Thinking can fill `choices[0].message.content` with reasoning text. Thinking can also leave that field empty. Start `llama-server` with `--reasoning off` for every candidate. That flag turns thinking off. The server README documents `--reasoning` as `on`, `off`, or `auto`: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md. `--chat-template-kwargs` with `{"enable_thinking": false}` is deprecated. The llama.cpp argument parser warns the operator to use `--reasoning off` instead. Source: https://github.com/ggml-org/llama.cpp/blob/master/common/arg.cpp. `--reasoning-format` does not turn thinking off. It chooses how thought tags are returned. `none` leaves thoughts in `message.content`. `deepseek` puts thoughts in `message.reasoning_content`. Record `--reasoning off` with the results.
 
 On Linux, `--pid` reads `VmHWM` from `/proc/<pid>/status`. `VmHWM` is the peak resident set size ("high water mark"). The manual page is https://man7.org/linux/man-pages/man5/proc_pid_status.5.html. That page says the value is inaccurate. The file shows the value in KiB. The harness multiplies that value by 1024 to get bytes. This path is Linux only.
 
@@ -65,9 +68,9 @@ The command prints one summary line. The line has the model id, byte counts, tim
 
 ## The suite and the clock
 
-The suite has five tool calls. Each prompt tells the model to return one JSON object and no other text. Each prompt names the tool and the field types. A string field must be a non-empty string. A number field must be a JSON number. A boolean field must be `true` or `false`. A string in a number field does not pass. A string in a boolean field does not pass.
+The suite has five tool calls. Each prompt tells the model to return one JSON object and no other text. Each prompt names the tool, the field types, and one concrete value. A string field must be a non-empty string. A number field must be a JSON number. A boolean field must be `true` or `false`. A string in a number field does not pass. A string in a boolean field does not pass. A fenced answer does not pass. A `<think>` tag does not pass. The harness does not strip either wrapper.
 
-The bench sends `stream` true to `/v1/chat/completions`. It also sends `stream_options.include_usage` true. The server README is https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md. [UNVERIFIED: this note did not re-check the current field names on that page.]
+The bench sends `stream` true to `/v1/chat/completions`. It also sends `stream_options.include_usage` true, `response_format` `json_object`, and `temperature` 0. The server README documents `response_format` with `{"type": "json_object"}`: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md. The normal local client does not send those two bench fields.
 
 `elapsed_ms` is the wall-clock time of the timed repeats. The clock starts after warm-up. The clock stops before the second peak read.
 

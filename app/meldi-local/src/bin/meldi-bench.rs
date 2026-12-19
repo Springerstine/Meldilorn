@@ -685,6 +685,8 @@ mod tests {
         assert_eq!(summary.peak_rss_bytes, 1024 * 1024);
         let shown = summary.to_string();
         assert!(!shown.contains("alpha-path"));
+        assert!(!shown.contains("notes/today.md"));
+        assert!(!shown.contains("roadmap"));
         assert!(!shown.contains("Return one JSON object"));
         let zero = write_status(&root, 0);
         let mut zero_args = parsed;
