@@ -8,12 +8,16 @@
 use std::env;
 #[cfg(test)]
 use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path as FsPath, PathBuf};
 use std::process::ExitCode;
+#[cfg(target_os = "windows")]
+use std::process::{Command, Stdio};
 
+#[cfg(target_os = "windows")]
+use meldi_core::{parse_peak_working_set, STATUS_READ_CAP};
 use meldi_core::{
-    read_peak_rss_file, record_with_rss, run_timed, BenchError, BenchSummary, LocalKind,
-    LocalModelPort, LoopDepth, TimedRequest, REPEATS_MAX, RSS_GATE_BYTES, WARMUP_MAX,
+    peak_rss_in_gate, read_peak_rss_file, record_with_rss, run_timed, BenchError, BenchSamplePort,
+    BenchSummary, LocalKind, LoopDepth, TimedRequest, REPEATS_MAX, WARMUP_MAX,
 };
 use meldi_local::LocalClient;
 
@@ -48,11 +52,17 @@ fn main() -> ExitCode {
 }
 
 #[derive(Debug)]
+enum PeakSource {
+    File(PathBuf),
+    Pid(u32),
+}
+
+#[derive(Debug)]
 struct Parsed {
     model_id: String,
     base_url: String,
     loop_depth: Option<LoopDepth>,
-    status_path: PathBuf,
+    source: PeakSource,
     warmup: u32,
     repeats: u32,
 }
@@ -61,9 +71,9 @@ fn usage() -> &'static str {
     "meldi-bench --model <candidate> --base-url http://127.0.0.1:<port> (--pid <pid> | --rss-status-path <file>) [--loop-depth <1-8>] [--warmup <0-8>] [--repeats <1-8>]"
 }
 
-fn drive(port: &dyn LocalModelPort, parsed: &Parsed) -> Result<BenchSummary, BenchError> {
-    let early = read_peak_rss_file(&parsed.status_path)?;
-    if !rss_in_gate(early) {
+fn drive(port: &dyn BenchSamplePort, parsed: &Parsed) -> Result<BenchSummary, BenchError> {
+    let early = read_peak(&parsed.source)?;
+    if !peak_rss_in_gate(early) {
         return Err(BenchError::RssGate);
     }
     let request = TimedRequest {
@@ -75,12 +85,76 @@ fn drive(port: &dyn LocalModelPort, parsed: &Parsed) -> Result<BenchSummary, Ben
         repeats: parsed.repeats,
     };
     let record = run_timed(port, &request)?;
-    let rss = read_peak_rss_file(&parsed.status_path)?;
+    let rss = read_peak(&parsed.source)?;
     record_with_rss(&record, rss)
 }
 
-fn rss_in_gate(bytes: u64) -> bool {
-    (1..=RSS_GATE_BYTES).contains(&bytes)
+fn read_peak(source: &PeakSource) -> Result<u64, BenchError> {
+    match source {
+        PeakSource::File(path) => read_peak_rss_file(path),
+        PeakSource::Pid(pid) => read_pid_peak(*pid),
+    }
+}
+
+fn read_pid_peak(pid: u32) -> Result<u64, BenchError> {
+    #[cfg(target_os = "linux")]
+    {
+        read_peak_rss_file(FsPath::new(&format!("/proc/{pid}/status")))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        read_windows_peak(pid)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        let _ = pid;
+        Err(BenchError::PidOs)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn read_windows_peak(pid: u32) -> Result<u64, BenchError> {
+    let root = env::var("SystemRoot").map_err(|_| BenchError::StatusFile)?;
+    if !windows_root_ok(&root) {
+        return Err(BenchError::StatusFile);
+    }
+    let exe = FsPath::new(&root)
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
+    let script = format!("(Get-Process -Id {pid} -ErrorAction Stop).PeakWorkingSet64");
+    let output = Command::new(&exe)
+        .arg("-NoProfile")
+        .arg("-NonInteractive")
+        .arg("-Command")
+        .arg(script)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|_| BenchError::StatusFile)?;
+    if !output.status.success()
+        || u64::try_from(output.stdout.len()).unwrap_or(u64::MAX) > STATUS_READ_CAP
+    {
+        return Err(BenchError::StatusFile);
+    }
+    let text = String::from_utf8(output.stdout).map_err(|_| BenchError::StatusFile)?;
+    let bytes = parse_peak_working_set(&text).ok_or(BenchError::StatusFile)?;
+    if !peak_rss_in_gate(bytes) {
+        return Err(BenchError::RssGate);
+    }
+    Ok(bytes)
+}
+
+#[cfg(target_os = "windows")]
+fn windows_root_ok(root: &str) -> bool {
+    !root.is_empty()
+        && !root.contains('"')
+        && !root.contains('\'')
+        && !root.contains('\n')
+        && !root.contains('\r')
+        && !root.contains("..")
+        && FsPath::new(root).is_absolute()
 }
 
 fn parse_args(args: &[String]) -> Result<Parsed, &'static str> {
@@ -167,16 +241,16 @@ fn parse_args(args: &[String]) -> Result<Parsed, &'static str> {
     }
     let model_id = model.ok_or("the model id is missing")?;
     let base_url = base.ok_or("the base url is missing")?;
-    let status_path = match (pid, path) {
-        (Some(pid), None) => PathBuf::from(format!("/proc/{pid}/status")),
-        (None, Some(path)) => path,
+    let source = match (pid, path) {
+        (Some(pid), None) => PeakSource::Pid(pid),
+        (None, Some(path)) => PeakSource::File(path),
         _ => return Err("pass one of --pid or --rss-status-path"),
     };
     Ok(Parsed {
         model_id,
         base_url,
         loop_depth: depth,
-        status_path,
+        source,
         warmup,
         repeats,
     })
@@ -227,8 +301,8 @@ mod tests {
 
     use super::{drive, parse_args, usage, write_status};
     use meldi_core::{
-        llama_completion_envelope, passing_answer, tool_suite, BenchError, ClientError,
-        LocalAnswer, LocalModelPort, LocalTarget, LoopDepthStatus, NANBEIGE_43,
+        passing_answer, tool_suite, BenchError, BenchSample, BenchSamplePort, ClientError,
+        LocalTarget, LoopDepthStatus, NANBEIGE_43,
     };
 
     struct Stub {
@@ -240,32 +314,34 @@ mod tests {
         path: std::path::PathBuf,
     }
 
-    impl LocalModelPort for Rewrite {
-        fn complete(&self, target: &LocalTarget<'_>) -> Result<LocalAnswer, ClientError> {
+    impl BenchSamplePort for Rewrite {
+        fn sample(&self, target: &LocalTarget<'_>) -> Result<BenchSample, ClientError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             std::fs::write(&self.path, "Name:\tnone\nVmHWM:\t4096 kB\n").expect("rewrite");
             let case = tool_suite()
                 .iter()
                 .find(|case| case.prompt == target.prompt)
                 .expect("case");
-            Ok(LocalAnswer {
-                text: llama_completion_envelope(&passing_answer(case)),
-                used_fallback: false,
+            Ok(BenchSample {
+                text: passing_answer(case),
+                completion_tokens: 4,
+                ttft_ms: 6,
                 loop_depth_status: LoopDepthStatus::RuntimeDefault,
             })
         }
     }
 
-    impl LocalModelPort for Stub {
-        fn complete(&self, target: &LocalTarget<'_>) -> Result<LocalAnswer, ClientError> {
+    impl BenchSamplePort for Stub {
+        fn sample(&self, target: &LocalTarget<'_>) -> Result<BenchSample, ClientError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             let case = tool_suite()
                 .iter()
                 .find(|case| case.prompt == target.prompt)
                 .expect("case");
-            Ok(LocalAnswer {
-                text: llama_completion_envelope(&passing_answer(case)),
-                used_fallback: false,
+            Ok(BenchSample {
+                text: passing_answer(case),
+                completion_tokens: 4,
+                ttft_ms: 6,
                 loop_depth_status: LoopDepthStatus::RuntimeDefault,
             })
         }
@@ -326,10 +402,10 @@ mod tests {
             "2".into(),
         ])
         .expect("pid");
-        assert_eq!(
-            parsed.status_path,
-            std::path::PathBuf::from(format!("/proc/{other}/status"))
-        );
+        match parsed.source {
+            super::PeakSource::Pid(pid) => assert_eq!(pid, other),
+            super::PeakSource::File(_) => panic!("pid"),
+        }
         assert_eq!(parsed.warmup, 0);
         assert_eq!(parsed.repeats, 2);
         assert!(parse_args(&[
@@ -399,7 +475,7 @@ mod tests {
         assert!(!shown.contains("Return one JSON object"));
         let zero = write_status(&root, 0);
         let mut zero_args = parsed;
-        zero_args.status_path = zero;
+        zero_args.source = super::PeakSource::File(zero);
         zero_args.warmup = 0;
         let calls = port.calls.load(Ordering::SeqCst);
         let err = drive(&port, &zero_args).expect_err("zero");

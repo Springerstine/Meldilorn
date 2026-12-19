@@ -180,6 +180,102 @@ pub fn llama_assistant_text(body: &str) -> Option<String> {
     }
 }
 
+/// One integer field on a chat chunk. `Bad` is present and not a positive integer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CountField {
+    Absent,
+    Bad,
+    Value(u64),
+}
+
+/// One server-sent chat chunk. The content is assistant text. It is not the raw line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatChunk {
+    pub content: Option<String>,
+    pub predicted_n: CountField,
+    pub completion_tokens: CountField,
+}
+
+/// Read one `/v1/chat/completions` stream chunk. Malformed JSON yields `None`.
+pub fn chat_stream_chunk(body: &str) -> Option<ChatChunk> {
+    let value = codec::decode(body.as_bytes()).ok()?;
+    let fields = value.object().ok()?;
+    let content = chunk_content(fields)?;
+    let predicted_n = nested_count(fields, "timings", "predicted_n")?;
+    let completion_tokens = nested_count(fields, "usage", "completion_tokens")?;
+    Some(ChatChunk {
+        content,
+        predicted_n,
+        completion_tokens,
+    })
+}
+
+fn chunk_content(fields: &[(String, codec::JsonValue)]) -> Option<Option<String>> {
+    let Some(choices) = object_value(fields, "choices") else {
+        return Some(None);
+    };
+    let items = choices.array().ok()?;
+    let Some(first) = items.first() else {
+        return Some(None);
+    };
+    let first = first.object().ok()?;
+    if let Some(delta) = object_value(first, "delta") {
+        return string_field(delta.object().ok()?, "content");
+    }
+    if let Some(message) = object_value(first, "message") {
+        return string_field(message.object().ok()?, "content");
+    }
+    Some(None)
+}
+
+fn string_field(fields: &[(String, codec::JsonValue)], key: &str) -> Option<Option<String>> {
+    let Some(value) = object_value(fields, key) else {
+        return Some(None);
+    };
+    let text = value.string().ok()?;
+    if text.is_empty() {
+        Some(None)
+    } else {
+        Some(Some(text.to_string()))
+    }
+}
+
+fn nested_count(
+    fields: &[(String, codec::JsonValue)],
+    object_key: &str,
+    field_key: &str,
+) -> Option<CountField> {
+    let Some(value) = object_value(fields, object_key) else {
+        return Some(CountField::Absent);
+    };
+    let fields = value.object().ok()?;
+    let Some(value) = object_value(fields, field_key) else {
+        return Some(CountField::Absent);
+    };
+    let codec::JsonValue::Number(text) = value else {
+        return Some(CountField::Bad);
+    };
+    Some(match positive_u64(text) {
+        Some(number) => CountField::Value(number),
+        None => CountField::Bad,
+    })
+}
+
+fn positive_u64(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    if text.len() > 1 && text.starts_with('0') {
+        return None;
+    }
+    let number = text.parse::<u64>().ok()?;
+    if number == 0 {
+        None
+    } else {
+        Some(number)
+    }
+}
+
 fn object_value<'a>(
     fields: &'a [(String, codec::JsonValue)],
     key: &str,

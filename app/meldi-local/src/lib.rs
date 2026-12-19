@@ -12,6 +12,7 @@
 
 mod answer;
 mod listen;
+mod sse;
 mod tls;
 mod trust;
 
@@ -21,8 +22,9 @@ pub use listen::{health_is_pq, request_health, ListenError, LoopbackListener};
 
 pub use trust::{AwsLcSigner, AwsLcVerifier, TrustParts, TrustPaths};
 
+use std::io::Read;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustls::crypto::aws_lc_rs::cipher_suite::TLS13_AES_256_GCM_SHA384;
 use rustls::crypto::aws_lc_rs::default_provider;
@@ -30,8 +32,9 @@ use rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768;
 use rustls::crypto::CryptoProvider;
 
 pub use meldi_core::{
-    run_bench, BenchError, BenchInput, BenchSummary, ClientError, LocalAnswer, LocalKind,
-    LocalModelPort, LocalTarget, LoopDepth, LoopDepthStatus, NANBEIGE_43, RSS_GATE_BYTES,
+    run_bench, run_timed, BenchError, BenchInput, BenchSample, BenchSamplePort, BenchSummary,
+    ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget, LoopDepth, LoopDepthStatus,
+    NANBEIGE_43, RSS_GATE_BYTES,
 };
 
 /// Default response cap. 16 MiB.
@@ -182,11 +185,117 @@ impl LocalClient {
             Err(err) => Err(map_error(err, target.base.starts_with("https://"))),
         }
     }
+
+    /// Stream one llama.cpp completion for the benchmark.
+    /// A set loop depth returns before HTTP. The text is assistant text.
+    pub fn observe(&self, target: &LocalTarget<'_>) -> Result<BenchSample, ClientError> {
+        if target.loop_depth.is_some() && !self.supports_per_request_loop_depth(target.kind) {
+            return Err(ClientError::LoopDepthUnsupported);
+        }
+        if !host_is_loopback(target.base) {
+            return Err(ClientError::HostBlocked);
+        }
+        if target.base.starts_with("https://") && !self.has_tls_roots {
+            return Err(ClientError::TlsRootsMissing);
+        }
+        if target.kind != LocalKind::LlamaCpp {
+            return Err(ClientError::BadAnswer);
+        }
+        if target.loop_depth.is_some() {
+            return Err(ClientError::LoopDepthUnsupported);
+        }
+        self.stream_once(target)
+    }
+
+    fn stream_once(&self, target: &LocalTarget<'_>) -> Result<BenchSample, ClientError> {
+        let url = endpoint(target.base, target.kind);
+        let body = stream_body(target.model, target.prompt);
+        let started = Instant::now();
+        let https = target.base.starts_with("https://");
+        let mut response = self
+            .agent
+            .post(&url)
+            .send(body)
+            .map_err(|err| map_error(err, https))?;
+        if response.status().as_u16() != 200 {
+            return Err(ClientError::Unreachable);
+        }
+        let mut reader = response
+            .body_mut()
+            .with_config()
+            .limit(self.body_limit)
+            .reader();
+        let mut parser = sse::SseParser::new(self.body_limit);
+        let mut ttft_ms = None;
+        loop {
+            let Some(line) = read_capped_line(&mut reader, self.body_limit)? else {
+                return Err(ClientError::BadAnswer);
+            };
+            match parser.push_line(&line)? {
+                sse::SseStep::FirstContent if ttft_ms.is_none() => {
+                    ttft_ms = Some(elapsed_ms(started.elapsed()));
+                }
+                sse::SseStep::Done => break,
+                sse::SseStep::Continue | sse::SseStep::FirstContent => {}
+            }
+        }
+        let parsed = parser.finish()?;
+        let ttft_ms = ttft_ms.ok_or(ClientError::BadAnswer)?;
+        Ok(BenchSample {
+            text: parsed.text,
+            completion_tokens: parsed.completion_tokens,
+            ttft_ms,
+            loop_depth_status: LoopDepthStatus::RuntimeDefault,
+        })
+    }
+}
+
+fn elapsed_ms(elapsed: Duration) -> u64 {
+    u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn read_capped_line(reader: &mut impl Read, cap: u64) -> Result<Option<String>, ClientError> {
+    let mut buf = Vec::new();
+    let mut byte = [0_u8; 1];
+    loop {
+        let read = reader
+            .read(&mut byte)
+            .map_err(|_| ClientError::Unreachable)?;
+        if read == 0 {
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+        if u64::try_from(buf.len()).unwrap_or(u64::MAX) >= cap {
+            return Err(ClientError::BodyTooLarge);
+        }
+        if byte[0] == b'\n' {
+            break;
+        }
+        buf.push(byte[0]);
+    }
+    let text = String::from_utf8(buf).map_err(|_| ClientError::BadAnswer)?;
+    Ok(Some(text.trim_end_matches('\r').to_string()))
+}
+
+fn stream_body(model: &str, prompt: &str) -> String {
+    let model = json_string(model);
+    let prompt = json_string(prompt);
+    format!(
+        "{{\"model\":{model},\"messages\":[{{\"role\":\"user\",\"content\":{prompt}}}],\"stream\":true,\"stream_options\":{{\"include_usage\":true}}}}"
+    )
 }
 
 impl LocalModelPort for LocalClient {
     fn complete(&self, target: &LocalTarget<'_>) -> Result<LocalAnswer, ClientError> {
         LocalClient::complete(self, target)
+    }
+}
+
+impl BenchSamplePort for LocalClient {
+    fn sample(&self, target: &LocalTarget<'_>) -> Result<BenchSample, ClientError> {
+        LocalClient::observe(self, target)
     }
 }
 

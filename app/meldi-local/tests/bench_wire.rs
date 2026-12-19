@@ -16,7 +16,6 @@ fn input(rss: u64, depth: Option<LoopDepth>) -> BenchInput<'static> {
         loop_depth: depth,
         peak_rss_bytes: rss,
         elapsed_ms: 1000,
-        ttft_ms: None,
     }
 }
 

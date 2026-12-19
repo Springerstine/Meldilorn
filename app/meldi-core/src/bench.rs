@@ -11,9 +11,7 @@ use std::io::Read;
 use std::path::Path;
 use std::time::Instant;
 
-use crate::model::{
-    ClientError, LocalKind, LocalModelPort, LocalTarget, LoopDepth, LoopDepthStatus,
-};
+use crate::model::{ClientError, LocalKind, LocalTarget, LoopDepth, LoopDepthStatus};
 use crate::profile::JsonScalar;
 use crate::safety::LoopDepthAudit;
 
@@ -179,7 +177,6 @@ pub struct BenchInput<'a> {
     pub loop_depth: Option<LoopDepth>,
     pub peak_rss_bytes: u64,
     pub elapsed_ms: u64,
-    pub ttft_ms: Option<u64>,
 }
 
 /// One timed request. Warm-up calls are not scored. Repeats are scored.
@@ -197,6 +194,7 @@ pub struct TimedRequest<'a> {
 pub struct TimedRecord {
     pub model_id: String,
     pub elapsed_ms: u64,
+    pub ttft_ms: Option<u64>,
     pub tool_pass: u32,
     pub tool_total: u32,
     pub tokens_per_second: Option<u64>,
@@ -246,6 +244,9 @@ pub enum BenchError {
     HostBlocked,
     StatusFile,
     BadCount,
+    Sample,
+    TokenCount,
+    PidOs,
 }
 
 impl fmt::Display for BenchError {
@@ -256,9 +257,38 @@ impl fmt::Display for BenchError {
             Self::HostBlocked => "the benchmark host is not loopback",
             Self::StatusFile => "the status file was not accepted",
             Self::BadCount => "the warmup or the repeat count is not allowed",
+            Self::Sample => "the benchmark sample was not accepted",
+            Self::TokenCount => "the completion token count was not accepted",
+            Self::PidOs => "this operating system has no pid sampler. use --rss-status-path",
         };
         formatter.write_str(text)
     }
+}
+
+/// One observed completion. The text is assistant text. It is not a prompt.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BenchSample {
+    pub text: String,
+    pub completion_tokens: u64,
+    pub ttft_ms: u64,
+    pub loop_depth_status: LoopDepthStatus,
+}
+
+impl fmt::Debug for BenchSample {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("BenchSample")
+            .field("text", &"<redacted>")
+            .field("completion_tokens", &self.completion_tokens)
+            .field("ttft_ms", &self.ttft_ms)
+            .field("loop_depth_status", &self.loop_depth_status)
+            .finish()
+    }
+}
+
+/// The bench calls this port. The adapter owns HTTP. The core does not.
+pub trait BenchSamplePort {
+    fn sample(&self, target: &LocalTarget<'_>) -> Result<BenchSample, ClientError>;
 }
 
 /// Read `VmHWM` from a `/proc/<pid>/status` snapshot. The unit in that file is KiB.
@@ -294,16 +324,45 @@ pub fn read_peak_rss_file(path: &Path) -> Result<u64, BenchError> {
     peak_rss_from_status(&text).ok_or(BenchError::StatusFile)
 }
 
+/// Read one PowerShell `PeakWorkingSet64` line. The unit is bytes.
+/// A trailing newline is allowed. The text must be a canonical positive integer.
+pub fn parse_peak_working_set(text: &str) -> Option<u64> {
+    if u64::try_from(text.len()).unwrap_or(u64::MAX) > STATUS_READ_CAP {
+        return None;
+    }
+    let text = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(text);
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    if text.len() > 1 && text.starts_with('0') {
+        return None;
+    }
+    let number = text.parse::<u64>().ok()?;
+    if number == 0 {
+        None
+    } else {
+        Some(number)
+    }
+}
+
+/// The 16 GiB CPU-only gate. A pass is 1 byte through 16 GiB.
+pub fn peak_rss_in_gate(bytes: u64) -> bool {
+    (1..=RSS_GATE_BYTES).contains(&bytes)
+}
+
 /// Run the fixed suite against a local model port.
 /// Peak RSS must be from 1 byte through 16 GiB. Any other value returns an error
 /// and does not call the port.
 /// A set depth on a runtime that does not support it records `unsupported` and stops.
 pub fn run_bench(
-    port: &dyn LocalModelPort,
+    port: &dyn BenchSamplePort,
     input: &BenchInput<'_>,
 ) -> Result<BenchSummary, BenchError> {
     check_target(input.model_id, input.base)?;
-    if !rss_in_gate(input.peak_rss_bytes) {
+    if !peak_rss_in_gate(input.peak_rss_bytes) {
         return Err(BenchError::RssGate);
     }
     let outcome = score_suite(
@@ -312,13 +371,12 @@ pub fn run_bench(
         input.kind,
         input.model_id,
         input.loop_depth,
-    );
+    )?;
     Ok(summary_from_outcome(
         input.model_id,
         input.loop_depth,
         input.peak_rss_bytes,
         input.elapsed_ms,
-        input.ttft_ms,
         planned_total(1),
         &outcome,
     ))
@@ -327,7 +385,7 @@ pub fn run_bench(
 /// Warm up, then time `repeats` scored passes with `Instant`.
 /// The record has no peak RSS yet. `record_with_rss` applies the gate.
 pub fn run_timed(
-    port: &dyn LocalModelPort,
+    port: &dyn BenchSamplePort,
     request: &TimedRequest<'_>,
 ) -> Result<TimedRecord, BenchError> {
     check_target(request.model_id, request.base)?;
@@ -341,7 +399,7 @@ pub fn run_timed(
             request.kind,
             request.model_id,
             request.loop_depth,
-        );
+        )?;
         if outcome.stopped {
             return Ok(record_from_outcome(
                 request,
@@ -352,10 +410,7 @@ pub fn run_timed(
         }
     }
     let started = Instant::now();
-    let mut pass = 0_u32;
-    let mut units = 0_u64;
-    let mut status = LoopDepthAudit::RuntimeDefault;
-    let mut stopped = false;
+    let mut combined = SuiteOutcome::empty();
     for _ in 0..request.repeats {
         let outcome = score_suite(
             port,
@@ -363,26 +418,13 @@ pub fn run_timed(
             request.kind,
             request.model_id,
             request.loop_depth,
-        );
-        pass = pass.saturating_add(outcome.pass);
-        units = units.saturating_add(outcome.units);
-        status = outcome.status;
-        if outcome.stopped {
-            stopped = true;
+        )?;
+        combined.merge(outcome);
+        if combined.stopped {
             break;
         }
     }
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let combined = SuiteOutcome {
-        pass,
-        units,
-        status: if stopped {
-            LoopDepthAudit::Unsupported
-        } else {
-            status
-        },
-        stopped,
-    };
     Ok(record_from_outcome(
         request,
         elapsed_ms,
@@ -396,7 +438,7 @@ pub fn record_with_rss(
     record: &TimedRecord,
     peak_rss_bytes: u64,
 ) -> Result<BenchSummary, BenchError> {
-    if !rss_in_gate(peak_rss_bytes) {
+    if !peak_rss_in_gate(peak_rss_bytes) {
         return Err(BenchError::RssGate);
     }
     Ok(BenchSummary {
@@ -404,17 +446,13 @@ pub fn record_with_rss(
         peak_rss_bytes,
         gate_pass: score_passes(record),
         elapsed_ms: record.elapsed_ms,
-        ttft_ms: None,
+        ttft_ms: record.ttft_ms,
         tokens_per_second: record.tokens_per_second,
         tool_pass: record.tool_pass,
         tool_total: record.tool_total,
         loop_depth: record.loop_depth,
         loop_depth_status: record.loop_depth_status,
     })
-}
-
-fn rss_in_gate(bytes: u64) -> bool {
-    (1..=RSS_GATE_BYTES).contains(&bytes)
 }
 
 fn planned_total(repeats: u32) -> u32 {
@@ -434,21 +472,46 @@ fn check_target(model_id: &str, base: &str) -> Result<(), BenchError> {
 
 struct SuiteOutcome {
     pass: u32,
-    units: u64,
+    tokens: u64,
+    ttft_sum: u64,
+    ttft_count: u32,
     status: LoopDepthAudit,
     stopped: bool,
 }
 
+impl SuiteOutcome {
+    fn empty() -> Self {
+        Self {
+            pass: 0,
+            tokens: 0,
+            ttft_sum: 0,
+            ttft_count: 0,
+            status: LoopDepthAudit::RuntimeDefault,
+            stopped: false,
+        }
+    }
+
+    fn merge(&mut self, outcome: Self) {
+        self.pass = self.pass.saturating_add(outcome.pass);
+        self.tokens = self.tokens.saturating_add(outcome.tokens);
+        self.ttft_sum = self.ttft_sum.saturating_add(outcome.ttft_sum);
+        self.ttft_count = self.ttft_count.saturating_add(outcome.ttft_count);
+        self.status = outcome.status;
+        self.stopped = outcome.stopped;
+    }
+}
+
 fn score_suite(
-    port: &dyn LocalModelPort,
+    port: &dyn BenchSamplePort,
     base: &str,
     kind: LocalKind,
     model_id: &str,
     loop_depth: Option<LoopDepth>,
-) -> SuiteOutcome {
+) -> Result<SuiteOutcome, BenchError> {
     let mut pass = 0_u32;
-    let mut units = 0_u64;
-    let mut port_failed = false;
+    let mut tokens = 0_u64;
+    let mut ttft_sum = 0_u64;
+    let mut ttft_count = 0_u32;
     let mut last_status = None;
     for case in TOOL_SUITE {
         let target = LocalTarget {
@@ -459,48 +522,45 @@ fn score_suite(
             loop_depth,
             prompt: case.prompt,
         };
-        match port.complete(&target) {
+        match port.sample(&target) {
             Err(ClientError::LoopDepthUnsupported) => {
-                return SuiteOutcome {
+                return Ok(SuiteOutcome {
                     pass,
-                    units,
+                    tokens,
+                    ttft_sum,
+                    ttft_count,
                     status: LoopDepthAudit::Unsupported,
                     stopped: true,
-                };
+                });
             }
-            Err(_) => port_failed = true,
-            Ok(answer) => {
-                let text = scored_text(kind, &answer.text);
-                if answer_matches(&text, case) {
-                    pass += 1;
-                    units += u64::try_from(text.chars().count()).unwrap_or(u64::MAX);
+            Err(_) => return Err(BenchError::Sample),
+            Ok(sample) => {
+                if sample.completion_tokens == 0 {
+                    return Err(BenchError::TokenCount);
                 }
-                last_status = Some(answer.loop_depth_status);
+                if answer_matches(&sample.text, case) {
+                    pass += 1;
+                }
+                tokens = tokens.saturating_add(sample.completion_tokens);
+                ttft_sum = ttft_sum.saturating_add(sample.ttft_ms);
+                ttft_count = ttft_count.saturating_add(1);
+                last_status = Some(sample.loop_depth_status);
             }
         }
     }
-    let status = if port_failed {
-        LoopDepthAudit::Failed
-    } else {
-        match last_status {
-            Some(LoopDepthStatus::RuntimeDefault) => LoopDepthAudit::RuntimeDefault,
-            Some(LoopDepthStatus::Applied(_)) => LoopDepthAudit::Applied,
-            None => LoopDepthAudit::Failed,
-        }
+    let status = match last_status {
+        Some(LoopDepthStatus::RuntimeDefault) => LoopDepthAudit::RuntimeDefault,
+        Some(LoopDepthStatus::Applied(_)) => LoopDepthAudit::Applied,
+        None => LoopDepthAudit::Failed,
     };
-    SuiteOutcome {
+    Ok(SuiteOutcome {
         pass,
-        units,
+        tokens,
+        ttft_sum,
+        ttft_count,
         status,
         stopped: false,
-    }
-}
-
-fn scored_text(kind: LocalKind, body: &str) -> String {
-    match kind {
-        LocalKind::LlamaCpp => crate::llama_assistant_text(body).unwrap_or_default(),
-        LocalKind::Ollama => body.to_string(),
-    }
+    })
 }
 
 /// One llama.cpp chat completion whose content is `content`. Tests use this shape.
@@ -548,11 +608,22 @@ fn scalar_matches(value: &JsonScalar, kind: FieldKind) -> bool {
     }
 }
 
-fn rate_for(units: u64, elapsed_ms: u64, status: LoopDepthAudit) -> Option<u64> {
-    if elapsed_ms == 0 || matches!(status, LoopDepthAudit::Unsupported | LoopDepthAudit::Failed) {
+fn rate_for(tokens: u64, elapsed_ms: u64, status: LoopDepthAudit) -> Option<u64> {
+    if elapsed_ms == 0
+        || tokens == 0
+        || matches!(status, LoopDepthAudit::Unsupported | LoopDepthAudit::Failed)
+    {
         None
     } else {
-        Some(units.saturating_mul(1000) / elapsed_ms)
+        Some(tokens.saturating_mul(1000) / elapsed_ms)
+    }
+}
+
+fn mean_ttft(sum: u64, count: u32, status: LoopDepthAudit) -> Option<u64> {
+    if count == 0 || matches!(status, LoopDepthAudit::Unsupported | LoopDepthAudit::Failed) {
+        None
+    } else {
+        Some(sum / u64::from(count))
     }
 }
 
@@ -565,9 +636,10 @@ fn record_from_outcome(
     TimedRecord {
         model_id: request.model_id.to_string(),
         elapsed_ms,
+        ttft_ms: mean_ttft(outcome.ttft_sum, outcome.ttft_count, outcome.status),
         tool_pass: outcome.pass,
         tool_total,
-        tokens_per_second: rate_for(outcome.units, elapsed_ms, outcome.status),
+        tokens_per_second: rate_for(outcome.tokens, elapsed_ms, outcome.status),
         loop_depth: request.loop_depth,
         loop_depth_status: outcome.status,
     }
@@ -578,16 +650,16 @@ fn summary_from_outcome(
     loop_depth: Option<LoopDepth>,
     peak_rss_bytes: u64,
     elapsed_ms: u64,
-    ttft_ms: Option<u64>,
     tool_total: u32,
     outcome: &SuiteOutcome,
 ) -> BenchSummary {
     let record = TimedRecord {
         model_id: model_id.to_string(),
         elapsed_ms,
+        ttft_ms: mean_ttft(outcome.ttft_sum, outcome.ttft_count, outcome.status),
         tool_pass: outcome.pass,
         tool_total,
-        tokens_per_second: rate_for(outcome.units, elapsed_ms, outcome.status),
+        tokens_per_second: rate_for(outcome.tokens, elapsed_ms, outcome.status),
         loop_depth,
         loop_depth_status: outcome.status,
     };
@@ -596,7 +668,7 @@ fn summary_from_outcome(
         peak_rss_bytes,
         gate_pass: score_passes(&record),
         elapsed_ms: record.elapsed_ms,
-        ttft_ms,
+        ttft_ms: record.ttft_ms,
         tokens_per_second: record.tokens_per_second,
         tool_pass: record.tool_pass,
         tool_total: record.tool_total,
@@ -607,6 +679,7 @@ fn summary_from_outcome(
 
 fn score_passes(record: &TimedRecord) -> bool {
     record.tokens_per_second.is_some()
+        && record.ttft_ms.is_some()
         && record.tool_pass == record.tool_total
         && record.tool_total > 0
         && matches!(
@@ -673,21 +746,22 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        answer_matches, base_is_loopback, llama_completion_envelope, passing_answer,
-        peak_rss_from_status, read_peak_rss_file, record_with_rss, run_bench, run_timed,
-        tool_suite, BenchError, BenchInput, TimedRequest, NANBEIGE_42, NANBEIGE_43, RSS_GATE_BYTES,
-        STATUS_READ_CAP,
+        answer_matches, base_is_loopback, parse_peak_working_set, passing_answer,
+        peak_rss_from_status, peak_rss_in_gate, read_peak_rss_file, record_with_rss, run_bench,
+        run_timed, tool_suite, BenchError, BenchInput, BenchSample, BenchSamplePort, TimedRequest,
+        NANBEIGE_42, NANBEIGE_43, RSS_GATE_BYTES, STATUS_READ_CAP,
     };
-    use crate::model::{
-        ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget, LoopDepth,
-        LoopDepthStatus,
-    };
+    use crate::model::{ClientError, LocalKind, LocalTarget, LoopDepth, LoopDepthStatus};
     use crate::safety::LoopDepthAudit;
+
+    const SCORED_TOKENS: u64 = 4;
+    const SCORED_TTFT: u64 = 6;
 
     struct Stub {
         calls: AtomicUsize,
         mode: Mode,
         sleep_on: Option<usize>,
+        warmup_edge: usize,
     }
 
     enum Mode {
@@ -697,34 +771,50 @@ mod tests {
         MissingField,
         NumberAsString,
         Unsupported,
+        ZeroTokens,
     }
 
-    impl LocalModelPort for Stub {
-        fn complete(&self, target: &LocalTarget<'_>) -> Result<LocalAnswer, ClientError> {
+    impl BenchSamplePort for Stub {
+        fn sample(&self, target: &LocalTarget<'_>) -> Result<BenchSample, ClientError> {
             let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
             if self.sleep_on == Some(call) {
                 thread::sleep(Duration::from_millis(30));
             }
-            if target.loop_depth.is_some() {
+            if target.loop_depth.is_some() || matches!(self.mode, Mode::Unsupported) {
                 return Err(ClientError::LoopDepthUnsupported);
             }
+            let warmed = call <= self.warmup_edge;
             let text = match self.mode {
                 Mode::Valid => valid_body(target.prompt),
                 Mode::Invalid => "not-json".to_string(),
-                Mode::WrongName => {
-                    llama_completion_envelope(r#"{"name":"other_tool","path":"alpha-path"}"#)
-                }
-                Mode::MissingField => llama_completion_envelope(r#"{"name":"read_note"}"#),
-                Mode::NumberAsString => {
-                    llama_completion_envelope(r#"{"name":"cap_bytes","limit":"2"}"#)
-                }
-                Mode::Unsupported => return Err(ClientError::LoopDepthUnsupported),
+                Mode::WrongName => r#"{"name":"other_tool","path":"alpha-path"}"#.to_string(),
+                Mode::MissingField => r#"{"name":"read_note"}"#.to_string(),
+                Mode::NumberAsString => r#"{"name":"cap_bytes","limit":"2"}"#.to_string(),
+                Mode::Unsupported | Mode::ZeroTokens => valid_body(target.prompt),
             };
-            Ok(LocalAnswer {
+            let completion_tokens = if matches!(self.mode, Mode::ZeroTokens) {
+                0
+            } else if warmed {
+                9
+            } else {
+                SCORED_TOKENS
+            };
+            let ttft_ms = if warmed { 99 } else { SCORED_TTFT };
+            Ok(BenchSample {
                 text,
-                used_fallback: false,
+                completion_tokens,
+                ttft_ms,
                 loop_depth_status: LoopDepthStatus::RuntimeDefault,
             })
+        }
+    }
+
+    fn stub(mode: Mode) -> Stub {
+        Stub {
+            calls: AtomicUsize::new(0),
+            mode,
+            sleep_on: None,
+            warmup_edge: 0,
         }
     }
 
@@ -733,7 +823,7 @@ mod tests {
             .iter()
             .find(|case| case.prompt == prompt)
             .expect("suite prompt");
-        llama_completion_envelope(&passing_answer(case))
+        passing_answer(case)
     }
 
     fn input(model_id: &str, rss: u64, depth: Option<LoopDepth>) -> BenchInput<'_> {
@@ -744,7 +834,6 @@ mod tests {
             loop_depth: depth,
             peak_rss_bytes: rss,
             elapsed_ms: 1000,
-            ttft_ms: Some(5),
         }
     }
 
@@ -851,6 +940,7 @@ mod tests {
             calls: AtomicUsize::new(0),
             mode: Mode::Valid,
             sleep_on: None,
+            warmup_edge: 0,
         };
         let summary = run_bench(&port, &input(NANBEIGE_43, RSS_GATE_BYTES, None)).expect("run");
         assert!(summary.gate_pass);
@@ -858,7 +948,9 @@ mod tests {
         assert_eq!(summary.tool_pass, summary.tool_total);
         assert_eq!(summary.tool_total, suite_len());
         assert_eq!(summary.elapsed_ms, 1000);
-        assert_eq!(summary.ttft_ms, Some(5));
+        assert_eq!(summary.ttft_ms, Some(SCORED_TTFT));
+        let scored = u64::from(suite_len()) * SCORED_TOKENS;
+        assert_eq!(summary.tokens_per_second, Some(scored));
         assert_eq!(summary.loop_depth, None);
         assert_eq!(summary.loop_depth_status, LoopDepthAudit::RuntimeDefault);
         assert_eq!(port.calls.load(Ordering::SeqCst), tool_suite().len());
@@ -869,20 +961,37 @@ mod tests {
         }
         assert!(!shown.contains("alpha-path"));
         assert!(!shown.contains("127.0.0.1"));
-        assert!(!shown.contains("chat.completion"));
-        let units: u64 = tool_suite()
-            .iter()
-            .map(|case| u64::try_from(passing_answer(case).chars().count()).unwrap())
-            .sum();
-        assert_eq!(summary.tokens_per_second, Some(units));
-        let first = valid_body(tool_suite()[0].prompt);
-        assert!(first.contains("chat.completion"));
-        assert!(first.contains("\\\"name\\\""));
+    }
+
+    #[test]
+    fn a_zero_token_count_fails_closed() {
+        let port = stub(Mode::ZeroTokens);
+        let err = run_bench(&port, &input(NANBEIGE_43, 1024, None)).expect_err("tokens");
+        assert_eq!(err, BenchError::TokenCount);
+        assert_eq!(port.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_peak_working_set_line_is_a_canonical_byte_count() {
+        assert_eq!(parse_peak_working_set("123\r\n"), Some(123));
+        assert_eq!(parse_peak_working_set("123\n"), Some(123));
+        assert_eq!(parse_peak_working_set("0\n"), None);
+        assert_eq!(parse_peak_working_set("01"), None);
+        assert_eq!(parse_peak_working_set(""), None);
+        assert_eq!(parse_peak_working_set("12a"), None);
+        assert_eq!(parse_peak_working_set("12\r\n\n"), None);
+        assert_eq!(parse_peak_working_set(&"9".repeat(40)), None);
+        let over = (RSS_GATE_BYTES + 1).to_string();
+        assert_eq!(parse_peak_working_set(&over), Some(RSS_GATE_BYTES + 1));
+        assert!(!peak_rss_in_gate(RSS_GATE_BYTES + 1));
+        assert!(peak_rss_in_gate(1));
+        assert!(!peak_rss_in_gate(0));
+        let huge = "1".repeat(usize::try_from(STATUS_READ_CAP).unwrap() + 1);
+        assert_eq!(parse_peak_working_set(&huge), None);
         assert_eq!(
-            crate::llama_assistant_text(&first).as_deref(),
-            Some(passing_answer(&tool_suite()[0]).as_str())
+            BenchError::PidOs.to_string(),
+            "this operating system has no pid sampler. use --rss-status-path"
         );
-        assert!(first.chars().count() > passing_answer(&tool_suite()[0]).chars().count());
     }
 
     #[test]
@@ -891,6 +1000,7 @@ mod tests {
             calls: AtomicUsize::new(0),
             mode: Mode::Valid,
             sleep_on: None,
+            warmup_edge: 0,
         };
         let err =
             run_bench(&port, &input(NANBEIGE_42, RSS_GATE_BYTES + 1, None)).expect_err("high");
@@ -916,6 +1026,7 @@ mod tests {
                 calls: AtomicUsize::new(0),
                 mode,
                 sleep_on: None,
+                warmup_edge: 0,
             };
             let summary = run_bench(&port, &input(NANBEIGE_43, 1024, None)).expect("run");
             assert!(!summary.gate_pass);
@@ -932,6 +1043,7 @@ mod tests {
             calls: AtomicUsize::new(0),
             mode: Mode::Unsupported,
             sleep_on: None,
+            warmup_edge: 0,
         };
         let depth = LoopDepth::new(4).expect("depth");
         let summary = run_bench(&port, &input(NANBEIGE_43, 1024, Some(depth))).expect("run");
@@ -950,6 +1062,7 @@ mod tests {
             calls: AtomicUsize::new(0),
             mode: Mode::Valid,
             sleep_on: None,
+            warmup_edge: 0,
         };
         let mut remote = input(NANBEIGE_43, 1024, None);
         remote.base = "http://example.com:9";
@@ -976,12 +1089,19 @@ mod tests {
             calls: AtomicUsize::new(0),
             mode: Mode::Valid,
             sleep_on: Some(cases + 1),
+            warmup_edge: cases,
         };
         let record = run_timed(&port, &timed(1, 2)).expect("timed");
         assert_eq!(port.calls.load(Ordering::SeqCst), cases * 3);
         assert_eq!(record.tool_total, suite_len() * 2);
         assert_eq!(record.tool_pass, record.tool_total);
         assert!(record.elapsed_ms >= 20);
+        let scored = u64::from(suite_len()) * 2 * SCORED_TOKENS;
+        assert_eq!(
+            record.tokens_per_second,
+            Some(scored * 1000 / record.elapsed_ms)
+        );
+        assert_eq!(record.ttft_ms, Some(SCORED_TTFT));
         let summary = record_with_rss(&record, 1024).expect("rss");
         assert!(summary.gate_pass);
         assert_eq!(summary.peak_rss_bytes, 1024);
@@ -997,6 +1117,7 @@ mod tests {
             calls: AtomicUsize::new(0),
             mode: Mode::Valid,
             sleep_on: None,
+            warmup_edge: 0,
         };
         assert_eq!(
             run_timed(&fresh, &timed(0, 0)).expect_err("repeats"),
