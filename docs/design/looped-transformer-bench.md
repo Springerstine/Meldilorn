@@ -44,18 +44,19 @@ The harness reads the peak before any model call. It reads the same source again
 Run `meldi-bench` from the `app` workspace. The kind is `llama_cpp`.
 
 ```
-meldi-bench --model Nanbeige/Nanbeige4.3-3B --base-url http://127.0.0.1:<port> --pid <pid> --warmup 1 --repeats 1
+meldi-bench --model Nanbeige/Nanbeige4.3-3B --base-url http://127.0.0.1:<port> --pid <pid> --warmup 1 --repeats 1 --timeout-secs 60
 ```
 
 Use the same command with `Nanbeige/Nanbeige4.2-3B` for the other candidate.
 
 - `--model` is one candidate id above.
 - `--base-url` is `http://127.0.0.1:<port>`. Any other host fails closed before a model call.
-- `--pid` names the llama-server process. The path is `/proc/<pid>/status`. That path is Linux only. The pid must be the server process. The command rejects its own pid.
+- `--pid` names the llama-server process. On Linux the command reads `/proc/<pid>/status`. On Windows the command reads `PeakWorkingSet64`. The pid must be the server process. The command rejects its own pid.
 - `--rss-status-path` reads one status file instead of `--pid`. Pass one of these two flags.
 - `--loop-depth` is optional. A value is a whole number from 1 to 8. Leave it unset for the runtime default. The local client fails closed before HTTP when a depth is set and the runtime does not support per-request depth. This client does not apply a depth. The record then shows `unsupported`.
 - `--warmup` is the number of suite passes before the clock starts. The default is 1. The allowed range is 0 to 8. Warm-up answers are not scored.
 - `--repeats` is the number of scored suite passes. The default is 1. The allowed range is 1 to 8. The clock is the wall time of these passes.
+- `--timeout-secs` is the benchmark request budget in whole seconds. The default is 60. The allowed range is 1 to 300. Normal local calls stay at a 2 second default and a 60 second cap.
 
 The command prints one summary line. The line has the model id, byte counts, timings, tool counts, and the fixed status labels. It does not have prompt text. It does not have answer text. It does not have a secret.
 
@@ -69,7 +70,7 @@ The bench sends `stream` true to `/v1/chat/completions`. It also sends `stream_o
 
 `ttft_ms` is the integer mean of the scored requests. For one request, the clock starts when the client sends the request. The clock stops at the first non-empty assistant content delta. Add those millisecond values. Divide by the number of scored requests. The division drops the remainder. Warm-up requests are not in the sum and not in the count. A missing first token fails closed.
 
-`tokens_per_second` uses completion tokens from the server. The bench reads `timings.predicted_n` when that field is a positive integer. Otherwise it reads `usage.completion_tokens` when that field is a positive integer. A missing count fails closed. The bench does not count characters. Add the completion tokens from each scored request. Multiply that sum by 1000. Divide by `elapsed_ms`. Warm-up tokens are not in the sum. This note states no target rate.
+`tokens_per_second` uses completion tokens from the server. The bench reads `timings.predicted_n` when that field is a positive integer. Otherwise it reads `usage.completion_tokens` when that field is a positive integer. A missing count fails closed. The bench does not count characters. Add the completion tokens from each scored request. Multiply that sum by 1000. Divide by `elapsed_ms`. That divisor is the full wall time of the scored repeats. The time includes prompt processing. Warm-up tokens are not in the sum. This note states no target rate.
 
 ## The record
 

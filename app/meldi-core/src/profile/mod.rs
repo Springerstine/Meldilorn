@@ -189,11 +189,22 @@ pub enum CountField {
 }
 
 /// One server-sent chat chunk. The content is assistant text. It is not the raw line.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ChatChunk {
     pub content: Option<String>,
     pub predicted_n: CountField,
     pub completion_tokens: CountField,
+}
+
+impl fmt::Debug for ChatChunk {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ChatChunk")
+            .field("content", &self.content.as_ref().map(|_| "<redacted>"))
+            .field("predicted_n", &self.predicted_n)
+            .field("completion_tokens", &self.completion_tokens)
+            .finish()
+    }
 }
 
 /// Read one `/v1/chat/completions` stream chunk. Malformed JSON yields `None`.
@@ -232,11 +243,11 @@ fn string_field(fields: &[(String, codec::JsonValue)], key: &str) -> Option<Opti
     let Some(value) = object_value(fields, key) else {
         return Some(None);
     };
-    let text = value.string().ok()?;
-    if text.is_empty() {
-        Some(None)
-    } else {
-        Some(Some(text.to_string()))
+    match value {
+        codec::JsonValue::Null => Some(None),
+        codec::JsonValue::String(text) if text.is_empty() => Some(None),
+        codec::JsonValue::String(text) => Some(Some(text.clone())),
+        _ => None,
     }
 }
 
@@ -366,6 +377,31 @@ pub(crate) fn valid_profile_id(id: &str) -> bool {
     match (parts.next(), parts.next()) {
         (Some(Component::Normal(part)), None) => part == id,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod chat_chunk_tests {
+    use super::{chat_stream_chunk, CountField};
+
+    #[test]
+    fn a_null_content_delta_is_empty_and_a_number_fails() {
+        let role =
+            chat_stream_chunk(r#"{"choices":[{"delta":{"role":"assistant","content":null}}]}"#)
+                .expect("role");
+        assert_eq!(role.content, None);
+        assert_eq!(role.predicted_n, CountField::Absent);
+        assert!(chat_stream_chunk(r#"{"choices":[{"delta":{"content":1}}]}"#).is_none());
+        let text = chat_stream_chunk(r#"{"choices":[{"delta":{"content":"hi"}}]}"#).expect("text");
+        assert_eq!(text.content.as_deref(), Some("hi"));
+        assert!(!format!("{text:?}").contains("hi"));
+        let counts = chat_stream_chunk(
+            r#"{"choices":[],"timings":{"predicted_n":4},"usage":{"completion_tokens":9}}"#,
+        )
+        .expect("counts");
+        assert_eq!(counts.content, None);
+        assert_eq!(counts.predicted_n, CountField::Value(4));
+        assert_eq!(counts.completion_tokens, CountField::Value(9));
     }
 }
 

@@ -66,8 +66,19 @@ impl LocalClient {
     /// Sets the request budget. The default is 2 seconds.
     /// The budget must be above zero and at most 60 seconds.
     /// `new` does not open a socket.
+    /// Benchmark calls use `with_bench_timeout`. That limit is 300 seconds.
     pub fn with_timeout(timeout: Duration) -> Result<Self, ClientError> {
         if timeout.is_zero() || timeout > Duration::from_secs(60) {
+            return Err(ClientError::TimeoutBound);
+        }
+        Ok(Self::build(DEFAULT_BODY_LIMIT, timeout, Vec::new()))
+    }
+
+    /// Benchmark request budget. The range is 1 to 300 whole seconds.
+    /// Normal calls stay on `with_timeout`, whose cap is 60 seconds.
+    pub fn with_bench_timeout(timeout: Duration) -> Result<Self, ClientError> {
+        let whole = timeout.as_secs();
+        if timeout.subsec_nanos() != 0 || !(1..=300).contains(&whole) {
             return Err(ClientError::TimeoutBound);
         }
         Ok(Self::build(DEFAULT_BODY_LIMIT, timeout, Vec::new()))
@@ -488,6 +499,14 @@ mod tests {
             Ok(_) => panic!("accepted"),
         }
         match LocalClient::with_timeout(std::time::Duration::from_secs(61)) {
+            Err(ClientError::TimeoutBound) => {}
+            Err(err) => panic!("{err}"),
+            Ok(_) => panic!("accepted"),
+        }
+        assert!(LocalClient::with_bench_timeout(std::time::Duration::from_secs(1)).is_ok());
+        assert!(LocalClient::with_bench_timeout(std::time::Duration::from_secs(60)).is_ok());
+        assert!(LocalClient::with_bench_timeout(std::time::Duration::from_secs(300)).is_ok());
+        match LocalClient::with_bench_timeout(std::time::Duration::from_secs(301)) {
             Err(ClientError::TimeoutBound) => {}
             Err(err) => panic!("{err}"),
             Ok(_) => panic!("accepted"),

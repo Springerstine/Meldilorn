@@ -6,12 +6,19 @@
 //! It prints one redacted summary. It does not print a prompt or an answer.
 
 use std::env;
+#[cfg(target_os = "windows")]
+use std::io::Read;
 #[cfg(test)]
 use std::path::Path;
 use std::path::{Path as FsPath, PathBuf};
 use std::process::ExitCode;
 #[cfg(target_os = "windows")]
 use std::process::{Command, Stdio};
+#[cfg(target_os = "windows")]
+use std::thread;
+use std::time::Duration;
+#[cfg(target_os = "windows")]
+use std::time::Instant;
 
 #[cfg(target_os = "windows")]
 use meldi_core::{parse_peak_working_set, STATUS_READ_CAP};
@@ -34,7 +41,13 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let client = LocalClient::new();
+    let client = match LocalClient::with_bench_timeout(Duration::from_secs(parsed.timeout_secs)) {
+        Ok(client) => client,
+        Err(_) => {
+            eprintln!("the timeout is not allowed");
+            return ExitCode::from(1);
+        }
+    };
     match drive(&client, &parsed) {
         Ok(summary) => {
             println!("{summary}");
@@ -65,10 +78,11 @@ struct Parsed {
     source: PeakSource,
     warmup: u32,
     repeats: u32,
+    timeout_secs: u64,
 }
 
 fn usage() -> &'static str {
-    "meldi-bench --model <candidate> --base-url http://127.0.0.1:<port> (--pid <pid> | --rss-status-path <file>) [--loop-depth <1-8>] [--warmup <0-8>] [--repeats <1-8>]"
+    "meldi-bench --model <candidate> --base-url http://127.0.0.1:<port> (--pid <pid> | --rss-status-path <file>) [--loop-depth <1-8>] [--warmup <0-8>] [--repeats <1-8>] [--timeout-secs <1-300>]"
 }
 
 fn drive(port: &dyn BenchSamplePort, parsed: &Parsed) -> Result<BenchSummary, BenchError> {
@@ -123,22 +137,53 @@ fn read_windows_peak(pid: u32) -> Result<u64, BenchError> {
         .join("WindowsPowerShell")
         .join("v1.0")
         .join("powershell.exe");
-    let script = format!("(Get-Process -Id {pid} -ErrorAction Stop).PeakWorkingSet64");
-    let output = Command::new(&exe)
-        .arg("-NoProfile")
-        .arg("-NonInteractive")
-        .arg("-Command")
-        .arg(script)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|_| BenchError::StatusFile)?;
-    if !output.status.success()
-        || u64::try_from(output.stdout.len()).unwrap_or(u64::MAX) > STATUS_READ_CAP
-    {
+    let meta = std::fs::symlink_metadata(&exe).map_err(|_| BenchError::StatusFile)?;
+    if !meta.is_file() {
         return Err(BenchError::StatusFile);
     }
-    let text = String::from_utf8(output.stdout).map_err(|_| BenchError::StatusFile)?;
+    let script = format!("(Get-Process -Id {pid} -ErrorAction Stop).PeakWorkingSet64");
+    let mut child = Command::new(&exe)
+        .arg("-NoLogo")
+        .arg("-NoProfile")
+        .arg("-NonInteractive")
+        .arg("-InputFormat")
+        .arg("None")
+        .arg("-Command")
+        .arg(script)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| BenchError::StatusFile)?;
+    let mut stdout = child.stdout.take().ok_or(BenchError::StatusFile)?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() >= Duration::from_secs(5) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(BenchError::StatusFile);
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(BenchError::StatusFile);
+            }
+        }
+    }
+    let mut buf = Vec::new();
+    stdout
+        .take(STATUS_READ_CAP + 1)
+        .read_to_end(&mut buf)
+        .map_err(|_| BenchError::StatusFile)?;
+    if u64::try_from(buf.len()).unwrap_or(u64::MAX) > STATUS_READ_CAP {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(BenchError::StatusFile);
+    }
+    let text = String::from_utf8(buf).map_err(|_| BenchError::StatusFile)?;
     let bytes = parse_peak_working_set(&text).ok_or(BenchError::StatusFile)?;
     if !peak_rss_in_gate(bytes) {
         return Err(BenchError::RssGate);
@@ -146,15 +191,47 @@ fn read_windows_peak(pid: u32) -> Result<u64, BenchError> {
     Ok(bytes)
 }
 
-#[cfg(target_os = "windows")]
+#[cfg_attr(not(windows), allow(dead_code))]
 fn windows_root_ok(root: &str) -> bool {
-    !root.is_empty()
-        && !root.contains('"')
-        && !root.contains('\'')
-        && !root.contains('\n')
-        && !root.contains('\r')
-        && !root.contains("..")
-        && FsPath::new(root).is_absolute()
+    if root.is_empty()
+        || root.contains('"')
+        || root.contains('\'')
+        || root.contains('\n')
+        || root.contains('\r')
+        || root.contains("..")
+    {
+        return false;
+    }
+    let bytes = root.as_bytes();
+    if bytes.starts_with(br"\\") || bytes.starts_with(b"//") {
+        return false;
+    }
+    if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+        return false;
+    }
+    if bytes[2] != b'\\' && bytes[2] != b'/' {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        disk_prefix_ok(root)
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
+}
+
+#[cfg(windows)]
+fn disk_prefix_ok(root: &str) -> bool {
+    use std::path::{Component, Prefix};
+    let mut parts = FsPath::new(root).components();
+    match (parts.next(), parts.next()) {
+        (Some(Component::Prefix(prefix)), Some(Component::RootDir)) => {
+            matches!(prefix.kind(), Prefix::Disk(_))
+        }
+        _ => false,
+    }
 }
 
 fn parse_args(args: &[String]) -> Result<Parsed, &'static str> {
@@ -165,9 +242,11 @@ fn parse_args(args: &[String]) -> Result<Parsed, &'static str> {
     let mut path = None;
     let mut warmup = 1_u32;
     let mut repeats = 1_u32;
+    let mut timeout_secs = 60_u64;
     let mut saw_warmup = false;
     let mut saw_repeats = false;
     let mut saw_depth = false;
+    let mut saw_timeout = false;
     let mut index = 0;
     while index < args.len() {
         let flag = args[index].as_str();
@@ -181,6 +260,7 @@ fn parse_args(args: &[String]) -> Result<Parsed, &'static str> {
                 | "--rss-status-path"
                 | "--warmup"
                 | "--repeats"
+                | "--timeout-secs"
         );
         if !needs_value {
             return Err("the flag is not known");
@@ -236,6 +316,13 @@ fn parse_args(args: &[String]) -> Result<Parsed, &'static str> {
                 saw_repeats = true;
                 repeats = parse_count(value, 1, REPEATS_MAX)?;
             }
+            "--timeout-secs" => {
+                if saw_timeout {
+                    return Err("a flag is repeated");
+                }
+                saw_timeout = true;
+                timeout_secs = parse_timeout(value)?;
+            }
             _ => return Err("the flag is not known"),
         }
     }
@@ -253,7 +340,22 @@ fn parse_args(args: &[String]) -> Result<Parsed, &'static str> {
         source,
         warmup,
         repeats,
+        timeout_secs,
     })
+}
+
+fn parse_timeout(value: &str) -> Result<u64, &'static str> {
+    if !canonical_digits(value) {
+        return Err("the timeout is not allowed");
+    }
+    let seconds = value
+        .parse::<u64>()
+        .map_err(|_| "the timeout is not allowed")?;
+    if (1..=300).contains(&seconds) {
+        Ok(seconds)
+    } else {
+        Err("the timeout is not allowed")
+    }
 }
 
 fn parse_pid(value: &str) -> Result<u32, &'static str> {
@@ -370,6 +472,65 @@ mod tests {
         assert!(text.contains("--loop-depth"));
         assert!(text.contains("--warmup"));
         assert!(text.contains("--repeats"));
+        assert!(text.contains("--timeout-secs"));
+    }
+
+    #[test]
+    fn the_timeout_defaults_to_sixty_and_rejects_a_repeat() {
+        let other = std::process::id().wrapping_add(1).max(1);
+        let parsed = parse_args(&[
+            "--model".into(),
+            NANBEIGE_43.into(),
+            "--base-url".into(),
+            "http://127.0.0.1:9".into(),
+            "--pid".into(),
+            other.to_string(),
+        ])
+        .expect("default");
+        assert_eq!(parsed.timeout_secs, 60);
+        assert_eq!(
+            parse_args(&[
+                "--model".into(),
+                NANBEIGE_43.into(),
+                "--base-url".into(),
+                "http://127.0.0.1:9".into(),
+                "--pid".into(),
+                other.to_string(),
+                "--timeout-secs".into(),
+                "301".into(),
+            ])
+            .expect_err("high"),
+            "the timeout is not allowed"
+        );
+        assert_eq!(
+            parse_args(&[
+                "--model".into(),
+                NANBEIGE_43.into(),
+                "--base-url".into(),
+                "http://127.0.0.1:9".into(),
+                "--pid".into(),
+                other.to_string(),
+                "--timeout-secs".into(),
+                "60".into(),
+                "--timeout-secs".into(),
+                "30".into(),
+            ])
+            .expect_err("repeat"),
+            "a flag is repeated"
+        );
+    }
+
+    #[test]
+    fn a_windows_root_must_be_a_local_drive() {
+        assert!(super::windows_root_ok(r"C:\Windows"));
+        assert!(super::windows_root_ok("C:/Windows"));
+        assert!(!super::windows_root_ok(r"\\server\share"));
+        assert!(!super::windows_root_ok(r"\\.\C:"));
+        assert!(!super::windows_root_ok(r"\\?\C:\Windows"));
+        assert!(!super::windows_root_ok(r"C:Windows"));
+        assert!(!super::windows_root_ok(r"C:\..\Windows"));
+        assert!(!super::windows_root_ok("/Windows"));
+        assert!(!super::windows_root_ok(""));
     }
 
     #[test]
