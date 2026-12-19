@@ -646,5 +646,7 @@ fn observe_reads_a_loopback_llama_server_stream() {
     let req = seen.lock().expect("req").clone();
     assert!(req.contains("\"stream\":true"));
     assert!(req.contains("include_usage"));
+    assert!(req.contains(r#""response_format":{"type":"json_object"}"#));
+    assert!(req.contains(r#""temperature":0"#));
     assert!(!req.contains("listen-token"));
 }

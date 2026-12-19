@@ -60,6 +60,11 @@ Test candidates:
 
 - `Nanbeige/Nanbeige4.3-3B`. Apache-2.0. 2 loops. About 2.79 GB at Q4_K_M. Supported on stock llama.cpp master. Card: https://huggingface.co/Nanbeige/Nanbeige4.3-3B. The master loader is https://github.com/ggml-org/llama.cpp/blob/master/src/models/nanbeige.cpp.
 - `Nanbeige/Nanbeige4.2-3B`. Apache-2.0. 2 loops. About 2.57 GB at Q4. Card: https://huggingface.co/Nanbeige/Nanbeige4.2-3B.
+- `XHToken/Spark-X2.6-4B`. Apache-2.0. The card lists 4,112,079,360 BF16 parameters. No weight is pinned. Card: https://huggingface.co/XHToken/Spark-X2.6-4B. Official GGUF: https://huggingface.co/XHToken/Spark-X2.6-4B-GGUF. The llama.cpp loader name is `spark2_5`. The file is https://github.com/ggml-org/llama.cpp/blob/master/src/models/spark2-5.cpp. On Dec 19 the owner saw llama-server b13509 load its 36 layers. That observation is not a pin.
+
+On a 16 GiB CPU-only host, start `llama-server` with `--ctx-size 8192` and `--parallel 1`. `--ctx-size` defaults to 0, which loads the model context. On Dec 19 the owner saw an unbounded model context default, from 262K to 1M tokens, OOM-kill `llama-server` on a 15 to 16 GiB host. The owner observed about 12.15 GiB anon-rss. That number is one live observation. It is not a product target.
+
+Start every candidate with `--reasoning off`. That flag turns thinking off. `--chat-template-kwargs` with `{"enable_thinking": false}` is deprecated. `--reasoning-format` does not turn thinking off. It chooses how thought tags are returned. The server README documents both flags: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md.
 
 Watchlist only:
 

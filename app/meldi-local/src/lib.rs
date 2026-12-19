@@ -294,7 +294,7 @@ fn stream_body(model: &str, prompt: &str) -> String {
     let model = json_string(model);
     let prompt = json_string(prompt);
     format!(
-        "{{\"model\":{model},\"messages\":[{{\"role\":\"user\",\"content\":{prompt}}}],\"stream\":true,\"stream_options\":{{\"include_usage\":true}}}}"
+        "{{\"model\":{model},\"messages\":[{{\"role\":\"user\",\"content\":{prompt}}}],\"stream\":true,\"stream_options\":{{\"include_usage\":true}},\"response_format\":{{\"type\":\"json_object\"}},\"temperature\":0}}"
     )
 }
 
@@ -400,6 +400,19 @@ mod tests {
     };
     use rustls::CipherSuite;
     use rustls::NamedGroup;
+
+    #[test]
+    fn the_bench_stream_requests_json_and_zero_temperature() {
+        let body = super::stream_body("Nanbeige/Nanbeige4.3-3B", "ping");
+        assert!(body.contains(r#""response_format":{"type":"json_object"}"#));
+        assert!(body.contains(r#""temperature":0"#));
+        assert!(body.contains(r#""stream":true"#));
+        assert!(body.contains("include_usage"));
+        assert!(!body.contains("loop_depth"));
+        let plain = super::request_body(LocalKind::LlamaCpp, "plain", "hi");
+        assert!(!plain.contains("response_format"));
+        assert!(!plain.contains("temperature"));
+    }
 
     #[test]
     fn https_transport_errors_keep_fallback_and_tls_apart() {
