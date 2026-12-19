@@ -6,9 +6,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use meldi_core::LoopDepthAudit;
 use meldi_core::{
-    llama_completion_envelope, passing_answer, run_bench, tool_suite, BenchError, BenchInput,
-    ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget, LoopDepth, LoopDepthStatus,
-    NANBEIGE_43, RSS_GATE_BYTES,
+    passing_answer, run_bench, tool_suite, BenchError, BenchInput, BenchSample, BenchSamplePort,
+    ClientError, LocalKind, LocalTarget, LoopDepth, LoopDepthStatus, NANBEIGE_43, RSS_GATE_BYTES,
 };
 
 struct Stub {
@@ -17,8 +16,8 @@ struct Stub {
     unsupported: bool,
 }
 
-impl LocalModelPort for Stub {
-    fn complete(&self, target: &LocalTarget<'_>) -> Result<LocalAnswer, ClientError> {
+impl BenchSamplePort for Stub {
+    fn sample(&self, target: &LocalTarget<'_>) -> Result<BenchSample, ClientError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self.unsupported || target.loop_depth.is_some() {
             return Err(ClientError::LoopDepthUnsupported);
@@ -28,13 +27,14 @@ impl LocalModelPort for Stub {
                 .iter()
                 .find(|case| case.prompt == target.prompt)
                 .expect("suite prompt");
-            llama_completion_envelope(&passing_answer(case))
+            passing_answer(case)
         } else {
             "{".to_string()
         };
-        Ok(LocalAnswer {
+        Ok(BenchSample {
             text,
-            used_fallback: false,
+            completion_tokens: 4,
+            ttft_ms: 6,
             loop_depth_status: LoopDepthStatus::RuntimeDefault,
         })
     }
@@ -48,7 +48,6 @@ fn input(rss: u64, depth: Option<LoopDepth>) -> BenchInput<'static> {
         loop_depth: depth,
         peak_rss_bytes: rss,
         elapsed_ms: 1000,
-        ttft_ms: None,
     }
 }
 

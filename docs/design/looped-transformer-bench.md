@@ -31,25 +31,32 @@ Use llama.cpp `llama-server`. The server README is https://github.com/ggml-org/l
 4. Pass `--n-gpu-layers 0`. The run stays on the CPU. The README default for that flag is `auto`.
 5. Leave `--model-url` unset. Leave `--hf-repo` unset. Those options download a weight.
 
-`VmHWM` is the peak resident set size ("high water mark"). The manual page is https://man7.org/linux/man-pages/man5/proc_pid_status.5.html. That page says the value is inaccurate. The file shows the value in KiB. The harness multiplies that value by 1024 to get bytes. `/proc/<pid>/status` is a Linux file. The harness reads it before any model call. A missing file, a symlink, a file that is not regular, or a read above 64 KiB fails closed before a model call. A peak of 0 bytes fails closed before a model call. A peak above `16 * 1024 * 1024 * 1024` bytes fails closed before a model call. The harness reads the same file again after the timed repeats. The summary stores that second peak. A second peak outside the gate fails closed. A pass needs a peak from 1 byte through 16 GiB. The harness does not open a socket to read this file.
+On Linux, `--pid` reads `VmHWM` from `/proc/<pid>/status`. `VmHWM` is the peak resident set size ("high water mark"). The manual page is https://man7.org/linux/man-pages/man5/proc_pid_status.5.html. That page says the value is inaccurate. The file shows the value in KiB. The harness multiplies that value by 1024 to get bytes. This path is Linux only.
+
+On Windows, `--pid` reads `PeakWorkingSet64`. That value is already in bytes. The harness starts `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` with a fixed argument list. The process id in that command is the validated number. The field is documented at https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.peakworkingset64 [UNVERIFIED: this note did not re-open the page in this change]. `Get-Process` is documented at https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/get-process [UNVERIFIED: this note did not re-open the page in this change].
+
+On any other operating system, `--pid` fails closed. Use `--rss-status-path` there. `--rss-status-path` reads a status file on every platform. The file uses the Linux `VmHWM` line.
+
+The harness reads the peak before any model call. It reads the same source again after the timed repeats. The summary stores the second peak. A missing file, a symlink, a file that is not regular, a PowerShell failure, or a read above 64 KiB fails closed before a model call. A peak of 0 bytes fails closed. A peak above `16 * 1024 * 1024 * 1024` bytes fails closed. A pass needs a peak from 1 byte through 16 GiB. The harness does not open a model socket to read this value.
 
 ## Run the command
 
 Run `meldi-bench` from the `app` workspace. The kind is `llama_cpp`.
 
 ```
-meldi-bench --model Nanbeige/Nanbeige4.3-3B --base-url http://127.0.0.1:<port> --pid <pid> --warmup 1 --repeats 1
+meldi-bench --model Nanbeige/Nanbeige4.3-3B --base-url http://127.0.0.1:<port> --pid <pid> --warmup 1 --repeats 1 --timeout-secs 60
 ```
 
 Use the same command with `Nanbeige/Nanbeige4.2-3B` for the other candidate.
 
 - `--model` is one candidate id above.
 - `--base-url` is `http://127.0.0.1:<port>`. Any other host fails closed before a model call.
-- `--pid` names the llama-server process. The path is `/proc/<pid>/status`. That path is Linux only. The pid must be the server process. The command rejects its own pid.
+- `--pid` names the llama-server process. On Linux the command reads `/proc/<pid>/status`. On Windows the command reads `PeakWorkingSet64`. The pid must be the server process. The command rejects its own pid.
 - `--rss-status-path` reads one status file instead of `--pid`. Pass one of these two flags.
 - `--loop-depth` is optional. A value is a whole number from 1 to 8. Leave it unset for the runtime default. The local client fails closed before HTTP when a depth is set and the runtime does not support per-request depth. This client does not apply a depth. The record then shows `unsupported`.
 - `--warmup` is the number of suite passes before the clock starts. The default is 1. The allowed range is 0 to 8. Warm-up answers are not scored.
 - `--repeats` is the number of scored suite passes. The default is 1. The allowed range is 1 to 8. The clock is the wall time of these passes.
+- `--timeout-secs` is the benchmark request budget in whole seconds. The default is 60. The allowed range is 1 to 300. Normal local calls stay at a 2 second default and a 60 second cap.
 
 The command prints one summary line. The line has the model id, byte counts, timings, tool counts, and the fixed status labels. It does not have prompt text. It does not have answer text. It does not have a secret.
 
@@ -57,9 +64,13 @@ The command prints one summary line. The line has the model id, byte counts, tim
 
 The suite has five tool calls. Each prompt tells the model to return one JSON object and no other text. Each prompt names the tool and the field types. A string field must be a non-empty string. A number field must be a JSON number. A boolean field must be `true` or `false`. A string in a number field does not pass. A string in a boolean field does not pass.
 
-`elapsed_ms` is the wall-clock time of the timed repeats. The clock starts after warm-up. The clock stops before the second status read. `ttft_ms` stays empty. This command does not split time to first token.
+The bench sends `stream` true to `/v1/chat/completions`. It also sends `stream_options.include_usage` true. The server README is https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md. [UNVERIFIED: this note did not re-check the current field names on that page.]
 
-The token unit is PROPOSED. The harness counts Unicode scalar values in each accepted answer from the timed repeats. It multiplies that count by 1000. It divides by `elapsed_ms`. Warm-up answers are not in that count. This unit is not a tokenizer count. This note states no target rate.
+`elapsed_ms` is the wall-clock time of the timed repeats. The clock starts after warm-up. The clock stops before the second peak read.
+
+`ttft_ms` is the integer mean of the scored requests. For one request, the clock starts when the client sends the request. The clock stops at the first non-empty assistant content delta. Add those millisecond values. Divide by the number of scored requests. The division drops the remainder. Warm-up requests are not in the sum and not in the count. A missing first token fails closed.
+
+`tokens_per_second` uses completion tokens from the server. The bench reads `timings.predicted_n` when that field is a positive integer. Otherwise it reads `usage.completion_tokens` when that field is a positive integer. A missing count fails closed. The bench does not count characters. Add the completion tokens from each scored request. Multiply that sum by 1000. Divide by `elapsed_ms`. That divisor is the full wall time of the scored repeats. The time includes prompt processing. Warm-up tokens are not in the sum. This note states no target rate.
 
 ## The record
 
@@ -67,6 +78,7 @@ A passing record has all of these:
 
 - `peak_rss_bytes` is from 1 byte through `16 * 1024 * 1024 * 1024`.
 - `tokens_per_second` is present.
+- `ttft_ms` is present.
 - `tool_pass` equals `tool_total`.
 - `loop_depth_status` is `runtime-default` or `applied`.
 

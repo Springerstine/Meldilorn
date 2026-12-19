@@ -8,7 +8,8 @@ use std::thread;
 use std::time::Duration;
 
 use meldi_local::{
-    ClientError, LocalClient, LocalKind, LocalModelPort, LocalTarget, LoopDepth, LoopDepthStatus,
+    BenchSamplePort, ClientError, LocalClient, LocalKind, LocalModelPort, LocalTarget, LoopDepth,
+    LoopDepthStatus,
 };
 
 fn read_request(sock: &mut TcpStream) -> String {
@@ -600,4 +601,50 @@ fn mint_loopback_cert() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         server_cert.der().to_vec(),
         server_key.serialize_der(),
     )
+}
+
+#[test]
+fn observe_reads_a_loopback_llama_server_stream() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let sse = concat!(
+        "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":null}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"name\\\":\\\"read_note\\\",\\\"path\\\":\\\"alpha-path\\\"}\"}}]}\n\n",
+        "data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\n",
+        "data: {\"choices\":[],\"timings\":{\"predicted_n\":4},\"usage\":{\"completion_tokens\":9}}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let seen = Arc::new(Mutex::new(String::new()));
+    let record = Arc::clone(&seen);
+    thread::spawn(move || {
+        let Ok((mut sock, _)) = listener.accept() else {
+            return;
+        };
+        let req = read_request(&mut sock);
+        *record.lock().expect("req") = req;
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sse}",
+            sse.len()
+        );
+        let _ = sock.write_all(resp.as_bytes());
+    });
+    let client = LocalClient::with_bench_timeout(Duration::from_secs(5)).expect("timeout");
+    let sample = client
+        .sample(&LocalTarget {
+            base: &format!("http://127.0.0.1:{port}"),
+            kind: LocalKind::LlamaCpp,
+            model: "Nanbeige/Nanbeige4.3-3B",
+            fallback_model: None,
+            loop_depth: None,
+            prompt: "ping",
+        })
+        .expect("sample");
+    assert_eq!(sample.text, r#"{"name":"read_note","path":"alpha-path"}"#);
+    assert_eq!(sample.completion_tokens, 4);
+    assert!(!format!("{sample:?}").contains("alpha-path"));
+    assert!(!format!("{sample:?}").contains("ping"));
+    let req = seen.lock().expect("req").clone();
+    assert!(req.contains("\"stream\":true"));
+    assert!(req.contains("include_usage"));
+    assert!(!req.contains("listen-token"));
 }
