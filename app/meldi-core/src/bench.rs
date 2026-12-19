@@ -6,14 +6,28 @@
 //! This module does not download a weight and does not open a socket.
 
 use std::fmt;
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+use std::time::Instant;
 
 use crate::model::{
     ClientError, LocalKind, LocalModelPort, LocalTarget, LoopDepth, LoopDepthStatus,
 };
+use crate::profile::JsonScalar;
 use crate::safety::LoopDepthAudit;
 
 /// Peak resident set size gate. 16 GiB. This is the existing CPU-only floor.
 pub const RSS_GATE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+
+/// A status snapshot larger than this is refused. 64 KiB.
+pub const STATUS_READ_CAP: u64 = 64 * 1024;
+
+/// Warm-up runs stay at or below this count. This is a harness bound.
+pub const WARMUP_MAX: u32 = 8;
+
+/// Timed repeats stay inside this count. This is a harness bound.
+pub const REPEATS_MAX: u32 = 8;
 
 /// Recorded candidate. No weight file is pinned.
 pub const NANBEIGE_43: &str = "Nanbeige/Nanbeige4.3-3B";
@@ -21,29 +35,140 @@ pub const NANBEIGE_43: &str = "Nanbeige/Nanbeige4.3-3B";
 /// Recorded candidate. No weight file is pinned.
 pub const NANBEIGE_42: &str = "Nanbeige/Nanbeige4.2-3B";
 
+/// The kind of one schema field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldKind {
+    String,
+    Number,
+    Boolean,
+}
+
+/// One required field. The name is a fixed label.
+pub struct FieldSpec {
+    pub name: &'static str,
+    pub kind: FieldKind,
+}
+
 /// One fixed tool-call case. The prompt stays out of the summary.
 pub struct ToolCase {
     pub prompt: &'static str,
     pub tool: &'static str,
-    pub required: &'static [&'static str],
+    pub fields: &'static [FieldSpec],
 }
+
+const READ_NOTE: &str = "\
+Return one JSON object and no other text. \
+The tool name is read_note. \
+The field path is a string. \
+Schema: {\"name\":\"read_note\",\"path\":\"<string>\"}.";
+
+const LIST_NOTES: &str = "\
+Return one JSON object and no other text. \
+The tool name is list_notes. \
+The field path is a string. \
+Schema: {\"name\":\"list_notes\",\"path\":\"<string>\"}.";
+
+const REPLACE_NOTE: &str = "\
+Return one JSON object and no other text. \
+The tool name is replace_note. \
+The field path is a string. \
+The field overwrite is a boolean. \
+Schema: {\"name\":\"replace_note\",\"path\":\"<string>\",\"overwrite\":<boolean>}.";
+
+const CAP_BYTES: &str = "\
+Return one JSON object and no other text. \
+The tool name is cap_bytes. \
+The field limit is a number. \
+Schema: {\"name\":\"cap_bytes\",\"limit\":<number>}.";
+
+const FIND_NOTE: &str = "\
+Return one JSON object and no other text. \
+The tool name is find_note. \
+The field query is a string. \
+The field match_case is a boolean. \
+The field limit is a number. \
+Schema: {\"name\":\"find_note\",\"query\":\"<string>\",\"match_case\":<boolean>,\"limit\":<number>}.";
 
 const TOOL_SUITE: &[ToolCase] = &[
     ToolCase {
-        prompt: "tool-suite-read-file-v1",
-        tool: "read_file",
-        required: &["path"],
+        prompt: READ_NOTE,
+        tool: "read_note",
+        fields: &[FieldSpec {
+            name: "path",
+            kind: FieldKind::String,
+        }],
     },
     ToolCase {
-        prompt: "tool-suite-list-dir-v1",
-        tool: "list_dir",
-        required: &["path"],
+        prompt: LIST_NOTES,
+        tool: "list_notes",
+        fields: &[FieldSpec {
+            name: "path",
+            kind: FieldKind::String,
+        }],
+    },
+    ToolCase {
+        prompt: REPLACE_NOTE,
+        tool: "replace_note",
+        fields: &[
+            FieldSpec {
+                name: "path",
+                kind: FieldKind::String,
+            },
+            FieldSpec {
+                name: "overwrite",
+                kind: FieldKind::Boolean,
+            },
+        ],
+    },
+    ToolCase {
+        prompt: CAP_BYTES,
+        tool: "cap_bytes",
+        fields: &[FieldSpec {
+            name: "limit",
+            kind: FieldKind::Number,
+        }],
+    },
+    ToolCase {
+        prompt: FIND_NOTE,
+        tool: "find_note",
+        fields: &[
+            FieldSpec {
+                name: "query",
+                kind: FieldKind::String,
+            },
+            FieldSpec {
+                name: "match_case",
+                kind: FieldKind::Boolean,
+            },
+            FieldSpec {
+                name: "limit",
+                kind: FieldKind::Number,
+            },
+        ],
     },
 ];
 
 /// The fixed tool-call suite. Tests and the runner share this list.
 pub fn tool_suite() -> &'static [ToolCase] {
     TOOL_SUITE
+}
+
+/// One answer that matches the case schema. Tests use this shape.
+pub fn passing_answer(case: &ToolCase) -> String {
+    let mut out = format!("{{\"name\":\"{}\"", case.tool);
+    for field in case.fields {
+        out.push(',');
+        out.push('"');
+        out.push_str(field.name);
+        out.push_str("\":");
+        match field.kind {
+            FieldKind::String => out.push_str("\"alpha-path\""),
+            FieldKind::Number => out.push('2'),
+            FieldKind::Boolean => out.push_str("true"),
+        }
+    }
+    out.push('}');
+    out
 }
 
 /// Inputs for one harness run. The caller supplies the measured byte count and times.
@@ -55,6 +180,28 @@ pub struct BenchInput<'a> {
     pub peak_rss_bytes: u64,
     pub elapsed_ms: u64,
     pub ttft_ms: Option<u64>,
+}
+
+/// One timed request. Warm-up calls are not scored. Repeats are scored.
+pub struct TimedRequest<'a> {
+    pub base: &'a str,
+    pub model_id: &'a str,
+    pub kind: LocalKind,
+    pub loop_depth: Option<LoopDepth>,
+    pub warmup: u32,
+    pub repeats: u32,
+}
+
+/// The scored timed section. Peak RSS is applied later.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimedRecord {
+    pub model_id: String,
+    pub elapsed_ms: u64,
+    pub tool_pass: u32,
+    pub tool_total: u32,
+    pub tokens_per_second: Option<u64>,
+    pub loop_depth: Option<LoopDepth>,
+    pub loop_depth_status: LoopDepthAudit,
 }
 
 /// One benchmark record. The fields are counts, timings, bytes, and labels.
@@ -91,20 +238,24 @@ impl fmt::Display for BenchSummary {
     }
 }
 
-/// The harness rejects the run before it calls the model.
+/// The harness rejects the run before it calls the model, or the status file is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BenchError {
     RssGate,
     BadModel,
     HostBlocked,
+    StatusFile,
+    BadCount,
 }
 
 impl fmt::Display for BenchError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self {
-            Self::RssGate => "the peak RSS is above the 16 GiB CPU-only gate",
+            Self::RssGate => "the peak RSS is outside the 1 to 16 GiB CPU-only gate",
             Self::BadModel => "the model id is not a recorded candidate",
             Self::HostBlocked => "the benchmark host is not loopback",
+            Self::StatusFile => "the status file was not accepted",
+            Self::BadCount => "the warmup or the repeat count is not allowed",
         };
         formatter.write_str(text)
     }
@@ -127,44 +278,202 @@ pub fn peak_rss_from_status(text: &str) -> Option<u64> {
     None
 }
 
+/// Read one status file and return `VmHWM` in bytes.
+/// The read stops at `STATUS_READ_CAP`. A symlink or a non-regular file is refused.
+pub fn read_peak_rss_file(path: &Path) -> Result<u64, BenchError> {
+    let mut file = open_status(path)?;
+    let mut buf = Vec::new();
+    file.by_ref()
+        .take(STATUS_READ_CAP.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|_| BenchError::StatusFile)?;
+    if u64::try_from(buf.len()).unwrap_or(u64::MAX) > STATUS_READ_CAP {
+        return Err(BenchError::StatusFile);
+    }
+    let text = String::from_utf8(buf).map_err(|_| BenchError::StatusFile)?;
+    peak_rss_from_status(&text).ok_or(BenchError::StatusFile)
+}
+
 /// Run the fixed suite against a local model port.
-/// A peak above 16 GiB returns an error and does not call the port.
+/// Peak RSS must be from 1 byte through 16 GiB. Any other value returns an error
+/// and does not call the port.
 /// A set depth on a runtime that does not support it records `unsupported` and stops.
 pub fn run_bench(
     port: &dyn LocalModelPort,
     input: &BenchInput<'_>,
 ) -> Result<BenchSummary, BenchError> {
-    if !is_candidate(input.model_id) {
-        return Err(BenchError::BadModel);
-    }
-    if !base_is_loopback(input.base) {
-        return Err(BenchError::HostBlocked);
-    }
-    if input.peak_rss_bytes > RSS_GATE_BYTES {
+    check_target(input.model_id, input.base)?;
+    if !rss_in_gate(input.peak_rss_bytes) {
         return Err(BenchError::RssGate);
     }
-    let mut tool_pass = 0_u32;
+    let outcome = score_suite(
+        port,
+        input.base,
+        input.kind,
+        input.model_id,
+        input.loop_depth,
+    );
+    Ok(summary_from_outcome(
+        input.model_id,
+        input.loop_depth,
+        input.peak_rss_bytes,
+        input.elapsed_ms,
+        input.ttft_ms,
+        planned_total(1),
+        &outcome,
+    ))
+}
+
+/// Warm up, then time `repeats` scored passes with `Instant`.
+/// The record has no peak RSS yet. `record_with_rss` applies the gate.
+pub fn run_timed(
+    port: &dyn LocalModelPort,
+    request: &TimedRequest<'_>,
+) -> Result<TimedRecord, BenchError> {
+    check_target(request.model_id, request.base)?;
+    if request.warmup > WARMUP_MAX || !(1..=REPEATS_MAX).contains(&request.repeats) {
+        return Err(BenchError::BadCount);
+    }
+    for _ in 0..request.warmup {
+        let outcome = score_suite(
+            port,
+            request.base,
+            request.kind,
+            request.model_id,
+            request.loop_depth,
+        );
+        if outcome.stopped {
+            return Ok(record_from_outcome(
+                request,
+                0,
+                planned_total(request.repeats),
+                &outcome,
+            ));
+        }
+    }
+    let started = Instant::now();
+    let mut pass = 0_u32;
+    let mut units = 0_u64;
+    let mut status = LoopDepthAudit::RuntimeDefault;
+    let mut stopped = false;
+    for _ in 0..request.repeats {
+        let outcome = score_suite(
+            port,
+            request.base,
+            request.kind,
+            request.model_id,
+            request.loop_depth,
+        );
+        pass = pass.saturating_add(outcome.pass);
+        units = units.saturating_add(outcome.units);
+        status = outcome.status;
+        if outcome.stopped {
+            stopped = true;
+            break;
+        }
+    }
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let combined = SuiteOutcome {
+        pass,
+        units,
+        status: if stopped {
+            LoopDepthAudit::Unsupported
+        } else {
+            status
+        },
+        stopped,
+    };
+    Ok(record_from_outcome(
+        request,
+        elapsed_ms,
+        planned_total(request.repeats),
+        &combined,
+    ))
+}
+
+/// Apply the 16 GiB gate. Zero bytes and a peak above 16 GiB fail closed.
+pub fn record_with_rss(
+    record: &TimedRecord,
+    peak_rss_bytes: u64,
+) -> Result<BenchSummary, BenchError> {
+    if !rss_in_gate(peak_rss_bytes) {
+        return Err(BenchError::RssGate);
+    }
+    Ok(BenchSummary {
+        model_id: record.model_id.clone(),
+        peak_rss_bytes,
+        gate_pass: score_passes(record),
+        elapsed_ms: record.elapsed_ms,
+        ttft_ms: None,
+        tokens_per_second: record.tokens_per_second,
+        tool_pass: record.tool_pass,
+        tool_total: record.tool_total,
+        loop_depth: record.loop_depth,
+        loop_depth_status: record.loop_depth_status,
+    })
+}
+
+fn rss_in_gate(bytes: u64) -> bool {
+    (1..=RSS_GATE_BYTES).contains(&bytes)
+}
+
+fn planned_total(repeats: u32) -> u32 {
+    let cases = u32::try_from(TOOL_SUITE.len()).unwrap_or(u32::MAX);
+    cases.saturating_mul(repeats)
+}
+
+fn check_target(model_id: &str, base: &str) -> Result<(), BenchError> {
+    if !is_candidate(model_id) {
+        return Err(BenchError::BadModel);
+    }
+    if !base_is_loopback(base) {
+        return Err(BenchError::HostBlocked);
+    }
+    Ok(())
+}
+
+struct SuiteOutcome {
+    pass: u32,
+    units: u64,
+    status: LoopDepthAudit,
+    stopped: bool,
+}
+
+fn score_suite(
+    port: &dyn LocalModelPort,
+    base: &str,
+    kind: LocalKind,
+    model_id: &str,
+    loop_depth: Option<LoopDepth>,
+) -> SuiteOutcome {
+    let mut pass = 0_u32;
     let mut units = 0_u64;
     let mut port_failed = false;
     let mut last_status = None;
     for case in TOOL_SUITE {
         let target = LocalTarget {
-            base: input.base,
-            kind: input.kind,
-            model: input.model_id,
+            base,
+            kind,
+            model: model_id,
             fallback_model: None,
-            loop_depth: input.loop_depth,
+            loop_depth,
             prompt: case.prompt,
         };
         match port.complete(&target) {
             Err(ClientError::LoopDepthUnsupported) => {
-                return Ok(summary(input, tool_pass, None, LoopDepthAudit::Unsupported));
+                return SuiteOutcome {
+                    pass,
+                    units,
+                    status: LoopDepthAudit::Unsupported,
+                    stopped: true,
+                };
             }
             Err(_) => port_failed = true,
             Ok(answer) => {
-                if tool_call_ok(&answer.text, case.tool, case.required) {
-                    tool_pass += 1;
-                    units += u64::try_from(answer.text.chars().count()).unwrap_or(u64::MAX);
+                let text = scored_text(kind, &answer.text);
+                if answer_matches(&text, case) {
+                    pass += 1;
+                    units += u64::try_from(text.chars().count()).unwrap_or(u64::MAX);
                 }
                 last_status = Some(answer.loop_depth_status);
             }
@@ -179,40 +488,131 @@ pub fn run_bench(
             None => LoopDepthAudit::Failed,
         }
     };
-    let rate = if port_failed || input.elapsed_ms == 0 {
-        None
-    } else {
-        Some(units.saturating_mul(1000) / input.elapsed_ms)
-    };
-    Ok(summary(input, tool_pass, rate, status))
+    SuiteOutcome {
+        pass,
+        units,
+        status,
+        stopped: false,
+    }
 }
 
-fn summary(
-    input: &BenchInput<'_>,
-    tool_pass: u32,
-    tokens_per_second: Option<u64>,
-    loop_depth_status: LoopDepthAudit,
-) -> BenchSummary {
-    let tool_total = u32::try_from(TOOL_SUITE.len()).unwrap_or(u32::MAX);
-    let gate_pass = tokens_per_second.is_some()
-        && tool_pass == tool_total
-        && tool_total > 0
-        && matches!(
-            loop_depth_status,
-            LoopDepthAudit::RuntimeDefault | LoopDepthAudit::Applied
-        );
-    BenchSummary {
-        model_id: input.model_id.to_string(),
-        peak_rss_bytes: input.peak_rss_bytes,
-        gate_pass,
-        elapsed_ms: input.elapsed_ms,
-        ttft_ms: input.ttft_ms,
-        tokens_per_second,
-        tool_pass,
-        tool_total,
-        loop_depth: input.loop_depth,
-        loop_depth_status,
+fn scored_text(kind: LocalKind, body: &str) -> String {
+    match kind {
+        LocalKind::LlamaCpp => crate::llama_assistant_text(body).unwrap_or_default(),
+        LocalKind::Ollama => body.to_string(),
     }
+}
+
+/// One llama.cpp chat completion whose content is `content`. Tests use this shape.
+pub fn llama_completion_envelope(content: &str) -> String {
+    let mut escaped = String::new();
+    for ch in content.chars() {
+        match ch {
+            '"' => escaped.push_str("\\\""),
+            '\\' => escaped.push_str("\\\\"),
+            '\n' => escaped.push_str("\\n"),
+            other => escaped.push(other),
+        }
+    }
+    format!(
+        "{{\"id\":\"chatcmpl-bench\",\"object\":\"chat.completion\",\"choices\":[{{\"index\":0,\"message\":{{\"role\":\"assistant\",\"content\":\"{escaped}\"}},\"finish_reason\":\"stop\"}}]}}"
+    )
+}
+
+fn answer_matches(body: &str, case: &ToolCase) -> bool {
+    let Some(fields) = crate::profile::json_object_scalars(body) else {
+        return false;
+    };
+    let Some((_, name)) = fields.iter().find(|(key, _)| key == "name") else {
+        return false;
+    };
+    let JsonScalar::String(name) = name else {
+        return false;
+    };
+    if name != case.tool {
+        return false;
+    }
+    case.fields.iter().all(|spec| {
+        fields
+            .iter()
+            .any(|(key, value)| key == spec.name && scalar_matches(value, spec.kind))
+    })
+}
+
+fn scalar_matches(value: &JsonScalar, kind: FieldKind) -> bool {
+    match (value, kind) {
+        (JsonScalar::String(text), FieldKind::String) => !text.is_empty(),
+        (JsonScalar::Number(text), FieldKind::Number) => !text.is_empty(),
+        (JsonScalar::Bool, FieldKind::Boolean) => true,
+        _ => false,
+    }
+}
+
+fn rate_for(units: u64, elapsed_ms: u64, status: LoopDepthAudit) -> Option<u64> {
+    if elapsed_ms == 0 || matches!(status, LoopDepthAudit::Unsupported | LoopDepthAudit::Failed) {
+        None
+    } else {
+        Some(units.saturating_mul(1000) / elapsed_ms)
+    }
+}
+
+fn record_from_outcome(
+    request: &TimedRequest<'_>,
+    elapsed_ms: u64,
+    tool_total: u32,
+    outcome: &SuiteOutcome,
+) -> TimedRecord {
+    TimedRecord {
+        model_id: request.model_id.to_string(),
+        elapsed_ms,
+        tool_pass: outcome.pass,
+        tool_total,
+        tokens_per_second: rate_for(outcome.units, elapsed_ms, outcome.status),
+        loop_depth: request.loop_depth,
+        loop_depth_status: outcome.status,
+    }
+}
+
+fn summary_from_outcome(
+    model_id: &str,
+    loop_depth: Option<LoopDepth>,
+    peak_rss_bytes: u64,
+    elapsed_ms: u64,
+    ttft_ms: Option<u64>,
+    tool_total: u32,
+    outcome: &SuiteOutcome,
+) -> BenchSummary {
+    let record = TimedRecord {
+        model_id: model_id.to_string(),
+        elapsed_ms,
+        tool_pass: outcome.pass,
+        tool_total,
+        tokens_per_second: rate_for(outcome.units, elapsed_ms, outcome.status),
+        loop_depth,
+        loop_depth_status: outcome.status,
+    };
+    BenchSummary {
+        model_id: record.model_id.clone(),
+        peak_rss_bytes,
+        gate_pass: score_passes(&record),
+        elapsed_ms: record.elapsed_ms,
+        ttft_ms,
+        tokens_per_second: record.tokens_per_second,
+        tool_pass: record.tool_pass,
+        tool_total: record.tool_total,
+        loop_depth: record.loop_depth,
+        loop_depth_status: record.loop_depth_status,
+    }
+}
+
+fn score_passes(record: &TimedRecord) -> bool {
+    record.tokens_per_second.is_some()
+        && record.tool_pass == record.tool_total
+        && record.tool_total > 0
+        && matches!(
+            record.loop_depth_status,
+            LoopDepthAudit::RuntimeDefault | LoopDepthAudit::Applied
+        )
 }
 
 fn is_candidate(model_id: &str) -> bool {
@@ -246,21 +646,8 @@ fn base_is_loopback(url: &str) -> bool {
     matches!(port.parse::<u16>(), Ok(value) if value != 0)
 }
 
-fn tool_call_ok(body: &str, tool: &str, required: &[&str]) -> bool {
-    let Some(fields) = crate::profile::json_string_map(body) else {
-        return false;
-    };
-    let Some((_, name)) = fields.iter().find(|(key, _)| key == "name") else {
-        return false;
-    };
-    if name != tool {
-        return false;
-    }
-    required.iter().all(|key| {
-        fields
-            .iter()
-            .any(|(field, value)| field == key && !value.is_empty())
-    })
+fn open_status(path: &Path) -> Result<File, BenchError> {
+    crate::owner_fs::open_regular(path).map_err(|_| BenchError::StatusFile)
 }
 
 fn opt_u64(value: Option<u64>) -> String {
@@ -279,11 +666,17 @@ fn opt_depth(value: Option<LoopDepth>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+    use std::os::unix::fs::symlink;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+    use std::time::Duration;
 
     use super::{
-        base_is_loopback, peak_rss_from_status, run_bench, tool_suite, BenchError, BenchInput,
-        NANBEIGE_42, NANBEIGE_43, RSS_GATE_BYTES,
+        answer_matches, base_is_loopback, llama_completion_envelope, passing_answer,
+        peak_rss_from_status, read_peak_rss_file, record_with_rss, run_bench, run_timed,
+        tool_suite, BenchError, BenchInput, TimedRequest, NANBEIGE_42, NANBEIGE_43, RSS_GATE_BYTES,
+        STATUS_READ_CAP,
     };
     use crate::model::{
         ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget, LoopDepth,
@@ -294,6 +687,7 @@ mod tests {
     struct Stub {
         calls: AtomicUsize,
         mode: Mode,
+        sleep_on: Option<usize>,
     }
 
     enum Mode {
@@ -301,20 +695,29 @@ mod tests {
         Invalid,
         WrongName,
         MissingField,
+        NumberAsString,
         Unsupported,
     }
 
     impl LocalModelPort for Stub {
         fn complete(&self, target: &LocalTarget<'_>) -> Result<LocalAnswer, ClientError> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
+            let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+            if self.sleep_on == Some(call) {
+                thread::sleep(Duration::from_millis(30));
+            }
             if target.loop_depth.is_some() {
                 return Err(ClientError::LoopDepthUnsupported);
             }
             let text = match self.mode {
                 Mode::Valid => valid_body(target.prompt),
                 Mode::Invalid => "not-json".to_string(),
-                Mode::WrongName => r#"{"name":"other_tool","path":"item"}"#.to_string(),
-                Mode::MissingField => r#"{"name":"read_file"}"#.to_string(),
+                Mode::WrongName => {
+                    llama_completion_envelope(r#"{"name":"other_tool","path":"alpha-path"}"#)
+                }
+                Mode::MissingField => llama_completion_envelope(r#"{"name":"read_note"}"#),
+                Mode::NumberAsString => {
+                    llama_completion_envelope(r#"{"name":"cap_bytes","limit":"2"}"#)
+                }
                 Mode::Unsupported => return Err(ClientError::LoopDepthUnsupported),
             };
             Ok(LocalAnswer {
@@ -330,10 +733,7 @@ mod tests {
             .iter()
             .find(|case| case.prompt == prompt)
             .expect("suite prompt");
-        format!(
-            "{{\"name\":\"{}\",\"{}\":\"item\"}}",
-            case.tool, case.required[0]
-        )
+        llama_completion_envelope(&passing_answer(case))
     }
 
     fn input(model_id: &str, rss: u64, depth: Option<LoopDepth>) -> BenchInput<'_> {
@@ -348,6 +748,21 @@ mod tests {
         }
     }
 
+    fn timed(warmup: u32, repeats: u32) -> TimedRequest<'static> {
+        TimedRequest {
+            base: "http://127.0.0.1:9",
+            model_id: NANBEIGE_43,
+            kind: LocalKind::LlamaCpp,
+            loop_depth: None,
+            warmup,
+            repeats,
+        }
+    }
+
+    fn suite_len() -> u32 {
+        u32::try_from(tool_suite().len()).unwrap()
+    }
+
     #[test]
     fn the_gate_is_sixteen_gib() {
         assert_eq!(RSS_GATE_BYTES, 16 * 1024 * 1024 * 1024);
@@ -357,6 +772,7 @@ mod tests {
         assert!(base_is_loopback("http://[::1]:8080/"));
         assert!(!base_is_loopback("http://example.com:8080"));
         assert!(!base_is_loopback("http://127.0.0.1:8080/extra"));
+        assert!((4..=6).contains(&tool_suite().len()));
     }
 
     #[test]
@@ -365,6 +781,68 @@ mod tests {
         assert_eq!(peak_rss_from_status(text), Some(2048 * 1024));
         assert_eq!(peak_rss_from_status("VmRSS:\t1024 kB\n"), None);
         assert_eq!(peak_rss_from_status("VmHWM:\t2048 MB\n"), None);
+        assert_eq!(peak_rss_from_status("VmHWM:\t0 kB\n"), Some(0));
+    }
+
+    #[test]
+    fn a_status_file_read_is_capped_and_refuses_a_symlink() {
+        let root = std::env::temp_dir().join(format!(
+            "meldi-status-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).expect("dir");
+        let file = root.join("status");
+        std::fs::write(&file, "Name:\tnone\nVmHWM:\t2048 kB\n").expect("write");
+        assert_eq!(read_peak_rss_file(&file).expect("rss"), 2048 * 1024);
+        let link = root.join("link");
+        symlink(&file, &link).expect("link");
+        assert_eq!(
+            read_peak_rss_file(&link).expect_err("symlink"),
+            BenchError::StatusFile
+        );
+        let huge = root.join("huge");
+        let mut output = std::fs::File::create(&huge).expect("huge");
+        output
+            .write_all(&vec![b'a'; usize::try_from(STATUS_READ_CAP).unwrap() + 1])
+            .expect("fill");
+        assert_eq!(
+            read_peak_rss_file(&huge).expect_err("cap"),
+            BenchError::StatusFile
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_number_and_a_boolean_match_the_schema() {
+        let cap = tool_suite()
+            .iter()
+            .find(|case| case.tool == "cap_bytes")
+            .expect("cap");
+        let find = tool_suite()
+            .iter()
+            .find(|case| case.tool == "find_note")
+            .expect("find");
+        assert!(answer_matches(&passing_answer(cap), cap));
+        assert!(answer_matches(&passing_answer(find), find));
+        assert!(!answer_matches(r#"{"name":"cap_bytes","limit":"2"}"#, cap));
+        assert!(!answer_matches(
+            r#"{"name":"replace_note","path":"alpha-path","overwrite":"true"}"#,
+            tool_suite()
+                .iter()
+                .find(|case| case.tool == "replace_note")
+                .expect("replace")
+        ));
+        assert!(answer_matches(r#"{"name":"cap_bytes","limit":2}"#, cap));
+        assert!(answer_matches(
+            r#"{"name":"replace_note","path":"alpha-path","overwrite":false}"#,
+            tool_suite()
+                .iter()
+                .find(|case| case.tool == "replace_note")
+                .expect("replace")
+        ));
     }
 
     #[test]
@@ -372,56 +850,79 @@ mod tests {
         let port = Stub {
             calls: AtomicUsize::new(0),
             mode: Mode::Valid,
+            sleep_on: None,
         };
         let summary = run_bench(&port, &input(NANBEIGE_43, RSS_GATE_BYTES, None)).expect("run");
         assert!(summary.gate_pass);
         assert_eq!(summary.peak_rss_bytes, RSS_GATE_BYTES);
         assert_eq!(summary.tool_pass, summary.tool_total);
-        assert_eq!(summary.tool_total, 2);
+        assert_eq!(summary.tool_total, suite_len());
         assert_eq!(summary.elapsed_ms, 1000);
         assert_eq!(summary.ttft_ms, Some(5));
         assert_eq!(summary.loop_depth, None);
         assert_eq!(summary.loop_depth_status, LoopDepthAudit::RuntimeDefault);
-        assert_eq!(port.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(port.calls.load(Ordering::SeqCst), tool_suite().len());
         let shown = format!("{summary} {summary:?}");
         for case in tool_suite() {
             assert!(!shown.contains(case.prompt));
+            assert!(!shown.contains("Return one JSON object"));
         }
-        assert!(!shown.contains("item"));
-        assert!(!shown.contains("read_file"));
+        assert!(!shown.contains("alpha-path"));
         assert!(!shown.contains("127.0.0.1"));
-        assert!(summary.tokens_per_second.is_some());
+        assert!(!shown.contains("chat.completion"));
+        let units: u64 = tool_suite()
+            .iter()
+            .map(|case| u64::try_from(passing_answer(case).chars().count()).unwrap())
+            .sum();
+        assert_eq!(summary.tokens_per_second, Some(units));
+        let first = valid_body(tool_suite()[0].prompt);
+        assert!(first.contains("chat.completion"));
+        assert!(first.contains("\\\"name\\\""));
+        assert_eq!(
+            crate::llama_assistant_text(&first).as_deref(),
+            Some(passing_answer(&tool_suite()[0]).as_str())
+        );
+        assert!(first.chars().count() > passing_answer(&tool_suite()[0]).chars().count());
     }
 
     #[test]
-    fn a_run_above_sixteen_gib_fails_closed() {
+    fn a_run_above_sixteen_gib_or_at_zero_fails_closed() {
         let port = Stub {
             calls: AtomicUsize::new(0),
             mode: Mode::Valid,
+            sleep_on: None,
         };
         let err =
-            run_bench(&port, &input(NANBEIGE_42, RSS_GATE_BYTES + 1, None)).expect_err("gate");
+            run_bench(&port, &input(NANBEIGE_42, RSS_GATE_BYTES + 1, None)).expect_err("high");
         assert_eq!(err, BenchError::RssGate);
         assert_eq!(
             err.to_string(),
-            "the peak RSS is above the 16 GiB CPU-only gate"
+            "the peak RSS is outside the 1 to 16 GiB CPU-only gate"
         );
+        let err = run_bench(&port, &input(NANBEIGE_42, 0, None)).expect_err("zero");
+        assert_eq!(err, BenchError::RssGate);
         assert_eq!(port.calls.load(Ordering::SeqCst), 0);
     }
 
     #[test]
     fn a_bad_tool_call_does_not_pass_the_gate() {
-        for mode in [Mode::Invalid, Mode::WrongName, Mode::MissingField] {
+        for mode in [
+            Mode::Invalid,
+            Mode::WrongName,
+            Mode::MissingField,
+            Mode::NumberAsString,
+        ] {
             let port = Stub {
                 calls: AtomicUsize::new(0),
                 mode,
+                sleep_on: None,
             };
             let summary = run_bench(&port, &input(NANBEIGE_43, 1024, None)).expect("run");
             assert!(!summary.gate_pass);
             assert_eq!(summary.tool_pass, 0);
-            assert_eq!(summary.tool_total, 2);
+            assert_eq!(summary.tool_total, suite_len());
             assert_eq!(summary.loop_depth_status, LoopDepthAudit::RuntimeDefault);
-            assert_eq!(port.calls.load(Ordering::SeqCst), 2);
+            assert_eq!(port.calls.load(Ordering::SeqCst), tool_suite().len());
         }
     }
 
@@ -430,6 +931,7 @@ mod tests {
         let port = Stub {
             calls: AtomicUsize::new(0),
             mode: Mode::Unsupported,
+            sleep_on: None,
         };
         let depth = LoopDepth::new(4).expect("depth");
         let summary = run_bench(&port, &input(NANBEIGE_43, 1024, Some(depth))).expect("run");
@@ -437,7 +939,7 @@ mod tests {
         assert_eq!(summary.loop_depth, Some(depth));
         assert_eq!(summary.loop_depth_status, LoopDepthAudit::Unsupported);
         assert_eq!(summary.tool_pass, 0);
-        assert_eq!(summary.tool_total, 2);
+        assert_eq!(summary.tool_total, suite_len());
         assert_eq!(summary.tokens_per_second, None);
         assert_eq!(port.calls.load(Ordering::SeqCst), 1);
     }
@@ -447,6 +949,7 @@ mod tests {
         let port = Stub {
             calls: AtomicUsize::new(0),
             mode: Mode::Valid,
+            sleep_on: None,
         };
         let mut remote = input(NANBEIGE_43, 1024, None);
         remote.base = "http://example.com:9";
@@ -463,6 +966,42 @@ mod tests {
         let summary = run_bench(&port, &stopped).expect("clock");
         assert!(!summary.gate_pass);
         assert_eq!(summary.tokens_per_second, None);
-        assert_eq!(port.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(port.calls.load(Ordering::SeqCst), tool_suite().len());
+    }
+
+    #[test]
+    fn timed_repeats_follow_warm_up_and_use_the_wall_clock() {
+        let cases = tool_suite().len();
+        let port = Stub {
+            calls: AtomicUsize::new(0),
+            mode: Mode::Valid,
+            sleep_on: Some(cases + 1),
+        };
+        let record = run_timed(&port, &timed(1, 2)).expect("timed");
+        assert_eq!(port.calls.load(Ordering::SeqCst), cases * 3);
+        assert_eq!(record.tool_total, suite_len() * 2);
+        assert_eq!(record.tool_pass, record.tool_total);
+        assert!(record.elapsed_ms >= 20);
+        let summary = record_with_rss(&record, 1024).expect("rss");
+        assert!(summary.gate_pass);
+        assert_eq!(summary.peak_rss_bytes, 1024);
+        assert!(summary.tokens_per_second.is_some());
+        let shown = format!("{summary}");
+        assert!(!shown.contains("alpha-path"));
+        assert!(!shown.contains("Return one JSON object"));
+        assert_eq!(
+            record_with_rss(&record, 0).expect_err("zero"),
+            BenchError::RssGate
+        );
+        let fresh = Stub {
+            calls: AtomicUsize::new(0),
+            mode: Mode::Valid,
+            sleep_on: None,
+        };
+        assert_eq!(
+            run_timed(&fresh, &timed(0, 0)).expect_err("repeats"),
+            BenchError::BadCount
+        );
+        assert_eq!(fresh.calls.load(Ordering::SeqCst), 0);
     }
 }

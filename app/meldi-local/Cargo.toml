@@ -17,5 +17,9 @@ ureq = { version = ">=3.6.0, <4", default-features = false, features = ["rustls-
 [dev-dependencies]
 rcgen = { version = "0.14.12", default-features = false, features = ["pem", "aws_lc_rs"] }
 
+[[bin]]
+name = "meldi-bench"
+path = "src/bin/meldi-bench.rs"
+
 [lints]
 workspace = true

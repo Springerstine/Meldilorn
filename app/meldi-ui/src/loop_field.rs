@@ -46,9 +46,14 @@ pub fn profile_depth_label(name: &str, depth: Option<u8>) -> String {
     }
 }
 
-/// The depth field after a save or a profile switch. The previous depth does not stay.
+/// The depth field after a save. A new edit starts empty.
 pub fn depth_after_save_or_switch() -> String {
     depth_text(None)
+}
+
+/// The depth field for a selected saved row. None is empty. Some is "1" through "8".
+pub fn depth_for_selected_row(depth: Option<u8>) -> String {
+    depth_text(depth.and_then(LoopDepth::new))
 }
 
 /// One saved profile. The label is display text. The id selects the profile.
@@ -56,6 +61,7 @@ pub fn depth_after_save_or_switch() -> String {
 pub struct ListedProfile {
     pub id: String,
     pub label: String,
+    pub loop_depth: Option<u8>,
 }
 
 /// Parse the shell profile list with the core JSON parser.
@@ -65,6 +71,10 @@ pub fn listed_profiles(json: &str) -> Vec<ListedProfile> {
         .map(|row| ListedProfile {
             id: row.id,
             label: profile_depth_label(&row.name, row.loop_depth),
+            loop_depth: row
+                .loop_depth
+                .and_then(LoopDepth::new)
+                .map(|depth| depth.get()),
         })
         .collect()
 }
@@ -88,8 +98,9 @@ pub fn rows_from_list(json: &str) -> Vec<ListedProfile> {
 #[cfg(test)]
 mod tests {
     use super::{
-        depth_after_save_or_switch, depth_text, display_run_error, labels_from_profile_list,
-        listed_profiles, parse_loop_field, status_label, LOOP_DEPTH_UNSUPPORTED,
+        depth_after_save_or_switch, depth_for_selected_row, depth_text, display_run_error,
+        labels_from_profile_list, listed_profiles, parse_loop_field, rows_from_list, status_label,
+        LOOP_DEPTH_UNSUPPORTED,
     };
     use meldi_core::{decode_run_view, encode_run_view, LoopDepth};
 
@@ -173,5 +184,20 @@ mod tests {
     fn a_save_or_a_switch_clears_the_depth_field() {
         assert_eq!(depth_after_save_or_switch(), "");
         assert_eq!(depth_after_save_or_switch(), depth_text(None));
+    }
+
+    #[test]
+    fn selecting_a_saved_row_loads_its_depth() {
+        let list = r#"[{"id":"home","name":"Home","kind":"ollama","model":"llama3","version":1,"loop_depth":4},{"id":"plain","name":"Plain","kind":"ollama","model":"llama3","version":1,"loop_depth":null}]"#;
+        let rows = rows_from_list(list);
+        assert_eq!(rows[0].loop_depth, Some(4));
+        assert_eq!(depth_for_selected_row(rows[0].loop_depth), "4");
+        assert_eq!(rows[1].loop_depth, None);
+        assert_eq!(depth_for_selected_row(rows[1].loop_depth), "");
+        assert_eq!(depth_after_save_or_switch(), "");
+        assert_ne!(
+            depth_for_selected_row(rows[0].loop_depth),
+            depth_after_save_or_switch()
+        );
     }
 }

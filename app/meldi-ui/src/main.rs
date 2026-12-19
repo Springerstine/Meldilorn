@@ -21,6 +21,8 @@ fn main() {
         let depth = loop_field::parse_loop_field("").expect("depth");
         let saved = loop_field::rows_from_list("[]");
         let cleared = loop_field::depth_after_save_or_switch();
+        let selected =
+            loop_field::depth_for_selected_row(saved.first().and_then(|row| row.loop_depth));
         let shown = loop_field::display_run_error(loop_field::LOOP_DEPTH_UNSUPPORTED);
         let graph = advanced::page_graph();
         let rows = advanced::large_diff_fixture();
@@ -54,6 +56,7 @@ fn main() {
                 .map(|row| row.id.len() + row.label.len())
                 .unwrap_or(0),
             cleared.len(),
+            selected.len(),
             shown.len(),
         );
         println!("meldi-ui: build this crate for wasm32-unknown-unknown.");
@@ -150,11 +153,12 @@ fn App() -> impl leptos::prelude::IntoView {
                             .map(|row| {
                                 let id = row.id.clone();
                                 let label = row.label.clone();
+                                let depth = row.loop_depth;
                                 view! {
                                     <li>
                                         <button type="button" on:click=move |_| {
                                             set_profile_name.set(id.clone());
-                                            set_loop_depth.set(loop_field::depth_after_save_or_switch());
+                                            set_loop_depth.set(loop_field::depth_for_selected_row(depth));
                                         }>{label}</button>
                                     </li>
                                 }

@@ -7,41 +7,15 @@ use meldi_core::{ClientError, LocalKind};
 
 /// Read the answer text. Ollama uses `response`. llama.cpp uses the first choice content.
 pub fn read_answer_text(kind: LocalKind, body: &str) -> Result<String, ClientError> {
+    if kind == LocalKind::LlamaCpp {
+        return meldi_core::llama_assistant_text(body).ok_or(ClientError::BadAnswer);
+    }
     let value = parse_json(body).map_err(|_| ClientError::BadAnswer)?;
-    let text = match kind {
-        LocalKind::Ollama => object_string(&value, "response")?,
-        LocalKind::LlamaCpp => llama_content(&value)?,
-    };
+    let text = object_string(&value, "response")?;
     if text.is_empty() {
         return Err(ClientError::BadAnswer);
     }
     Ok(text)
-}
-
-fn llama_content(value: &Json) -> Result<String, ClientError> {
-    let choices = match value {
-        Json::Object(fields) => fields
-            .iter()
-            .find(|(key, _)| key == "choices")
-            .map(|(_, item)| item)
-            .ok_or(ClientError::BadAnswer)?,
-        _ => return Err(ClientError::BadAnswer),
-    };
-    let Json::Array(items) = choices else {
-        return Err(ClientError::BadAnswer);
-    };
-    let Some(first) = items.first() else {
-        return Err(ClientError::BadAnswer);
-    };
-    let Json::Object(message_fields) = first else {
-        return Err(ClientError::BadAnswer);
-    };
-    let message = message_fields
-        .iter()
-        .find(|(key, _)| key == "message")
-        .map(|(_, item)| item)
-        .ok_or(ClientError::BadAnswer)?;
-    object_string(message, "content")
 }
 
 fn object_string(value: &Json, key: &str) -> Result<String, ClientError> {
@@ -63,6 +37,8 @@ enum Json {
     Bool,
     Number,
     String(String),
+    /// The parser accepts an array. This path does not read the items.
+    #[allow(dead_code)]
     Array(Vec<Json>),
     Object(Vec<(String, Json)>),
 }

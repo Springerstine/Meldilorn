@@ -28,7 +28,14 @@ fn the_local_client_records_unsupported_before_http() {
     assert!(!summary.gate_pass);
     assert_eq!(summary.loop_depth_status, LoopDepthAudit::Unsupported);
     assert_eq!(summary.loop_depth, Some(depth));
-    assert!(!format!("{summary}").contains("tool-suite"));
+    assert!(!format!("{summary}").contains("Return one JSON object"));
+}
+
+#[test]
+fn the_local_client_rejects_zero_rss_before_http() {
+    let client = LocalClient::new();
+    let err = run_bench(&client, &input(0, None)).expect_err("zero");
+    assert_eq!(err, BenchError::RssGate);
 }
 
 #[test]
