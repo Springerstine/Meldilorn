@@ -41,8 +41,10 @@ mod workflow;
 
 // Domain types stay public with the default build. The checks stay in `testkit`.
 pub use bench::{
-    peak_rss_from_status, run_bench, tool_suite, BenchError, BenchInput, BenchSummary, ToolCase,
-    NANBEIGE_42, NANBEIGE_43, RSS_GATE_BYTES,
+    passing_answer, peak_rss_from_status, read_peak_rss_file, record_with_rss, run_bench,
+    run_timed, tool_suite, BenchError, BenchInput, BenchSummary, FieldKind, FieldSpec, TimedRecord,
+    TimedRequest, ToolCase, NANBEIGE_42, NANBEIGE_43, REPEATS_MAX, RSS_GATE_BYTES, STATUS_READ_CAP,
+    WARMUP_MAX,
 };
 pub use contract::{ModuleContract, PermissionManifest, ACCEPTED_MAJOR, MODULE_TYPES};
 pub use grant::{Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest, OpenedGrant};

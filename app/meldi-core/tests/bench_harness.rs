@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use meldi_core::LoopDepthAudit;
 use meldi_core::{
-    run_bench, tool_suite, BenchError, BenchInput, ClientError, LocalAnswer, LocalKind,
-    LocalModelPort, LocalTarget, LoopDepth, LoopDepthStatus, NANBEIGE_43, RSS_GATE_BYTES,
+    passing_answer, run_bench, tool_suite, BenchError, BenchInput, ClientError, LocalAnswer,
+    LocalKind, LocalModelPort, LocalTarget, LoopDepth, LoopDepthStatus, NANBEIGE_43,
+    RSS_GATE_BYTES,
 };
 
 struct Stub {
@@ -27,10 +28,7 @@ impl LocalModelPort for Stub {
                 .iter()
                 .find(|case| case.prompt == target.prompt)
                 .expect("suite prompt");
-            format!(
-                "{{\"name\":\"{}\",\"{}\":\"item\"}}",
-                case.tool, case.required[0]
-            )
+            passing_answer(case)
         } else {
             "{".to_string()
         };
@@ -70,7 +68,19 @@ fn an_in_process_stub_passes_the_gate() {
     for case in tool_suite() {
         assert!(!shown.contains(case.prompt));
     }
-    assert!(!shown.contains("item"));
+    assert!(!shown.contains("alpha-path"));
+}
+
+#[test]
+fn an_in_process_stub_rejects_zero_rss() {
+    let port = Stub {
+        calls: AtomicUsize::new(0),
+        valid: true,
+        unsupported: false,
+    };
+    let err = run_bench(&port, &input(0, None)).expect_err("zero");
+    assert_eq!(err, BenchError::RssGate);
+    assert_eq!(port.calls.load(Ordering::SeqCst), 0);
 }
 
 #[test]

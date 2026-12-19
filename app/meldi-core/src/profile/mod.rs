@@ -191,13 +191,25 @@ pub fn profile_list_rows(text: &str) -> Vec<ProfileListRow> {
     rows
 }
 
-pub(crate) fn json_string_map(text: &str) -> Option<Vec<(String, String)>> {
+pub(crate) enum JsonScalar {
+    String(String),
+    Number(String),
+    Bool,
+}
+
+/// One JSON object of scalars. A nested value rejects the object.
+pub(crate) fn json_object_scalars(text: &str) -> Option<Vec<(String, JsonScalar)>> {
     let value = codec::decode(text.as_bytes()).ok()?;
     let fields = value.object().ok()?;
     let mut pairs = Vec::with_capacity(fields.len());
     for (key, item) in fields {
-        let text = item.string().ok()?.to_string();
-        pairs.push((key.clone(), text));
+        let scalar = match item {
+            codec::JsonValue::String(text) => JsonScalar::String(text.clone()),
+            codec::JsonValue::Number(text) => JsonScalar::Number(text.clone()),
+            codec::JsonValue::Bool(_) => JsonScalar::Bool,
+            _ => return None,
+        };
+        pairs.push((key.clone(), scalar));
     }
     Some(pairs)
 }

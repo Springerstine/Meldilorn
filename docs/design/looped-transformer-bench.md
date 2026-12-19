@@ -31,37 +31,49 @@ Use llama.cpp `llama-server`. The server README is https://github.com/ggml-org/l
 4. Pass `--n-gpu-layers 0`. The run stays on the CPU. The README default for that flag is `auto`.
 5. Leave `--model-url` unset. Leave `--hf-repo` unset. Those options download a weight.
 
-Read `VmHWM` from `/proc/<pid>/status` for the server process. `VmHWM` is the peak resident set size ("high water mark"). The manual page is https://man7.org/linux/man-pages/man5/proc_pid_status.5.html. That page says the value is inaccurate. The file shows the value in KiB. Multiply the KiB value by 1024 to get bytes. `peak_rss_from_status` does that conversion. Pass the byte count into the harness. The harness does not open a socket to read this file.
+The command samples `VmHWM` after the timed repeats. `VmHWM` is the peak resident set size ("high water mark"). The manual page is https://man7.org/linux/man-pages/man5/proc_pid_status.5.html. That page says the value is inaccurate. The file shows the value in KiB. The harness multiplies that value by 1024 to get bytes. `/proc/<pid>/status` can report a size of 0. The harness still reads the bytes. It stops at 64 KiB. A larger read is refused. A symlink is refused. A file that is not a regular file is refused. The harness does not open a socket to read this file.
 
-## Run the harness
+A peak of 0 bytes fails closed. A peak above `16 * 1024 * 1024 * 1024` bytes fails closed. A pass needs a peak from 1 byte through 16 GiB.
 
-Call `meldi_core::run_bench`. `meldi_local::run_bench` is the same function on the local client.
+## Run the command
 
-Set these fields:
+Run `meldi-bench` from the `app` workspace. The kind is `llama_cpp`.
 
-- `base` is `http://127.0.0.1:<port>`. Any other host fails closed before a model call.
-- `model_id` is one candidate id above.
-- `kind` is `llama_cpp`.
-- `loop_depth` is empty. The local client fails closed before HTTP when a depth is set and the runtime does not support per-request depth. This client does not apply a depth. Leave the field empty. The run then records `runtime-default`.
-- `peak_rss_bytes` is the byte count from `VmHWM`.
-- `elapsed_ms` is the wall time of the run in milliseconds.
-- `ttft_ms` is the time to first token in milliseconds when you measured it. Leave it empty when you did not measure it.
+```
+meldi-bench --model Nanbeige/Nanbeige4.3-3B --base-url http://127.0.0.1:<port> --pid <pid> --warmup 1 --repeats 1
+```
 
-The harness sends a fixed tool-call suite. It checks that each answer is a JSON object. The object must name the expected tool. Each required field must be a non-empty string. The summary stores pass and total. It does not store the prompt. It does not store the answer.
+Use the same command with `Nanbeige/Nanbeige4.2-3B` for the other candidate.
+
+- `--model` is one candidate id above.
+- `--base-url` is `http://127.0.0.1:<port>`. Any other host fails closed before a model call.
+- `--pid` names the llama-server process. The command reads `/proc/<pid>/status` after the timed repeats.
+- `--rss-status-path` reads one status file instead of `--pid`. Pass one of these two flags.
+- `--loop-depth` is optional. A value is a whole number from 1 to 8. Leave it unset for the runtime default. The local client fails closed before HTTP when a depth is set and the runtime does not support per-request depth. This client does not apply a depth. The record then shows `unsupported`.
+- `--warmup` is the number of suite passes before the clock starts. The default is 1. The allowed range is 0 to 8. Warm-up answers are not scored.
+- `--repeats` is the number of scored suite passes. The default is 1. The allowed range is 1 to 8. The clock is the wall time of these passes.
+
+The command prints one summary line. The line has the model id, byte counts, timings, tool counts, and the fixed status labels. It does not have prompt text. It does not have answer text. It does not have a secret.
+
+## The suite and the clock
+
+The suite has five tool calls. Each prompt tells the model to return one JSON object and no other text. Each prompt names the tool and the field types. A string field must be a non-empty string. A number field must be a JSON number. A boolean field must be `true` or `false`. A string in a number field does not pass. A string in a boolean field does not pass.
+
+`elapsed_ms` is the wall-clock time of the timed repeats. The clock starts after warm-up. The clock stops before the status file is read. `ttft_ms` stays empty. This command does not split time to first token.
+
+The token unit is PROPOSED. The harness counts Unicode scalar values in each accepted answer from the timed repeats. It multiplies that count by 1000. It divides by `elapsed_ms`. Warm-up answers are not in that count. This unit is not a tokenizer count. This note states no target rate.
 
 ## The record
 
 A passing record has all of these:
 
-- `peak_rss_bytes` is at most `16 * 1024 * 1024 * 1024`.
+- `peak_rss_bytes` is from 1 byte through `16 * 1024 * 1024 * 1024`.
 - `tokens_per_second` is present.
 - `tool_pass` equals `tool_total`.
 - `loop_depth_status` is `runtime-default` or `applied`.
 
 `loop_depth` is the requested depth. An empty depth means the runtime default. `loop_depth_status` is one of `runtime-default`, `applied`, `unsupported`, and `failed`.
 
-The token unit is PROPOSED. The harness counts Unicode scalar values in each accepted answer. It multiplies that count by 1000. It divides by `elapsed_ms`. This unit is not a tokenizer count. This note states no target rate.
-
-A peak above the gate returns an error. The harness does not call the model. That run is not a pin.
+When the caller already has a peak RSS, a value of 0 or a value above the gate returns an error before a model call. The command path samples the peak after the timed repeats. A peak outside the gate still returns an error. That run is not a pin.
 
 The summary stores the model id, byte counts, timings, tool counts, and the fixed status labels. It does not store prompt text, answer text, or a secret.
