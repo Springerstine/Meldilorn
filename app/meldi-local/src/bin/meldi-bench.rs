@@ -13,7 +13,7 @@ use std::process::ExitCode;
 
 use meldi_core::{
     read_peak_rss_file, record_with_rss, run_timed, BenchError, BenchSummary, LocalKind,
-    LocalModelPort, LoopDepth, TimedRequest, REPEATS_MAX, WARMUP_MAX,
+    LocalModelPort, LoopDepth, TimedRequest, REPEATS_MAX, RSS_GATE_BYTES, WARMUP_MAX,
 };
 use meldi_local::LocalClient;
 
@@ -62,6 +62,10 @@ fn usage() -> &'static str {
 }
 
 fn drive(port: &dyn LocalModelPort, parsed: &Parsed) -> Result<BenchSummary, BenchError> {
+    let early = read_peak_rss_file(&parsed.status_path)?;
+    if !rss_in_gate(early) {
+        return Err(BenchError::RssGate);
+    }
     let request = TimedRequest {
         base: &parsed.base_url,
         model_id: &parsed.model_id,
@@ -75,6 +79,10 @@ fn drive(port: &dyn LocalModelPort, parsed: &Parsed) -> Result<BenchSummary, Ben
     record_with_rss(&record, rss)
 }
 
+fn rss_in_gate(bytes: u64) -> bool {
+    (1..=RSS_GATE_BYTES).contains(&bytes)
+}
+
 fn parse_args(args: &[String]) -> Result<Parsed, &'static str> {
     let mut model = None;
     let mut base = None;
@@ -83,6 +91,9 @@ fn parse_args(args: &[String]) -> Result<Parsed, &'static str> {
     let mut path = None;
     let mut warmup = 1_u32;
     let mut repeats = 1_u32;
+    let mut saw_warmup = false;
+    let mut saw_repeats = false;
+    let mut saw_depth = false;
     let mut index = 0;
     while index < args.len() {
         let flag = args[index].as_str();
@@ -105,16 +116,52 @@ fn parse_args(args: &[String]) -> Result<Parsed, &'static str> {
         };
         index += 1;
         match flag {
-            "--model" => model = Some(value.to_string()),
-            "--base-url" => base = Some(value.to_string()),
+            "--model" => {
+                if model.is_some() {
+                    return Err("a flag is repeated");
+                }
+                model = Some(value.to_string());
+            }
+            "--base-url" => {
+                if base.is_some() {
+                    return Err("a flag is repeated");
+                }
+                base = Some(value.to_string());
+            }
             "--loop-depth" => {
+                if saw_depth {
+                    return Err("a flag is repeated");
+                }
+                saw_depth = true;
                 depth =
                     LoopDepth::parse_field(value).map_err(|_| "the loop depth is not allowed")?;
             }
-            "--pid" => pid = Some(parse_pid(value)?),
-            "--rss-status-path" => path = Some(PathBuf::from(value)),
-            "--warmup" => warmup = parse_count(value, 0, WARMUP_MAX)?,
-            "--repeats" => repeats = parse_count(value, 1, REPEATS_MAX)?,
+            "--pid" => {
+                if pid.is_some() {
+                    return Err("a flag is repeated");
+                }
+                pid = Some(parse_pid(value)?);
+            }
+            "--rss-status-path" => {
+                if path.is_some() {
+                    return Err("a flag is repeated");
+                }
+                path = Some(PathBuf::from(value));
+            }
+            "--warmup" => {
+                if saw_warmup {
+                    return Err("a flag is repeated");
+                }
+                saw_warmup = true;
+                warmup = parse_count(value, 0, WARMUP_MAX)?;
+            }
+            "--repeats" => {
+                if saw_repeats {
+                    return Err("a flag is repeated");
+                }
+                saw_repeats = true;
+                repeats = parse_count(value, 1, REPEATS_MAX)?;
+            }
             _ => return Err("the flag is not known"),
         }
     }
@@ -140,7 +187,7 @@ fn parse_pid(value: &str) -> Result<u32, &'static str> {
         return Err("the pid is not allowed");
     }
     let pid = value.parse::<u32>().map_err(|_| "the pid is not allowed")?;
-    if pid == 0 {
+    if pid == 0 || pid == std::process::id() {
         return Err("the pid is not allowed");
     }
     Ok(pid)
@@ -180,12 +227,33 @@ mod tests {
 
     use super::{drive, parse_args, usage, write_status};
     use meldi_core::{
-        passing_answer, tool_suite, BenchError, ClientError, LocalAnswer, LocalModelPort,
-        LocalTarget, LoopDepthStatus, NANBEIGE_43,
+        llama_completion_envelope, passing_answer, tool_suite, BenchError, ClientError,
+        LocalAnswer, LocalModelPort, LocalTarget, LoopDepthStatus, NANBEIGE_43,
     };
 
     struct Stub {
         calls: AtomicUsize,
+    }
+
+    struct Rewrite {
+        calls: AtomicUsize,
+        path: std::path::PathBuf,
+    }
+
+    impl LocalModelPort for Rewrite {
+        fn complete(&self, target: &LocalTarget<'_>) -> Result<LocalAnswer, ClientError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            std::fs::write(&self.path, "Name:\tnone\nVmHWM:\t4096 kB\n").expect("rewrite");
+            let case = tool_suite()
+                .iter()
+                .find(|case| case.prompt == target.prompt)
+                .expect("case");
+            Ok(LocalAnswer {
+                text: llama_completion_envelope(&passing_answer(case)),
+                used_fallback: false,
+                loop_depth_status: LoopDepthStatus::RuntimeDefault,
+            })
+        }
     }
 
     impl LocalModelPort for Stub {
@@ -196,7 +264,7 @@ mod tests {
                 .find(|case| case.prompt == target.prompt)
                 .expect("case");
             Ok(LocalAnswer {
-                text: passing_answer(case),
+                text: llama_completion_envelope(&passing_answer(case)),
                 used_fallback: false,
                 loop_depth_status: LoopDepthStatus::RuntimeDefault,
             })
@@ -244,13 +312,14 @@ mod tests {
         ])
         .expect_err("both");
         assert_eq!(both, "pass one of --pid or --rss-status-path");
+        let other = std::process::id().wrapping_add(1).max(1);
         let parsed = parse_args(&[
             "--model".into(),
             NANBEIGE_43.into(),
             "--base-url".into(),
             "http://127.0.0.1:9".into(),
             "--pid".into(),
-            "12".into(),
+            other.to_string(),
             "--warmup".into(),
             "0".into(),
             "--repeats".into(),
@@ -259,7 +328,7 @@ mod tests {
         .expect("pid");
         assert_eq!(
             parsed.status_path,
-            std::path::PathBuf::from("/proc/12/status")
+            std::path::PathBuf::from(format!("/proc/{other}/status"))
         );
         assert_eq!(parsed.warmup, 0);
         assert_eq!(parsed.repeats, 2);
@@ -272,6 +341,33 @@ mod tests {
             "0".into(),
         ])
         .is_err());
+        let own = std::process::id().to_string();
+        assert_eq!(
+            parse_args(&[
+                "--model".into(),
+                NANBEIGE_43.into(),
+                "--base-url".into(),
+                "http://127.0.0.1:9".into(),
+                "--pid".into(),
+                own,
+            ])
+            .expect_err("self"),
+            "the pid is not allowed"
+        );
+        assert_eq!(
+            parse_args(&[
+                "--model".into(),
+                NANBEIGE_43.into(),
+                "--model".into(),
+                NANBEIGE_43.into(),
+                "--base-url".into(),
+                "http://127.0.0.1:9".into(),
+                "--pid".into(),
+                other.to_string(),
+            ])
+            .expect_err("repeat"),
+            "a flag is repeated"
+        );
     }
 
     #[test]
@@ -305,8 +401,38 @@ mod tests {
         let mut zero_args = parsed;
         zero_args.status_path = zero;
         zero_args.warmup = 0;
+        let calls = port.calls.load(Ordering::SeqCst);
         let err = drive(&port, &zero_args).expect_err("zero");
         assert_eq!(err, BenchError::RssGate);
+        assert_eq!(port.calls.load(Ordering::SeqCst), calls);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_recorded_peak_is_the_sample_after_the_run() {
+        let root = scratch("meldi-bench-reread");
+        let status = write_status(&root, 1024);
+        let parsed = parse_args(&[
+            "--model".into(),
+            NANBEIGE_43.into(),
+            "--base-url".into(),
+            "http://127.0.0.1:9".into(),
+            "--rss-status-path".into(),
+            status.to_string_lossy().into_owned(),
+            "--warmup".into(),
+            "0".into(),
+            "--repeats".into(),
+            "1".into(),
+        ])
+        .expect("args");
+        let path = status.clone();
+        let port = Rewrite {
+            calls: AtomicUsize::new(0),
+            path,
+        };
+        let summary = drive(&port, &parsed).expect("drive");
+        assert!(port.calls.load(Ordering::SeqCst) > 0);
+        assert_eq!(summary.peak_rss_bytes, 4096 * 1024);
         let _ = std::fs::remove_dir_all(&root);
     }
 

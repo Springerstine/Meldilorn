@@ -6,9 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use meldi_core::LoopDepthAudit;
 use meldi_core::{
-    passing_answer, run_bench, tool_suite, BenchError, BenchInput, ClientError, LocalAnswer,
-    LocalKind, LocalModelPort, LocalTarget, LoopDepth, LoopDepthStatus, NANBEIGE_43,
-    RSS_GATE_BYTES,
+    llama_completion_envelope, passing_answer, run_bench, tool_suite, BenchError, BenchInput,
+    ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget, LoopDepth, LoopDepthStatus,
+    NANBEIGE_43, RSS_GATE_BYTES,
 };
 
 struct Stub {
@@ -28,7 +28,7 @@ impl LocalModelPort for Stub {
                 .iter()
                 .find(|case| case.prompt == target.prompt)
                 .expect("suite prompt");
-            passing_answer(case)
+            llama_completion_envelope(&passing_answer(case))
         } else {
             "{".to_string()
         };

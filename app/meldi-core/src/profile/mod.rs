@@ -165,6 +165,31 @@ pub struct ProfileListRow {
     pub loop_depth: Option<u8>,
 }
 
+/// The assistant text inside a llama.cpp chat completion. An empty content is absent.
+pub fn llama_assistant_text(body: &str) -> Option<String> {
+    let value = codec::decode(body.as_bytes()).ok()?;
+    let fields = value.object().ok()?;
+    let choices = object_value(fields, "choices")?.array().ok()?;
+    let first = choices.first()?.object().ok()?;
+    let message = object_value(first, "message")?.object().ok()?;
+    let text = object_value(message, "content")?.string().ok()?;
+    if text.is_empty() {
+        None
+    } else {
+        Some(text.to_string())
+    }
+}
+
+fn object_value<'a>(
+    fields: &'a [(String, codec::JsonValue)],
+    key: &str,
+) -> Option<&'a codec::JsonValue> {
+    fields
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value)
+}
+
 /// Read profile rows from a JSON array. Invalid JSON yields an empty list.
 pub fn profile_list_rows(text: &str) -> Vec<ProfileListRow> {
     let Ok(value) = codec::decode(text.as_bytes()) else {

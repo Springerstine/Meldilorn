@@ -470,9 +470,10 @@ fn score_suite(
             }
             Err(_) => port_failed = true,
             Ok(answer) => {
-                if answer_matches(&answer.text, case) {
+                let text = scored_text(kind, &answer.text);
+                if answer_matches(&text, case) {
                     pass += 1;
-                    units += u64::try_from(answer.text.chars().count()).unwrap_or(u64::MAX);
+                    units += u64::try_from(text.chars().count()).unwrap_or(u64::MAX);
                 }
                 last_status = Some(answer.loop_depth_status);
             }
@@ -493,6 +494,29 @@ fn score_suite(
         status,
         stopped: false,
     }
+}
+
+fn scored_text(kind: LocalKind, body: &str) -> String {
+    match kind {
+        LocalKind::LlamaCpp => crate::llama_assistant_text(body).unwrap_or_default(),
+        LocalKind::Ollama => body.to_string(),
+    }
+}
+
+/// One llama.cpp chat completion whose content is `content`. Tests use this shape.
+pub fn llama_completion_envelope(content: &str) -> String {
+    let mut escaped = String::new();
+    for ch in content.chars() {
+        match ch {
+            '"' => escaped.push_str("\\\""),
+            '\\' => escaped.push_str("\\\\"),
+            '\n' => escaped.push_str("\\n"),
+            other => escaped.push(other),
+        }
+    }
+    format!(
+        "{{\"id\":\"chatcmpl-bench\",\"object\":\"chat.completion\",\"choices\":[{{\"index\":0,\"message\":{{\"role\":\"assistant\",\"content\":\"{escaped}\"}},\"finish_reason\":\"stop\"}}]}}"
+    )
 }
 
 fn answer_matches(body: &str, case: &ToolCase) -> bool {
@@ -649,9 +673,10 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        answer_matches, base_is_loopback, passing_answer, peak_rss_from_status, read_peak_rss_file,
-        record_with_rss, run_bench, run_timed, tool_suite, BenchError, BenchInput, TimedRequest,
-        NANBEIGE_42, NANBEIGE_43, RSS_GATE_BYTES, STATUS_READ_CAP,
+        answer_matches, base_is_loopback, llama_completion_envelope, passing_answer,
+        peak_rss_from_status, read_peak_rss_file, record_with_rss, run_bench, run_timed,
+        tool_suite, BenchError, BenchInput, TimedRequest, NANBEIGE_42, NANBEIGE_43, RSS_GATE_BYTES,
+        STATUS_READ_CAP,
     };
     use crate::model::{
         ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget, LoopDepth,
@@ -686,9 +711,13 @@ mod tests {
             let text = match self.mode {
                 Mode::Valid => valid_body(target.prompt),
                 Mode::Invalid => "not-json".to_string(),
-                Mode::WrongName => r#"{"name":"other_tool","path":"alpha-path"}"#.to_string(),
-                Mode::MissingField => r#"{"name":"read_note"}"#.to_string(),
-                Mode::NumberAsString => r#"{"name":"cap_bytes","limit":"2"}"#.to_string(),
+                Mode::WrongName => {
+                    llama_completion_envelope(r#"{"name":"other_tool","path":"alpha-path"}"#)
+                }
+                Mode::MissingField => llama_completion_envelope(r#"{"name":"read_note"}"#),
+                Mode::NumberAsString => {
+                    llama_completion_envelope(r#"{"name":"cap_bytes","limit":"2"}"#)
+                }
                 Mode::Unsupported => return Err(ClientError::LoopDepthUnsupported),
             };
             Ok(LocalAnswer {
@@ -704,7 +733,7 @@ mod tests {
             .iter()
             .find(|case| case.prompt == prompt)
             .expect("suite prompt");
-        passing_answer(case)
+        llama_completion_envelope(&passing_answer(case))
     }
 
     fn input(model_id: &str, rss: u64, depth: Option<LoopDepth>) -> BenchInput<'_> {
@@ -840,7 +869,20 @@ mod tests {
         }
         assert!(!shown.contains("alpha-path"));
         assert!(!shown.contains("127.0.0.1"));
-        assert!(summary.tokens_per_second.is_some());
+        assert!(!shown.contains("chat.completion"));
+        let units: u64 = tool_suite()
+            .iter()
+            .map(|case| u64::try_from(passing_answer(case).chars().count()).unwrap())
+            .sum();
+        assert_eq!(summary.tokens_per_second, Some(units));
+        let first = valid_body(tool_suite()[0].prompt);
+        assert!(first.contains("chat.completion"));
+        assert!(first.contains("\\\"name\\\""));
+        assert_eq!(
+            crate::llama_assistant_text(&first).as_deref(),
+            Some(passing_answer(&tool_suite()[0]).as_str())
+        );
+        assert!(first.chars().count() > passing_answer(&tool_suite()[0]).chars().count());
     }
 
     #[test]
