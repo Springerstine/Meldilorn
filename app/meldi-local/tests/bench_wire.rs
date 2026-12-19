@@ -5,7 +5,7 @@
 use meldi_core::LoopDepthAudit;
 use meldi_local::{
     run_bench, BenchError, BenchInput, LocalClient, LocalKind, LoopDepth, NANBEIGE_43,
-    RSS_GATE_BYTES,
+    RSS_GATE_BYTES, SPARK_X26,
 };
 
 fn input(rss: u64, depth: Option<LoopDepth>) -> BenchInput<'static> {
@@ -35,6 +35,18 @@ fn the_local_client_rejects_zero_rss_before_http() {
     let client = LocalClient::new();
     let err = run_bench(&client, &input(0, None)).expect_err("zero");
     assert_eq!(err, BenchError::RssGate);
+}
+
+#[test]
+fn the_spark_candidate_is_recorded_before_http() {
+    let client = LocalClient::new();
+    let depth = LoopDepth::new(4).expect("depth");
+    let mut request = input(1024, Some(depth));
+    request.model_id = SPARK_X26;
+    let summary = run_bench(&client, &request).expect("spark");
+    assert_eq!(summary.model_id, SPARK_X26);
+    assert_eq!(summary.loop_depth_status, LoopDepthAudit::Unsupported);
+    assert!(!format!("{summary}").contains("Return one JSON object"));
 }
 
 #[test]

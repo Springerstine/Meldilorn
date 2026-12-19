@@ -45,7 +45,7 @@ pub use bench::{
     peak_rss_in_gate, read_peak_rss_file, record_with_rss, run_bench, run_timed, tool_suite,
     BenchError, BenchInput, BenchSample, BenchSamplePort, BenchSummary, FieldKind, FieldSpec,
     TimedRecord, TimedRequest, ToolCase, NANBEIGE_42, NANBEIGE_43, REPEATS_MAX, RSS_GATE_BYTES,
-    STATUS_READ_CAP, WARMUP_MAX,
+    SPARK_X26, STATUS_READ_CAP, WARMUP_MAX,
 };
 pub use contract::{ModuleContract, PermissionManifest, ACCEPTED_MAJOR, MODULE_TYPES};
 pub use grant::{Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest, OpenedGrant};

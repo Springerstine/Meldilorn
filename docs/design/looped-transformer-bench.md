@@ -16,8 +16,9 @@ The harness accepts only these model ids:
 
 - `Nanbeige/Nanbeige4.3-3B`. Card: https://huggingface.co/Nanbeige/Nanbeige4.3-3B
 - `Nanbeige/Nanbeige4.2-3B`. Card: https://huggingface.co/Nanbeige/Nanbeige4.2-3B
+- `XHToken/Spark-X2.6-4B`. Card: https://huggingface.co/XHToken/Spark-X2.6-4B. The card license is Apache-2.0. The card lists 4,112,079,360 BF16 parameters. Official GGUF: https://huggingface.co/XHToken/Spark-X2.6-4B-GGUF. That repo lists `Spark-X2.6-4B-Q4_K_M.gguf` and `Spark-X2.6-4B-Q8_0.gguf`. `Q4_K_M` and `Q8_0` are test guidance only. No weight is pinned. The llama.cpp loader name is `spark2_5`. The file is https://github.com/ggml-org/llama.cpp/blob/master/src/models/spark2-5.cpp. That file defines `llama_model_spark2_5`. The layer switch in that copy names 28 layers as 1.7B. This note does not claim that file loads the 4B weight.
 
-The llama.cpp loader for these models is https://github.com/ggml-org/llama.cpp/blob/master/src/models/nanbeige.cpp.
+The llama.cpp loader for the Nanbeige models is https://github.com/ggml-org/llama.cpp/blob/master/src/models/nanbeige.cpp.
 
 The harness does not download a file. You supply a GGUF file that you already have on the host.
 
@@ -31,13 +32,15 @@ Use llama.cpp `llama-server`. The server README is https://github.com/ggml-org/l
 4. Pass `--n-gpu-layers 0`. The run stays on the CPU. The README default for that flag is `auto`.
 5. Leave `--model-url` unset. Leave `--hf-repo` unset. Those options download a weight.
 
+`Nanbeige4.3-3B` and `Spark-X2.6-4B` enable thinking by default. The Spark chat template sets `enable_thinking` to true when that field is absent. The Nanbeige4.3-3B chat template starts a thinking block when `enable_thinking` is not false. Thinking can fill `choices[0].message.content` with reasoning text. Thinking can also leave that field empty. Start `llama-server` with the same thinking flags for every candidate. Pass `--chat-template-kwargs` with `{"enable_thinking": false}`. You can also pass `--reasoning-format deepseek`. The server README documents both flags: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md. Record the flag with the results.
+
 On Linux, `--pid` reads `VmHWM` from `/proc/<pid>/status`. `VmHWM` is the peak resident set size ("high water mark"). The manual page is https://man7.org/linux/man-pages/man5/proc_pid_status.5.html. That page says the value is inaccurate. The file shows the value in KiB. The harness multiplies that value by 1024 to get bytes. This path is Linux only.
 
 On Windows, `--pid` reads `PeakWorkingSet64`. That value is already in bytes. The harness starts `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` with a fixed argument list. The process id in that command is the validated number. The field is documented at https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.peakworkingset64 [UNVERIFIED: this note did not re-open the page in this change]. `Get-Process` is documented at https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/get-process [UNVERIFIED: this note did not re-open the page in this change].
 
 On any other operating system, `--pid` fails closed. Use `--rss-status-path` there. `--rss-status-path` reads a status file on every platform. The file uses the Linux `VmHWM` line.
 
-The harness reads the peak before any model call. It reads the same source again after the timed repeats. The summary stores the second peak. A missing file, a symlink, a file that is not regular, a PowerShell failure, or a read above 64 KiB fails closed before a model call. A peak of 0 bytes fails closed. A peak above `16 * 1024 * 1024 * 1024` bytes fails closed. A pass needs a peak from 1 byte through 16 GiB. The harness does not open a model socket to read this value.
+The harness reads the peak before any model call. It reads the same source again after the timed repeats. The summary stores the second peak. A missing file, a symlink, a file that is not regular, a PowerShell failure, or a read above 64 KiB fails closed before a model call. A non-zero PowerShell exit fails closed. The command reads the process output while it waits. The wait is 5 seconds. A timeout or a read above 64 KiB kills the process and fails closed. A peak of 0 bytes fails closed. A peak above `16 * 1024 * 1024 * 1024` bytes fails closed. A pass needs a peak from 1 byte through 16 GiB. The harness does not open a model socket to read this value.
 
 ## Run the command
 
@@ -47,7 +50,7 @@ Run `meldi-bench` from the `app` workspace. The kind is `llama_cpp`.
 meldi-bench --model Nanbeige/Nanbeige4.3-3B --base-url http://127.0.0.1:<port> --pid <pid> --warmup 1 --repeats 1 --timeout-secs 60
 ```
 
-Use the same command with `Nanbeige/Nanbeige4.2-3B` for the other candidate.
+Use the same command with `Nanbeige/Nanbeige4.2-3B` or `XHToken/Spark-X2.6-4B` for the other candidates.
 
 - `--model` is one candidate id above.
 - `--base-url` is `http://127.0.0.1:<port>`. Any other host fails closed before a model call.
