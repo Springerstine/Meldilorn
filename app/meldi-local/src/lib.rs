@@ -34,7 +34,7 @@ use rustls::crypto::CryptoProvider;
 pub use meldi_core::{
     run_bench, run_timed, BenchError, BenchInput, BenchSample, BenchSamplePort, BenchSummary,
     ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget, LoopDepth, LoopDepthStatus,
-    NANBEIGE_43, RSS_GATE_BYTES,
+    NANBEIGE_43, RSS_GATE_BYTES, SPARK_X26,
 };
 
 /// Default response cap. 16 MiB.

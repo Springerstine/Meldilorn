@@ -8,6 +8,7 @@ use meldi_core::LoopDepthAudit;
 use meldi_core::{
     passing_answer, run_bench, tool_suite, BenchError, BenchInput, BenchSample, BenchSamplePort,
     ClientError, LocalKind, LocalTarget, LoopDepth, LoopDepthStatus, NANBEIGE_43, RSS_GATE_BYTES,
+    SPARK_X26,
 };
 
 struct Stub {
@@ -123,4 +124,19 @@ fn an_in_process_stub_records_loop_depth_unsupported() {
     assert_eq!(summary.loop_depth_status, LoopDepthAudit::Unsupported);
     assert_eq!(summary.loop_depth, Some(depth));
     assert_eq!(port.calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn an_in_process_stub_accepts_the_spark_candidate() {
+    let port = Stub {
+        calls: AtomicUsize::new(0),
+        valid: true,
+        unsupported: false,
+    };
+    let mut request = input(1024, None);
+    request.model_id = SPARK_X26;
+    let summary = run_bench(&port, &request).expect("spark");
+    assert_eq!(summary.model_id, SPARK_X26);
+    assert!(summary.gate_pass);
+    assert_eq!(port.calls.load(Ordering::SeqCst), tool_suite().len());
 }

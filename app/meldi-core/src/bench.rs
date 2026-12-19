@@ -33,6 +33,9 @@ pub const NANBEIGE_43: &str = "Nanbeige/Nanbeige4.3-3B";
 /// Recorded candidate. No weight file is pinned.
 pub const NANBEIGE_42: &str = "Nanbeige/Nanbeige4.2-3B";
 
+/// Recorded candidate. No weight file is pinned.
+pub const SPARK_X26: &str = "XHToken/Spark-X2.6-4B";
+
 /// The kind of one schema field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldKind {
@@ -689,7 +692,7 @@ fn score_passes(record: &TimedRecord) -> bool {
 }
 
 fn is_candidate(model_id: &str) -> bool {
-    model_id == NANBEIGE_43 || model_id == NANBEIGE_42
+    model_id == NANBEIGE_43 || model_id == NANBEIGE_42 || model_id == SPARK_X26
 }
 
 fn base_is_loopback(url: &str) -> bool {
@@ -746,10 +749,10 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        answer_matches, base_is_loopback, parse_peak_working_set, passing_answer,
+        answer_matches, base_is_loopback, is_candidate, parse_peak_working_set, passing_answer,
         peak_rss_from_status, peak_rss_in_gate, read_peak_rss_file, record_with_rss, run_bench,
         run_timed, tool_suite, BenchError, BenchInput, BenchSample, BenchSamplePort, TimedRequest,
-        NANBEIGE_42, NANBEIGE_43, RSS_GATE_BYTES, STATUS_READ_CAP,
+        NANBEIGE_42, NANBEIGE_43, RSS_GATE_BYTES, SPARK_X26, STATUS_READ_CAP,
     };
     use crate::model::{ClientError, LocalKind, LocalTarget, LoopDepth, LoopDepthStatus};
     use crate::safety::LoopDepthAudit;
@@ -857,11 +860,28 @@ mod tests {
         assert_eq!(RSS_GATE_BYTES, 16 * 1024 * 1024 * 1024);
         assert_eq!(NANBEIGE_43, "Nanbeige/Nanbeige4.3-3B");
         assert_eq!(NANBEIGE_42, "Nanbeige/Nanbeige4.2-3B");
+        assert_eq!(SPARK_X26, "XHToken/Spark-X2.6-4B");
+        assert!(is_candidate(SPARK_X26));
+        assert!(!is_candidate("XHToken/Spark-X2.6-4B-GGUF"));
         assert!(base_is_loopback("http://127.0.0.1:8080"));
         assert!(base_is_loopback("http://[::1]:8080/"));
         assert!(!base_is_loopback("http://example.com:8080"));
         assert!(!base_is_loopback("http://127.0.0.1:8080/extra"));
         assert!((4..=6).contains(&tool_suite().len()));
+    }
+
+    #[test]
+    fn the_spark_candidate_runs_the_suite() {
+        let port = Stub {
+            calls: AtomicUsize::new(0),
+            mode: Mode::Valid,
+            sleep_on: None,
+            warmup_edge: 0,
+        };
+        let summary = run_bench(&port, &input(SPARK_X26, 1024, None)).expect("spark");
+        assert_eq!(summary.model_id, SPARK_X26);
+        assert_eq!(summary.tool_pass, summary.tool_total);
+        assert_eq!(port.calls.load(Ordering::SeqCst), tool_suite().len());
     }
 
     #[test]

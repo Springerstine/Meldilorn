@@ -13,7 +13,9 @@ use std::path::Path;
 use std::path::{Path as FsPath, PathBuf};
 use std::process::ExitCode;
 #[cfg(target_os = "windows")]
-use std::process::{Command, Stdio};
+use std::process::{ChildStdout, Command, Stdio};
+#[cfg(target_os = "windows")]
+use std::sync::mpsc;
 #[cfg(target_os = "windows")]
 use std::thread;
 use std::time::Duration;
@@ -127,6 +129,37 @@ fn read_pid_peak(pid: u32) -> Result<u64, BenchError> {
 }
 
 #[cfg(target_os = "windows")]
+fn read_capped_stdout(mut stdout: ChildStdout) -> Result<Vec<u8>, ()> {
+    let mut buf = Vec::new();
+    if stdout
+        .take(STATUS_READ_CAP + 1)
+        .read_to_end(&mut buf)
+        .is_err()
+    {
+        return Err(());
+    }
+    if u64::try_from(buf.len()).unwrap_or(u64::MAX) > STATUS_READ_CAP {
+        return Err(());
+    }
+    Ok(buf)
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_stdout_reader(stdout: ChildStdout) -> mpsc::Receiver<Result<Vec<u8>, ()>> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(read_capped_stdout(stdout));
+    });
+    rx
+}
+
+#[cfg(target_os = "windows")]
+fn stop_child(child: &mut std::process::Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(target_os = "windows")]
 fn read_windows_peak(pid: u32) -> Result<u64, BenchError> {
     let root = env::var("SystemRoot").map_err(|_| BenchError::StatusFile)?;
     if !windows_root_ok(&root) {
@@ -155,34 +188,53 @@ fn read_windows_peak(pid: u32) -> Result<u64, BenchError> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| BenchError::StatusFile)?;
-    let mut stdout = child.stdout.take().ok_or(BenchError::StatusFile)?;
-    let started = Instant::now();
-    loop {
+    let stdout = child.stdout.take().ok_or(BenchError::StatusFile)?;
+    let rx = spawn_stdout_reader(stdout);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut early: Option<Result<Vec<u8>, ()>> = None;
+    let status = loop {
+        if early.is_none() {
+            if let Ok(read) = rx.try_recv() {
+                if read.is_err() {
+                    stop_child(&mut child);
+                    return Err(BenchError::StatusFile);
+                }
+                early = Some(read);
+            }
+        }
         match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() >= Duration::from_secs(5) => {
-                let _ = child.kill();
-                let _ = child.wait();
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() >= deadline => {
+                stop_child(&mut child);
                 return Err(BenchError::StatusFile);
             }
             Ok(None) => thread::sleep(Duration::from_millis(20)),
             Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                stop_child(&mut child);
                 return Err(BenchError::StatusFile);
             }
         }
-    }
-    let mut buf = Vec::new();
-    stdout
-        .take(STATUS_READ_CAP + 1)
-        .read_to_end(&mut buf)
-        .map_err(|_| BenchError::StatusFile)?;
-    if u64::try_from(buf.len()).unwrap_or(u64::MAX) > STATUS_READ_CAP {
-        let _ = child.kill();
-        let _ = child.wait();
+    };
+    if !status.success() {
         return Err(BenchError::StatusFile);
     }
+    let buf = match early {
+        Some(Ok(buf)) => buf,
+        Some(Err(())) => {
+            stop_child(&mut child);
+            return Err(BenchError::StatusFile);
+        }
+        None => {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(left) {
+                Ok(Ok(buf)) => buf,
+                _ => {
+                    stop_child(&mut child);
+                    return Err(BenchError::StatusFile);
+                }
+            }
+        }
+    };
     let text = String::from_utf8(buf).map_err(|_| BenchError::StatusFile)?;
     let bytes = parse_peak_working_set(&text).ok_or(BenchError::StatusFile)?;
     if !peak_rss_in_gate(bytes) {
