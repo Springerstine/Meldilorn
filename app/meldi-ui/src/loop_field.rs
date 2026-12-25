@@ -31,9 +31,13 @@ pub fn status_label(status: &str) -> &'static str {
 
 /// Show the shell's loop-depth error as itself.
 /// Any other shell text stays off the page, so a path cannot leak.
+pub const WORKFLOW_PAUSED: &str = "the workflow is paused";
+
 pub fn display_run_error(raw: &str) -> String {
     if raw.contains(LOOP_DEPTH_UNSUPPORTED) {
         LOOP_DEPTH_UNSUPPORTED.to_string()
+    } else if raw.contains(WORKFLOW_PAUSED) {
+        WORKFLOW_PAUSED.to_string()
     } else {
         "The model did not answer.".to_string()
     }

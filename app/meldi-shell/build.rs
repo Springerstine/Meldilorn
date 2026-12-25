@@ -11,6 +11,7 @@ fn main() {
             "list_profiles",
             "save_profile",
             "run_profile",
+            "resume_profile",
         ]);
         let attrs = tauri_build::Attributes::new().app_manifest(manifest);
         if let Err(error) = tauri_build::try_build(attrs) {

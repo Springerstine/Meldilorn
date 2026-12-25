@@ -10,8 +10,9 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use meldi_core::{
-    AuditPort, AuditRow, ClientError, LocalKind, LocalTarget, LoopDepthAudit, ModelRef,
-    ModelRunNote, Outcome, Profile, ProfileStore,
+    resume_tool_loop, run_tool_loop, AskDeclared, AuditPort, AuditRow, ClientError, LocalKind,
+    LocalTarget, LoopDepthAudit, LoopResult, ModelRef, ModelRunNote, Outcome, Profile,
+    ProfileStore, SafetyProfile, ToolDeny, ToolHost, WorkflowGraph, TOOL_OUTPUT_CAP,
 };
 #[cfg(test)]
 use meldi_local::health_is_pq;
@@ -171,12 +172,14 @@ pub fn save_profile(
     kind: &str,
     model_name: &str,
     loop_depth: Option<meldi_core::LoopDepth>,
+    tools: &str,
 ) -> Result<(), String> {
     let kind = LocalKind::parse(kind).ok_or("the model kind is not known")?;
     let model = ModelRef::new(kind, model_name)
         .ok_or("the model name is not allowed")?
         .with_loop_depth(loop_depth);
-    let profile = Profile::new_with_model(id, OWNER_ID, name, Vec::new(), Some(model))
+    let tools = parse_tools(tools)?;
+    let profile = Profile::new_with_model(id, OWNER_ID, name, tools, Some(model))
         .map_err(|_| "the profile was not accepted")?;
     let saved = profile.model().ok_or("the profile has no model")?;
     let row = AuditRow::profile_save(profile.owner_id(), profile.id(), saved.kind, &saved.name);
@@ -260,8 +263,38 @@ fn run_loaded(
         loop_depth: model.loop_depth,
         prompt,
     };
-    match client.complete(&target) {
-        Ok(raw) => match read_answer_text(model.kind, &raw.text) {
+    let mut safety =
+        SafetyProfile::new(profile.owner_id()).map_err(|_| "the profile was not read")?;
+    let tool_names: Vec<&str> = profile.tools().iter().map(String::as_str).collect();
+    for tool in &tool_names {
+        safety
+            .declare(tool)
+            .map_err(|_| "the profile was not read".to_string())?;
+    }
+    let mut graph = meldi_core::start_loop(&tool_names)
+        .map_err(|_| "the workflow was not started".to_string())?;
+    let notes = Notes {
+        root: owner_dir.join("notes"),
+    };
+    ensure_notes(&notes.root)?;
+    let mut audit = FileAudit::open(&owner_dir.join("audit.jsonl"))
+        .map_err(|_| "the audit row was not written".to_string())?;
+    let plain = PlainModel {
+        client: &client,
+        kind: model.kind,
+    };
+    match run_tool_loop(
+        meldi_core::LoopCall {
+            model: &plain,
+            tools: &notes,
+            safety: &mut safety,
+            audit: &mut audit,
+            graph: &mut graph,
+            target,
+        },
+        &AskDeclared,
+    ) {
+        Ok(LoopResult::Answer { text, status }) => match Ok::<String, ()>(text) {
             Ok(text) => {
                 audit_model(
                     owner_dir,
@@ -273,12 +306,12 @@ fn run_loaded(
                         prompt_bytes: prompt.len() as u64,
                         answer_bytes: text.len() as u64,
                         loop_depth: model.loop_depth,
-                        loop_status: LoopDepthAudit::from_status(raw.loop_depth_status),
+                        loop_status: LoopDepthAudit::from_status(status),
                     },
                 )?;
                 Ok(ProfileRun {
                     text,
-                    loop_status: LoopDepthAudit::from_status(raw.loop_depth_status),
+                    loop_status: LoopDepthAudit::from_status(status),
                 })
             }
             Err(_) => {
@@ -298,8 +331,26 @@ fn run_loaded(
                 Err("the model answer was not read".to_string())
             }
         },
+        Ok(LoopResult::Paused {
+            tool,
+            input,
+            prompt: held,
+        }) => {
+            *pending()
+                .lock()
+                .map_err(|_| "the workflow is paused".to_string())? = Some(Pending {
+                owner: owner_dir.to_path_buf(),
+                profile: id.to_string(),
+                tool,
+                input,
+                prompt: held,
+                graph,
+                safety,
+            });
+            Err("the workflow is paused".to_string())
+        }
         Err(err) => {
-            let status = if err == ClientError::LoopDepthUnsupported {
+            let status = if err == meldi_core::LoopError::Unsupported {
                 LoopDepthAudit::Unsupported
             } else {
                 LoopDepthAudit::Failed
@@ -317,8 +368,236 @@ fn run_loaded(
                     loop_status: status,
                 },
             )?;
-            Err(model_error(err))
+            Err(err.to_string())
         }
+    }
+}
+
+/// Run the tool the owner approved, then continue the paused loop.
+/// Tests call `resume_profile_allowing`. The shell calls this function.
+#[cfg(any(test, feature = "shell"))]
+#[cfg_attr(not(feature = "shell"), allow(dead_code))]
+pub fn resume_profile(owner_dir: &Path, id: &str) -> Result<ProfileRun, String> {
+    let held = pending()
+        .lock()
+        .map_err(|_| "no tool is waiting".to_string())?
+        .take()
+        .ok_or_else(|| "no tool is waiting".to_string())?;
+    if held.owner != owner_dir || held.profile != id {
+        *pending()
+            .lock()
+            .map_err(|_| "no tool is waiting".to_string())? = Some(held);
+        return Err("no tool is waiting".to_string());
+    }
+    let endpoint = LocalEndpointConfig::open(owner_dir)
+        .map_err(|_| "the local model endpoint was not read")?;
+    resume_held(owner_dir, held, &endpoint)
+}
+
+#[cfg(test)]
+pub fn resume_profile_allowing(
+    owner_dir: &Path,
+    id: &str,
+    ports: &[u16],
+) -> Result<ProfileRun, String> {
+    let held = pending()
+        .lock()
+        .map_err(|_| "no tool is waiting".to_string())?
+        .take()
+        .ok_or_else(|| "no tool is waiting".to_string())?;
+    if held.owner != owner_dir || held.profile != id {
+        *pending()
+            .lock()
+            .map_err(|_| "no tool is waiting".to_string())? = Some(held);
+        return Err("no tool is waiting".to_string());
+    }
+    let endpoint = read_test_endpoint(owner_dir, ports)?;
+    resume_held(owner_dir, held, &endpoint)
+}
+
+fn resume_held(
+    owner_dir: &Path,
+    mut held: Pending,
+    endpoint: &LocalEndpointConfig,
+) -> Result<ProfileRun, String> {
+    let store = ProfileStore::open(&owner_dir.join("profiles"))
+        .map_err(|_| "the profile store did not open")?;
+    let latest = store
+        .latest(&held.profile)
+        .map_err(|_| "the profile was not found")?;
+    let profile = store
+        .profile_at(&held.profile, latest.id())
+        .map_err(|_| "the profile was not read")?;
+    let model = profile.model().ok_or("the profile has no model")?;
+    let client = LocalClient::with_timeout(Duration::from_secs(5))
+        .map_err(|_| "the client was not built")?;
+    let target = LocalTarget {
+        base: endpoint.url(),
+        kind: model.kind,
+        model: &model.name,
+        fallback_model: None,
+        loop_depth: model.loop_depth,
+        prompt: &held.prompt,
+    };
+    let notes = Notes {
+        root: owner_dir.join("notes"),
+    };
+    let mut audit = FileAudit::open(&owner_dir.join("audit.jsonl"))
+        .map_err(|_| "the audit row was not written".to_string())?;
+    let plain = PlainModel {
+        client: &client,
+        kind: model.kind,
+    };
+    match resume_tool_loop(
+        meldi_core::LoopCall {
+            model: &plain,
+            tools: &notes,
+            safety: &mut held.safety,
+            audit: &mut audit,
+            graph: &mut held.graph,
+            target,
+        },
+        &held.tool,
+        &held.input,
+    ) {
+        Ok(LoopResult::Answer { text, status }) => Ok(ProfileRun {
+            text,
+            loop_status: LoopDepthAudit::from_status(status),
+        }),
+        Ok(LoopResult::Paused {
+            tool,
+            input,
+            prompt,
+        }) => {
+            held.tool = tool;
+            held.input = input;
+            held.prompt = prompt;
+            *pending()
+                .lock()
+                .map_err(|_| "the workflow is paused".to_string())? = Some(held);
+            Err("the workflow is paused".to_string())
+        }
+        Err(_) => Err("the model answer was not read".to_string()),
+    }
+}
+
+struct Pending {
+    owner: PathBuf,
+    profile: String,
+    tool: String,
+    input: String,
+    prompt: String,
+    graph: WorkflowGraph,
+    safety: SafetyProfile,
+}
+
+fn pending() -> &'static Mutex<Option<Pending>> {
+    static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
+    &PENDING
+}
+
+struct Notes {
+    root: PathBuf,
+}
+
+impl ToolHost for Notes {
+    fn run(&self, name: &str, input: &str) -> Result<String, ToolDeny> {
+        match name {
+            "list_notes" => list_notes(&self.root),
+            "read_note" => read_note(&self.root, input),
+            _ => Err(ToolDeny),
+        }
+    }
+}
+
+fn ensure_notes(root: &Path) -> Result<(), String> {
+    if !root.exists() {
+        std::fs::create_dir(root).map_err(|_| "the notes folder was not opened".to_string())?;
+    }
+    let meta = std::fs::symlink_metadata(root).map_err(|_| "the notes folder was not opened")?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return Err("the notes folder was not opened".to_string());
+    }
+    Ok(())
+}
+
+fn safe_note(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 || name.contains("..") {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+fn read_note(root: &Path, name: &str) -> Result<String, ToolDeny> {
+    if !safe_note(name) {
+        return Err(ToolDeny);
+    }
+    let path = root.join(name);
+    let meta = std::fs::symlink_metadata(&path).map_err(|_| ToolDeny)?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return Err(ToolDeny);
+    }
+    if meta.len() > TOOL_OUTPUT_CAP as u64 {
+        return Err(ToolDeny);
+    }
+    std::fs::read_to_string(&path).map_err(|_| ToolDeny)
+}
+
+fn list_notes(root: &Path) -> Result<String, ToolDeny> {
+    let mut names = Vec::new();
+    let entries = std::fs::read_dir(root).map_err(|_| ToolDeny)?;
+    for entry in entries {
+        let entry = entry.map_err(|_| ToolDeny)?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if safe_note(name) {
+            names.push(name.to_string());
+        }
+    }
+    names.sort();
+    let text = names.join("\n");
+    if text.len() > TOOL_OUTPUT_CAP {
+        return Err(ToolDeny);
+    }
+    Ok(text)
+}
+
+fn parse_tools(raw: &str) -> Result<Vec<String>, String> {
+    let mut tools = Vec::new();
+    for part in raw.split(',') {
+        let name = part.trim();
+        if name.is_empty() {
+            continue;
+        }
+        if name != "read_note" && name != "list_notes" {
+            return Err("the tool name is not allowed".to_string());
+        }
+        if !tools.iter().any(|tool| tool == name) {
+            tools.push(name.to_string());
+        }
+    }
+    Ok(tools)
+}
+
+struct PlainModel<'a> {
+    client: &'a LocalClient,
+    kind: LocalKind,
+}
+
+impl meldi_core::LocalModelPort for PlainModel<'_> {
+    fn complete(&self, target: &LocalTarget<'_>) -> Result<meldi_core::LocalAnswer, ClientError> {
+        let raw = meldi_core::LocalModelPort::complete(self.client, target)?;
+        let text = read_answer_text(self.kind, &raw.text)?;
+        Ok(meldi_core::LocalAnswer {
+            text,
+            used_fallback: raw.used_fallback,
+            loop_depth_status: raw.loop_depth_status,
+        })
     }
 }
 
@@ -327,15 +606,6 @@ fn reject_long_prompt(prompt: &str) -> Result<(), String> {
         Err("the prompt is too long".to_string())
     } else {
         Ok(())
-    }
-}
-
-fn model_error(err: ClientError) -> String {
-    match err {
-        ClientError::LoopDepthUnsupported => {
-            "this local runtime does not support per-request loop depth".to_string()
-        }
-        _ => "the model did not answer".to_string(),
     }
 }
 
@@ -410,7 +680,8 @@ fn listen_text(err: ListenError) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        list_profiles, run_profile, run_profile_allowing, save_profile, Demo, LoopDepthAudit,
+        list_profiles, resume_profile_allowing, run_profile, run_profile_allowing, save_profile,
+        Demo, LoopDepthAudit,
     };
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -475,7 +746,7 @@ mod tests {
         let demo = Demo::start_at(&root).expect("listener");
         assert_eq!(demo.owner_dir(), root.as_path());
         assert!((1024..=65535).contains(&demo.port()));
-        save_profile(&root, "home", "Home", "ollama", "llama3", None).expect("save");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
         let listed = list_profiles(&root).expect("list");
         assert!(listed.contains("\"id\":\"home\""));
         assert!(listed.contains("\"name\":\"Home\""));
@@ -553,7 +824,8 @@ mod tests {
         perms.set_mode(0o700);
         std::fs::set_permissions(&root, perms).expect("mode");
         std::os::unix::fs::symlink("missing-audit", root.join("audit.jsonl")).expect("link");
-        let err = save_profile(&root, "home", "Home", "ollama", "llama3", None).expect_err("audit");
+        let err =
+            save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect_err("audit");
         assert_eq!(err, "the audit row was not written");
         assert!(
             meldi_core::ProfileStore::open(&root.join("profiles")).is_err()
@@ -613,10 +885,10 @@ mod tests {
         perms.set_mode(0o700);
         std::fs::set_permissions(&root, perms).expect("mode");
         let depth = meldi_core::LoopDepth::new(4).expect("depth");
-        save_profile(&root, "home", "Home", "ollama", "llama3", Some(depth)).expect("save");
+        save_profile(&root, "home", "Home", "ollama", "llama3", Some(depth), "").expect("save");
         let listed = list_profiles(&root).expect("list");
         assert!(listed.contains("\"loop_depth\":4"));
-        save_profile(&root, "home", "Home", "ollama", "llama3", None).expect("clear");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("clear");
         let listed = list_profiles(&root).expect("list");
         assert!(listed.contains("\"loop_depth\":null"));
         let _ = std::fs::remove_dir_all(&root);
@@ -628,7 +900,7 @@ mod tests {
         let mut perms = std::fs::metadata(&root).expect("meta").permissions();
         perms.set_mode(0o700);
         std::fs::set_permissions(&root, perms).expect("mode");
-        save_profile(&root, "home", "Home", "ollama", "llama3", None).expect("first");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("first");
         let head = root.join("profiles").join("home").join("profile.json");
         let mut bytes = std::fs::read(&head).expect("head");
         bytes.push(b'\n');
@@ -637,7 +909,7 @@ mod tests {
         file_perms.set_mode(0o600);
         std::fs::set_permissions(&head, file_perms).expect("file mode");
         let err =
-            save_profile(&root, "home", "Away", "ollama", "llama3", None).expect_err("second");
+            save_profile(&root, "home", "Away", "ollama", "llama3", None, "").expect_err("second");
         assert_eq!(err, "the profile was not saved");
         let store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
         let version = store.latest("home").expect("latest");
@@ -742,6 +1014,55 @@ mod tests {
         assert!(audit.contains("\"outcome\":\"deny\""));
         assert!(!audit.contains("prompt-secret-xyz"));
         assert!(!audit.contains("not-json"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_tool_call_pauses_and_an_approval_finishes_the_loop() {
+        let root = scratch_dir("meldi-loop");
+        let mut perms = std::fs::metadata(&root).expect("meta").permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&root, perms).expect("mode");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "read_note").expect("save");
+        let notes = root.join("notes");
+        std::fs::create_dir(&notes).expect("notes");
+        let mut dir_perms = std::fs::metadata(&notes).expect("meta").permissions();
+        dir_perms.set_mode(0o700);
+        std::fs::set_permissions(&notes, dir_perms).expect("notes mode");
+        std::fs::write(notes.join("today.md"), "note-secret-xyz").expect("note");
+        let model = TcpListener::bind("127.0.0.1:0").expect("model");
+        let model_port = model.local_addr().expect("addr").port();
+        thread::spawn(move || {
+            for body in [
+                r#"{"response":"{\"name\":\"read_note\",\"path\":\"today.md\"}"}"#,
+                r#"{"response":"finished"}"#,
+            ] {
+                let Ok((mut sock, _)) = model.accept() else {
+                    return;
+                };
+                let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf);
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes());
+            }
+        });
+        let url = format!("http://127.0.0.1:{model_port}/");
+        write_endpoint(&root, &url, model_port);
+        let err = run_profile_allowing(&root, "home", "prompt-secret-xyz", &[model_port])
+            .expect_err("pause");
+        assert_eq!(err, "the workflow is paused");
+        assert!(!err.contains("prompt-secret-xyz"));
+        assert!(!err.contains("note-secret-xyz"));
+        let run = resume_profile_allowing(&root, "home", &[model_port]).expect("resume");
+        assert_eq!(run.text, "finished");
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert!(!audit.contains("prompt-secret-xyz"));
+        assert!(!audit.contains("note-secret-xyz"));
+        assert!(!audit.contains("today.md"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
