@@ -71,7 +71,7 @@ fn mount() {
 #[cfg(target_arch = "wasm32")]
 #[leptos::prelude::component]
 fn App() -> impl leptos::prelude::IntoView {
-    use bind::{app_version, resume_profile, run_profile, save_profile};
+    use bind::{app_version, deny_profile, resume_profile, run_profile, save_profile};
     use leptos::prelude::*;
     use wasm_bindgen_futures::spawn_local;
 
@@ -92,6 +92,8 @@ fn App() -> impl leptos::prelude::IntoView {
     let (answer, set_answer) = signal(String::new());
     let (loop_status, set_loop_status) = signal(String::new());
     let (run_error, set_run_error) = signal(String::new());
+    let (pause_tool, set_pause_tool) = signal(String::new());
+    let (pause_input, set_pause_input) = signal(String::new());
     spawn_local(async move {
         let text = match app_version().await {
             Ok(value) => value.as_string().unwrap_or_default(),
@@ -208,14 +210,25 @@ fn App() -> impl leptos::prelude::IntoView {
                         match run_profile(&id, &prompt).await {
                             Ok(value) => {
                                 let raw = value.as_string().unwrap_or_default();
-                                match meldi_core::decode_run_view(&raw) {
-                                    Some((text, status)) => {
-                                        set_answer.set(text);
-                                        set_loop_status.set(loop_field::status_label(&status).to_string());
-                                        set_run_error.set(String::new());
-                                    }
-                                    None => {
-                                        set_run_error.set(String::from("The model did not answer."));
+                                if let Some((tool, input)) = meldi_core::decode_pause_view(&raw) {
+                                    set_pause_tool.set(tool);
+                                    set_pause_input.set(input);
+                                    set_answer.set(String::new());
+                                    set_run_error.set(String::from("the workflow is paused"));
+                                } else {
+                                    match meldi_core::decode_run_view(&raw) {
+                                        Some((text, status)) => {
+                                            set_pause_tool.set(String::new());
+                                            set_pause_input.set(String::new());
+                                            set_answer.set(text);
+                                            set_loop_status
+                                                .set(loop_field::status_label(&status).to_string());
+                                            set_run_error.set(String::new());
+                                        }
+                                        None => {
+                                            set_run_error
+                                                .set(String::from("The model did not answer."));
+                                        }
                                     }
                                 }
                             }
@@ -237,14 +250,24 @@ fn App() -> impl leptos::prelude::IntoView {
                         match resume_profile(&id).await {
                             Ok(value) => {
                                 let raw = value.as_string().unwrap_or_default();
-                                match meldi_core::decode_run_view(&raw) {
-                                    Some((text, status)) => {
-                                        set_answer.set(text);
-                                        set_loop_status.set(loop_field::status_label(&status).to_string());
-                                        set_run_error.set(String::new());
-                                    }
-                                    None => {
-                                        set_run_error.set(String::from("The model did not answer."));
+                                if let Some((tool, input)) = meldi_core::decode_pause_view(&raw) {
+                                    set_pause_tool.set(tool);
+                                    set_pause_input.set(input);
+                                    set_run_error.set(String::from("the workflow is paused"));
+                                } else {
+                                    match meldi_core::decode_run_view(&raw) {
+                                        Some((text, status)) => {
+                                            set_pause_tool.set(String::new());
+                                            set_pause_input.set(String::new());
+                                            set_answer.set(text);
+                                            set_loop_status
+                                                .set(loop_field::status_label(&status).to_string());
+                                            set_run_error.set(String::new());
+                                        }
+                                        None => {
+                                            set_run_error
+                                                .set(String::from("The model did not answer."));
+                                        }
                                     }
                                 }
                             }
@@ -255,6 +278,23 @@ fn App() -> impl leptos::prelude::IntoView {
                         }
                     });
                 }>"Approve"</button>
+                <p id="pause-tool">{move || pause_tool.get()}</p>
+                <p id="pause-input">{move || pause_input.get()}</p>
+                <button id="deny-tool" on:click=move |_| {
+                    let id = profile_name.get();
+                    spawn_local(async move {
+                        match deny_profile(&id).await {
+                            Ok(_) => {
+                                set_pause_tool.set(String::new());
+                                set_pause_input.set(String::new());
+                                set_run_error.set(String::new());
+                            }
+                            Err(_) => {
+                                set_run_error.set(String::from("no tool is waiting"));
+                            }
+                        }
+                    });
+                }>"Deny"</button>
             </section>
             <section id="profile-editor">
                 <h1>{screen.editor_label}</h1>
@@ -311,7 +351,7 @@ impl meldi_core::UiPort for PageProfiles {
             id: "home".to_string(),
             name: "Home".to_string(),
             model_name: "local".to_string(),
-            tools: "read".to_string(),
+            tools: meldi_core::DEFAULT_PROFILE_TOOLS.to_string(),
             memory_mode: "session".to_string(),
             offline_only: true,
         })
@@ -333,6 +373,8 @@ mod tests {
         assert!(source.contains("list_profiles"));
         assert!(source.contains("save_profile"));
         assert!(source.contains("run_profile"));
+        assert!(source.contains("deny_profile"));
+        assert!(source.contains("resume_profile"));
         assert!(!source.contains("listen-token"));
         assert!(!source.contains("local-model"));
         assert!(!source.contains("sha384"));

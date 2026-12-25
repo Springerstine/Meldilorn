@@ -6,7 +6,7 @@ A profile run calls the local model once. It does not run a tool. It does not pa
 
 ## What changes
 
-A profile run starts one agent loop. A plain model answer returns. A tool call is checked against the profile list, the budget, and the rule. A declared tool asks the owner. The tool runs only after the owner approves. Tool output is data for the next model call.
+A profile run starts one agent loop. A plain model answer returns. A tool call is checked against the profile list, the budget, and the rule. A declared tool asks the owner. The page shows the tool and a sanitized input. The tool runs only after the owner approves. Deny clears the pause. Tool output is data for the next model call.
 
 ## Capabilities
 

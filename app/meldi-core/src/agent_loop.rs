@@ -8,12 +8,24 @@ use crate::model::{ClientError, LocalModelPort, LocalTarget, LoopDepthStatus};
 use crate::profile::{json_object_scalars, JsonScalar};
 use crate::safety::{AuditPort, Decision, PolicyPort, Rule, SafetyProfile};
 use crate::workflow::{WorkflowDeny, WorkflowGraph};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The tool output cap. A longer result fails closed.
 pub const TOOL_OUTPUT_CAP: usize = 4096;
 
 /// The loop budget for one profile run.
 pub const LOOP_BUDGET: u32 = 4;
+
+/// The default declared tools. The page and the save path share this text.
+pub const DEFAULT_PROFILE_TOOLS: &str = "read_note, list_notes";
+
+/// The shown tool input cap. A longer input is cut before the page sees it.
+pub const INPUT_SHOW_CAP: usize = 64;
+
+/// The list_notes entry cap. Extra names are dropped.
+pub const LIST_NOTES_CAP: usize = 32;
+
+static NEXT_PAUSE: AtomicU64 = AtomicU64::new(1);
 
 /// Runs one built-in tool. The host owns the file read.
 pub trait ToolHost {
@@ -53,19 +65,67 @@ impl std::fmt::Display for LoopError {
     }
 }
 
+/// One paused tool call. The token is bound to one graph and is used once.
+pub struct PauseToken {
+    graph_key: u64,
+    tool: String,
+    input: String,
+    prompt: String,
+    live: bool,
+}
+
+impl PauseToken {
+    /// The tool name the owner may approve.
+    pub fn tool(&self) -> &str {
+        &self.tool
+    }
+
+    /// The model input, with control characters removed and the length capped.
+    pub fn shown_input(&self) -> String {
+        sanitize_tool_input(&self.input)
+    }
+}
+
+impl std::fmt::Debug for PauseToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PauseToken")
+            .field("tool", &self.tool)
+            .field("input", &"<redacted>")
+            .field("prompt", &"<redacted>")
+            .finish()
+    }
+}
+
 /// The loop finished, or it paused for the owner.
-#[derive(Clone, PartialEq, Eq)]
 pub enum LoopResult {
     Answer {
         text: String,
         status: LoopDepthStatus,
     },
     Paused {
-        tool: String,
-        input: String,
-        prompt: String,
+        token: PauseToken,
     },
 }
+
+impl PartialEq for LoopResult {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Answer { text, status },
+                Self::Answer {
+                    text: other_text,
+                    status: other_status,
+                },
+            ) => text == other_text && status == other_status,
+            (Self::Paused { token }, Self::Paused { token: other }) => {
+                token.tool == other.tool && token.input == other.input
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Eq for LoopResult {}
 
 impl std::fmt::Debug for LoopResult {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -75,14 +135,76 @@ impl std::fmt::Debug for LoopResult {
                 .field("text", &"<redacted>")
                 .field("status", status)
                 .finish(),
-            Self::Paused { tool, .. } => f
-                .debug_struct("Paused")
-                .field("tool", tool)
-                .field("input", &"<redacted>")
-                .field("prompt", &"<redacted>")
-                .finish(),
+            Self::Paused { token } => f.debug_struct("Paused").field("token", token).finish(),
         }
     }
+}
+
+/// Drop control characters and cap the shown input. The prompt is not part of this text.
+pub fn sanitize_tool_input(input: &str) -> String {
+    input
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(INPUT_SHOW_CAP)
+        .collect()
+}
+
+/// The page shows the pending tool and the sanitized input. The prompt stays out.
+pub fn encode_pause_view(tool: &str, input: &str) -> String {
+    let shown = sanitize_tool_input(input);
+    let mut out = String::from("{\"paused\":true,\"tool\":");
+    push_json(&mut out, tool);
+    out.push_str(",\"input\":");
+    push_json(&mut out, &shown);
+    out.push('}');
+    out
+}
+
+/// Read the tool and the shown input from `encode_pause_view`.
+pub fn decode_pause_view(raw: &str) -> Option<(String, String)> {
+    let rest = raw.strip_prefix("{\"paused\":true,\"tool\":")?;
+    let (tool, rest) = read_json(rest)?;
+    let rest = rest.strip_prefix(",\"input\":")?;
+    let (input, rest) = read_json(rest)?;
+    if rest == "}" {
+        Some((tool, input))
+    } else {
+        None
+    }
+}
+
+fn push_json(out: &mut String, text: &str) {
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            control if control.is_control() => {}
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+}
+
+fn read_json(raw: &str) -> Option<(String, &str)> {
+    let rest = raw.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = rest.char_indices();
+    while let Some((index, ch)) = chars.next() {
+        match ch {
+            '"' => return Some((out, &rest[index + 1..])),
+            '\\' => {
+                let (_, next) = chars.next()?;
+                match next {
+                    '"' | '\\' => out.push(next),
+                    _ => return None,
+                }
+            }
+            other if other.is_control() => return None,
+            other => out.push(other),
+        }
+    }
+    None
 }
 
 /// A declared tool asks the owner. Any other tool is denied.
@@ -124,30 +246,39 @@ pub fn run_tool_loop(call: LoopCall<'_>, policy: &dyn PolicyPort) -> Result<Loop
 }
 
 /// Run the tool the owner approved, then continue the loop.
+/// The token must belong to this paused graph. A replay or a foreign token fails.
 pub fn resume_tool_loop(
     call: LoopCall<'_>,
-    tool: &str,
-    input: &str,
+    token: &mut PauseToken,
+    policy: &dyn PolicyPort,
 ) -> Result<LoopResult, LoopError> {
-    if tool.is_empty() {
+    if !call.graph.is_paused() || !token.live || token.graph_key != call.graph.pause_key() {
         return Err(LoopError::PausedMissing);
     }
+    token.live = false;
+    let tool = token.tool.clone();
+    let input = token.input.clone();
+    let held_prompt = token.prompt.clone();
     call.graph.start("loop").map_err(|_| LoopError::Denied)?;
-    let approved = AllowApproved;
-    call.safety
-        .check(&approved, call.audit, tool, tool)
+    let approved = ApprovedAsk { inner: policy };
+    let decision = call
+        .safety
+        .check(&approved, call.audit, &tool, &tool)
         .map_err(|_| LoopError::Audit)?;
-    let output = call.tools.run(tool, input).map_err(|_| LoopError::Tool)?;
+    match decision {
+        Decision::Deny => return Err(LoopError::Denied),
+        Decision::Ask { .. } | Decision::Allow => {}
+    }
+    let output = call.tools.run(&tool, &input).map_err(|_| LoopError::Tool)?;
     if output.len() > TOOL_OUTPUT_CAP {
         return Err(LoopError::Tool);
     }
     call.safety.ingest_tool_output(&output);
-    let prompt = data_prompt(call.target.prompt, tool, &output);
+    let prompt = data_prompt(&held_prompt, &tool, &output);
     let next = LocalTarget {
         prompt: &prompt,
         ..call.target
     };
-    let allow = AskOnce;
     step(
         LoopCall {
             model: call.model,
@@ -157,23 +288,21 @@ pub fn resume_tool_loop(
             graph: call.graph,
             target: next,
         },
-        &allow,
+        policy,
     )
 }
 
-struct AllowApproved;
-
-impl PolicyPort for AllowApproved {
-    fn rule(&self, _action: &str) -> Option<Rule> {
-        Some(Rule::Allow)
-    }
+/// Approval turns Ask into Allow for the bound call. Deny stays Deny.
+struct ApprovedAsk<'a> {
+    inner: &'a dyn PolicyPort,
 }
 
-struct AskOnce;
-
-impl PolicyPort for AskOnce {
-    fn rule(&self, _action: &str) -> Option<Rule> {
-        Some(Rule::Ask)
+impl PolicyPort for ApprovedAsk<'_> {
+    fn rule(&self, action: &str) -> Option<Rule> {
+        match self.inner.rule(action).unwrap_or(Rule::Deny) {
+            Rule::Deny => Some(Rule::Deny),
+            Rule::Ask | Rule::Allow => Some(Rule::Allow),
+        }
     }
 }
 
@@ -206,10 +335,16 @@ fn step(call: LoopCall<'_>, policy: &dyn PolicyPort) -> Result<LoopResult, LoopE
         Decision::Deny => Err(LoopError::Denied),
         Decision::Ask { .. } => {
             call.graph.pause().map_err(|_| LoopError::Denied)?;
+            let key = NEXT_PAUSE.fetch_add(1, Ordering::SeqCst);
+            call.graph.set_pause_key(key);
             Ok(LoopResult::Paused {
-                tool,
-                input,
-                prompt: call.target.prompt.to_string(),
+                token: PauseToken {
+                    graph_key: key,
+                    tool,
+                    input,
+                    prompt: call.target.prompt.to_string(),
+                    live: true,
+                },
             })
         }
         Decision::Allow => {
@@ -264,8 +399,9 @@ fn field(fields: &[(String, JsonScalar)], key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        resume_tool_loop, run_tool_loop, AskDeclared, LoopCall, LoopError, LoopResult, ToolDeny,
-        ToolHost, LOOP_BUDGET,
+        decode_pause_view, encode_pause_view, resume_tool_loop, run_tool_loop, sanitize_tool_input,
+        AskDeclared, LoopCall, LoopError, LoopResult, PauseToken, ToolDeny, ToolHost,
+        INPUT_SHOW_CAP, LOOP_BUDGET,
     };
     use crate::model::{
         ClientError, LocalAnswer, LocalKind, LocalModelPort, LocalTarget, LoopDepth,
@@ -395,9 +531,9 @@ mod tests {
         )
         .expect("pause");
         match result {
-            LoopResult::Paused { tool, input, .. } => {
-                assert_eq!(tool, "read_note");
-                assert_eq!(input, "today.md");
+            LoopResult::Paused { token } => {
+                assert_eq!(token.tool(), "read_note");
+                assert_eq!(token.shown_input(), "today.md");
             }
             LoopResult::Answer { .. } => panic!("answer"),
         }
@@ -433,15 +569,9 @@ mod tests {
             &AskDeclared,
         )
         .expect("pause");
-        let LoopResult::Paused {
-            tool,
-            input,
-            prompt,
-        } = paused
-        else {
+        let LoopResult::Paused { mut token } = paused else {
             panic!("pause");
         };
-        graph.start("loop").expect("resume");
         let result = resume_tool_loop(
             LoopCall {
                 model: &model,
@@ -449,10 +579,10 @@ mod tests {
                 safety: &mut safety,
                 audit: &mut audit,
                 graph: &mut graph,
-                target: target(&prompt, None),
+                target: target("prompt-secret", None),
             },
-            &tool,
-            &input,
+            &mut token,
+            &AskDeclared,
         )
         .expect("resume");
         assert_eq!(
@@ -524,5 +654,326 @@ mod tests {
         assert_eq!(err, LoopError::Unsupported);
         assert_eq!(notes.calls.load(Ordering::SeqCst), 0);
         assert_eq!(model.calls.load(Ordering::SeqCst), 0);
+    }
+
+    fn pause_once(
+        tools: &[&str],
+        reply: &'static str,
+    ) -> (
+        Script,
+        Notes,
+        SafetyProfile,
+        WorkflowGraph,
+        MemoryAudit,
+        PauseToken,
+    ) {
+        let model = Script {
+            replies: vec![reply, "finished"],
+            calls: AtomicUsize::new(0),
+            depth_block: false,
+        };
+        let notes = Notes {
+            calls: AtomicUsize::new(0),
+        };
+        let (mut safety, mut graph, mut audit) = ready(tools);
+        let paused = run_tool_loop(
+            LoopCall {
+                model: &model,
+                tools: &notes,
+                safety: &mut safety,
+                audit: &mut audit,
+                graph: &mut graph,
+                target: target("prompt-secret", None),
+            },
+            &AskDeclared,
+        )
+        .expect("pause");
+        let LoopResult::Paused { token } = paused else {
+            panic!("pause");
+        };
+        (model, notes, safety, graph, audit, token)
+    }
+
+    #[test]
+    fn resume_rejects_an_unpaused_graph() {
+        let (model, notes, mut safety, mut graph, mut audit, mut token) =
+            pause_once(&["read_note"], r#"{"name":"read_note","path":"today.md"}"#);
+        graph.start("loop").expect("unpause");
+        let err = resume_tool_loop(
+            LoopCall {
+                model: &model,
+                tools: &notes,
+                safety: &mut safety,
+                audit: &mut audit,
+                graph: &mut graph,
+                target: target("prompt-secret", None),
+            },
+            &mut token,
+            &AskDeclared,
+        )
+        .expect_err("unpaused");
+        assert_eq!(err, LoopError::PausedMissing);
+        assert_eq!(notes.calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_pause_token_is_one_use_and_stays_on_its_graph() {
+        let (model, notes, mut safety, mut graph, mut audit, mut token) =
+            pause_once(&["read_note"], r#"{"name":"read_note","path":"today.md"}"#);
+        let (_other_model, _other_notes, mut other_safety, mut other_graph, mut other_audit, _) =
+            pause_once(&["read_note"], r#"{"name":"read_note","path":"today.md"}"#);
+        let err = resume_tool_loop(
+            LoopCall {
+                model: &model,
+                tools: &notes,
+                safety: &mut other_safety,
+                audit: &mut other_audit,
+                graph: &mut other_graph,
+                target: target("prompt-secret", None),
+            },
+            &mut token,
+            &AskDeclared,
+        )
+        .expect_err("foreign");
+        assert_eq!(err, LoopError::PausedMissing);
+        assert_eq!(notes.calls.load(Ordering::SeqCst), 0);
+        let first = resume_tool_loop(
+            LoopCall {
+                model: &model,
+                tools: &notes,
+                safety: &mut safety,
+                audit: &mut audit,
+                graph: &mut graph,
+                target: target("prompt-secret", None),
+            },
+            &mut token,
+            &AskDeclared,
+        )
+        .expect("resume");
+        assert!(matches!(first, LoopResult::Answer { .. }));
+        graph.pause().expect("pause again");
+        let replay = resume_tool_loop(
+            LoopCall {
+                model: &model,
+                tools: &notes,
+                safety: &mut safety,
+                audit: &mut audit,
+                graph: &mut graph,
+                target: target("prompt-secret", None),
+            },
+            &mut token,
+            &AskDeclared,
+        )
+        .expect_err("replay");
+        assert_eq!(replay, LoopError::PausedMissing);
+        assert_eq!(notes.calls.load(Ordering::SeqCst), 1);
+    }
+
+    struct DenyRead;
+
+    impl crate::safety::PolicyPort for DenyRead {
+        fn rule(&self, action: &str) -> Option<crate::safety::Rule> {
+            if action == "read_note" {
+                Some(crate::safety::Rule::Deny)
+            } else {
+                Some(crate::safety::Rule::Ask)
+            }
+        }
+    }
+
+    #[test]
+    fn resume_honors_deny_from_the_caller_policy() {
+        let (model, notes, mut safety, mut graph, mut audit, mut token) =
+            pause_once(&["read_note"], r#"{"name":"read_note","path":"today.md"}"#);
+        let err = resume_tool_loop(
+            LoopCall {
+                model: &model,
+                tools: &notes,
+                safety: &mut safety,
+                audit: &mut audit,
+                graph: &mut graph,
+                target: target("prompt-secret", None),
+            },
+            &mut token,
+            &DenyRead,
+        )
+        .expect_err("deny");
+        assert_eq!(err, LoopError::Denied);
+        assert_eq!(notes.calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn the_fifth_tool_call_spends_the_budget() {
+        let model = Script {
+            replies: vec![
+                r#"{"name":"list_notes"}"#,
+                r#"{"name":"list_notes"}"#,
+                r#"{"name":"list_notes"}"#,
+                r#"{"name":"list_notes"}"#,
+                r#"{"name":"list_notes"}"#,
+            ],
+            calls: AtomicUsize::new(0),
+            depth_block: false,
+        };
+        let notes = Notes {
+            calls: AtomicUsize::new(0),
+        };
+        let (mut safety, mut graph, mut audit) = ready(&["list_notes"]);
+        let mut paused = run_tool_loop(
+            LoopCall {
+                model: &model,
+                tools: &notes,
+                safety: &mut safety,
+                audit: &mut audit,
+                graph: &mut graph,
+                target: target("prompt-secret", None),
+            },
+            &AskDeclared,
+        )
+        .expect("pause");
+        for _ in 0..3 {
+            let LoopResult::Paused { mut token } = paused else {
+                panic!("pause");
+            };
+            paused = resume_tool_loop(
+                LoopCall {
+                    model: &model,
+                    tools: &notes,
+                    safety: &mut safety,
+                    audit: &mut audit,
+                    graph: &mut graph,
+                    target: target("prompt-secret", None),
+                },
+                &mut token,
+                &AskDeclared,
+            )
+            .expect("again");
+        }
+        let LoopResult::Paused { mut token } = paused else {
+            panic!("fourth pause");
+        };
+        let err = resume_tool_loop(
+            LoopCall {
+                model: &model,
+                tools: &notes,
+                safety: &mut safety,
+                audit: &mut audit,
+                graph: &mut graph,
+                target: target("prompt-secret", None),
+            },
+            &mut token,
+            &AskDeclared,
+        )
+        .expect_err("budget");
+        assert_eq!(err, LoopError::Budget);
+        assert_eq!(notes.calls.load(Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn a_second_pause_shows_its_own_tool_and_input() {
+        let model = Script {
+            replies: vec![
+                r#"{"name":"read_note","path":"today.md"}"#,
+                r#"{"name":"list_notes"}"#,
+                "finished",
+            ],
+            calls: AtomicUsize::new(0),
+            depth_block: false,
+        };
+        let notes = Notes {
+            calls: AtomicUsize::new(0),
+        };
+        let (mut safety, mut graph, mut audit) = ready(&["read_note", "list_notes"]);
+        let paused = run_tool_loop(
+            LoopCall {
+                model: &model,
+                tools: &notes,
+                safety: &mut safety,
+                audit: &mut audit,
+                graph: &mut graph,
+                target: target("prompt-secret", None),
+            },
+            &AskDeclared,
+        )
+        .expect("first");
+        let LoopResult::Paused { mut token } = paused else {
+            panic!("pause");
+        };
+        assert_eq!(token.tool(), "read_note");
+        assert_eq!(token.shown_input(), "today.md");
+        let second = resume_tool_loop(
+            LoopCall {
+                model: &model,
+                tools: &notes,
+                safety: &mut safety,
+                audit: &mut audit,
+                graph: &mut graph,
+                target: target("prompt-secret", None),
+            },
+            &mut token,
+            &AskDeclared,
+        )
+        .expect("second");
+        let LoopResult::Paused { token } = second else {
+            panic!("second pause");
+        };
+        assert_eq!(token.tool(), "list_notes");
+        assert_eq!(token.shown_input(), "");
+    }
+
+    #[test]
+    fn a_tool_error_stops_the_loop() {
+        let model = Script {
+            replies: vec![r#"{"name":"read_note","path":"missing.md"}"#, "finished"],
+            calls: AtomicUsize::new(0),
+            depth_block: false,
+        };
+        let notes = Notes {
+            calls: AtomicUsize::new(0),
+        };
+        let (mut safety, mut graph, mut audit) = ready(&["read_note"]);
+        let paused = run_tool_loop(
+            LoopCall {
+                model: &model,
+                tools: &notes,
+                safety: &mut safety,
+                audit: &mut audit,
+                graph: &mut graph,
+                target: target("prompt-secret", None),
+            },
+            &AskDeclared,
+        )
+        .expect("pause");
+        let LoopResult::Paused { mut token } = paused else {
+            panic!("pause");
+        };
+        let err = resume_tool_loop(
+            LoopCall {
+                model: &model,
+                tools: &notes,
+                safety: &mut safety,
+                audit: &mut audit,
+                graph: &mut graph,
+                target: target("prompt-secret", None),
+            },
+            &mut token,
+            &AskDeclared,
+        )
+        .expect_err("tool");
+        assert_eq!(err, LoopError::Tool);
+        assert_eq!(notes.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn shown_input_drops_control_characters_and_caps_length() {
+        let long = format!("today.md\n{}", "a".repeat(80));
+        let shown = sanitize_tool_input(&long);
+        assert!(!shown.contains('\n'));
+        assert_eq!(shown.len(), INPUT_SHOW_CAP);
+        let view = encode_pause_view("read_note", "today.md\u{0007}");
+        let (tool, input) = decode_pause_view(&view).expect("view");
+        assert_eq!(tool, "read_note");
+        assert_eq!(input, "today.md");
+        assert!(!view.contains("prompt-secret"));
     }
 }

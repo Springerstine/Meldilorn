@@ -49,6 +49,10 @@ pub async fn resume_profile(id: &str) -> Result<JsValue, JsValue> {
     invoke_args("resume_profile", object(&[("id", id)])?).await
 }
 
+pub async fn deny_profile(id: &str) -> Result<JsValue, JsValue> {
+    invoke_args("deny_profile", object(&[("id", id)])?).await
+}
+
 pub async fn run_profile(id: &str, prompt: &str) -> Result<JsValue, JsValue> {
     invoke_args("run_profile", object(&[("id", id), ("prompt", prompt)])?).await
 }

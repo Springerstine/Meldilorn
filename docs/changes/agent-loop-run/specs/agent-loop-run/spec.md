@@ -19,8 +19,16 @@ WHEN the model asks for a declared tool, THE SYSTEM SHALL pause and SHALL not ru
 
 #### Scenario: Ask
 - WHEN the model asks for `read_note`
-- THEN the run returns `the workflow is paused`
+- THEN the run returns the pending tool and a sanitized input
 - AND the note is not read
+
+### Requirement: Pause view
+WHEN a tool call pauses, THE SYSTEM SHALL show the tool and the sanitized input and SHALL omit the prompt and the note body.
+
+#### Scenario: Shown input
+- WHEN the model input holds a control character
+- THEN the shown input drops that character
+- AND the shown input is at most 64 characters
 
 ### Requirement: Approved tool
 WHEN the owner approves a paused tool, THE SYSTEM SHALL run that tool and SHALL treat the tool output as data.
@@ -30,6 +38,43 @@ WHEN the owner approves a paused tool, THE SYSTEM SHALL run that tool and SHALL 
 - THEN the tool runs
 - AND the next model answer is returned
 
+### Requirement: One-use pause
+WHEN a resume names a graph that is not paused, or a token that does not belong to that graph, or a token that was already used, THE SYSTEM SHALL refuse the resume and SHALL not run the tool.
+
+#### Scenario: Replay
+- WHEN the owner resumes the same pause token twice
+- THEN the second resume fails
+- AND the tool runs once
+
+### Requirement: Deny stays deny
+WHEN the caller policy is Deny for the paused tool, THE SYSTEM SHALL deny the resume and SHALL not turn Deny into Ask.
+
+#### Scenario: Policy deny
+- WHEN the owner approves a tool whose rule is Deny
+- THEN the tool does not run
+
+### Requirement: Cancel
+WHEN the owner denies a paused tool, THE SYSTEM SHALL clear the pause and SHALL not run the tool.
+
+#### Scenario: Deny
+- WHEN the owner denies the paused call
+- THEN a later approve finds no waiting tool
+
+### Requirement: New run
+WHEN a new profile run starts, THE SYSTEM SHALL clear any held pause.
+
+#### Scenario: Later run
+- WHEN a pause is waiting and a new run finishes
+- THEN approve finds no waiting tool
+
+### Requirement: Setup error
+WHEN resume cannot open the endpoint, the profile, or the client, THE SYSTEM SHALL keep the held pause.
+
+#### Scenario: Bad endpoint
+- WHEN resume uses a port that is not allowed
+- THEN the pause stays
+- AND a later approve can finish the loop
+
 ### Requirement: Tool list
 WHEN the model asks for a tool that is not in the loop list, THE SYSTEM SHALL deny the call and SHALL not run the tool.
 
@@ -37,6 +82,28 @@ WHEN the model asks for a tool that is not in the loop list, THE SYSTEM SHALL de
 - WHEN the loop list is `read_note` and the model asks for `list_notes`
 - THEN the run fails closed
 - AND the tool does not run
+
+### Requirement: Default tools
+WHEN the page saves with its default tools text, THE SYSTEM SHALL accept that text and SHALL store `read_note` and `list_notes`.
+
+#### Scenario: Default save
+- WHEN the saved tools text is the shared default
+- THEN the save succeeds
+
+### Requirement: Note read
+WHEN `read_note` opens a note on Unix, THE SYSTEM SHALL refuse a symlink and a non-file and SHALL read at most one byte past the tool output cap.
+
+#### Scenario: Long note
+- WHEN the note is longer than the tool output cap
+- THEN the tool fails closed
+
+### Requirement: Note list
+WHEN `list_notes` reads the notes folder, THE SYSTEM SHALL omit a symlink and a directory and SHALL keep at most 32 names.
+
+#### Scenario: Mixed folder
+- WHEN the folder holds a file, a symlink, and a directory
+- THEN the list names the file
+- AND the list omits the symlink and the directory
 
 ### Requirement: Loop depth
 WHEN a profile run sets a loop depth, THE SYSTEM SHALL fail closed before HTTP.
@@ -47,9 +114,10 @@ WHEN a profile run sets a loop depth, THE SYSTEM SHALL fail closed before HTTP.
 - AND no tool runs
 
 ### Requirement: Redaction
-WHEN a loop writes an audit row or an error, THE SYSTEM SHALL omit the prompt, the answer, and the note text.
+WHEN a loop writes an audit row or an error, THE SYSTEM SHALL omit the prompt, the answer, the note text, and the tool input.
 
 #### Scenario: Audit
 - WHEN a tool call pauses or finishes
 - THEN the audit file does not contain the prompt
 - AND the audit file does not contain the note text
+- AND the audit file does not contain the tool input

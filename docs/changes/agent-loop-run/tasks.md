@@ -5,3 +5,6 @@
 - [x] 3. Keep a set loop depth closed before HTTP (covers R-MDL-1).
 - [x] 4. Tests for each EARS criterion.
 - [x] 5. Save the profile tool list and show the pause on the page.
+- [x] 6. Bind each pause to a one-use token and keep Deny as Deny (covers R-SAFE-2).
+- [x] 7. Show the pending tool and the sanitized input, and add Deny (covers R-WF-4).
+- [x] 8. Open a note without following a symlink, and cap the note list (covers R-TOOL-3).

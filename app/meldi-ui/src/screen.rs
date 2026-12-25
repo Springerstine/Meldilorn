@@ -95,7 +95,7 @@ mod tests {
                 id: "home".to_string(),
                 name: "Home".to_string(),
                 model_name: "local".to_string(),
-                tools: "read".to_string(),
+                tools: meldi_core::DEFAULT_PROFILE_TOOLS.to_string(),
                 memory_mode: "session".to_string(),
                 offline_only: true,
             })

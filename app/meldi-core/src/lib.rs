@@ -42,8 +42,9 @@ mod workflow;
 
 // Domain types stay public with the default build. The checks stay in `testkit`.
 pub use agent_loop::{
-    resume_tool_loop, run_tool_loop, start_loop, AskDeclared, LoopCall, LoopError, LoopResult,
-    ToolDeny, ToolHost, LOOP_BUDGET, TOOL_OUTPUT_CAP,
+    decode_pause_view, encode_pause_view, resume_tool_loop, run_tool_loop, sanitize_tool_input,
+    start_loop, AskDeclared, LoopCall, LoopError, LoopResult, PauseToken, ToolDeny, ToolHost,
+    DEFAULT_PROFILE_TOOLS, INPUT_SHOW_CAP, LIST_NOTES_CAP, LOOP_BUDGET, TOOL_OUTPUT_CAP,
 };
 pub use bench::{
     llama_completion_envelope, parse_peak_working_set, passing_answer, peak_rss_from_status,

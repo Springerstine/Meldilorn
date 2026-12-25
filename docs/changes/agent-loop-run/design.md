@@ -2,9 +2,13 @@
 
 The core owns the loop. It calls `LocalModelPort`. It does not open a socket. The shell owns the note files and the local client.
 
-The profile tool list is the loop list. The budget is 4. A declared tool uses Ask. Any other tool is Deny.
+The profile tool list is the loop list. The budget is 4. A declared tool uses Ask. Any other tool is Deny. The page default tools text is `read_note, list_notes`.
 
-`read_note` reads one flat name under the owner notes folder. `list_notes` lists those names. A symlink, a path with `..`, and a note over 4096 bytes fail closed.
+A pause returns a one-use token bound to that graph. Resume needs a paused graph and that token. The caller policy stays in force. Approval turns Ask into Allow for the bound call. Deny stays Deny.
+
+The page shows the tool and a sanitized input. The input drops control characters and stops at 64 characters. Deny clears the pause and does not run the tool. A new run clears a held pause. A setup error on resume keeps the pause.
+
+`read_note` opens one flat name under the owner notes folder. On Unix the open sets `O_NOFOLLOW` and `O_NONBLOCK`. The read stops at 4097 bytes and fails closed above 4096. On a non-Unix host the read fails closed. A new notes folder is mode 0700 on Unix. `list_notes` skips a symlink and a directory and keeps at most 32 names.
 
 The pause stays in process memory. It is not written to the audit file. A process exit drops the pause.
 
