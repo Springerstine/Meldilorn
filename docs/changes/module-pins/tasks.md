@@ -6,3 +6,6 @@
 - [x] 4. Write one import audit row.
 - [x] 5. Set the wide test directory to mode 0755.
 - [x] 6. Tests for each EARS criterion.
+- [x] 7. Write the import Allow row before the save.
+- [x] 8. Audit a pin and check pins before a run.
+- [x] 9. Bound the module file read and refuse a foreign lock.

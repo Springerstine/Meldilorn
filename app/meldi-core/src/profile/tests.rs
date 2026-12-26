@@ -259,7 +259,7 @@ fn keep_theirs_writes_the_outside_bytes() {
     let profile = sample("p", &["planner"]);
     scratch.store.save(&profile, None, None).expect("save");
     let outside = profile_json("p", "theirs");
-    let lock = r#"{"kept":true}"#;
+    let lock = "{}";
     write_outside(&scratch.root, "p", &outside, lock);
     let caller = sample("p", &["caller"]);
     scratch
@@ -842,4 +842,71 @@ fn loose_profile_modes_are_tightened() {
     assert_eq!(perm_bits(&dir), 0o700);
     assert_eq!(perm_bits(&versions), 0o700);
     crate::owner_fs::fsync_dir(&versions).expect("fsync");
+}
+
+#[test]
+fn keep_theirs_rejects_a_foreign_lock() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    write_outside(
+        &scratch.root,
+        "p",
+        &profile_json("p", "theirs"),
+        r#"{"kept":true}"#,
+    );
+    let caller = sample("p", &["caller"]);
+    let err = err_only(
+        scratch
+            .store
+            .save(&caller, None, Some(SaveChoice::KeepTheirs)),
+        "lock",
+    );
+    assert_eq!(err, StoreError::Codec);
+    assert_eq!(scratch.store.history("p").expect("history").len(), 1);
+}
+
+#[test]
+fn keep_mine_recovers_a_foreign_lock() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    write_outside(
+        &scratch.root,
+        "p",
+        &profile_json("p", "theirs"),
+        r#"{"kept":true}"#,
+    );
+    let caller = sample("p", &["kept-mine"]);
+    scratch
+        .store
+        .save(&caller, None, Some(SaveChoice::KeepMine))
+        .expect("keep mine");
+    assert!(scratch.store.pins("p").expect("pins").is_empty());
+    assert_eq!(
+        scratch.store.profile_at("p", 2).expect("new").tools(),
+        &["kept-mine".to_string()]
+    );
+}
+
+#[test]
+fn save_with_pins_keeps_the_caller_pins_on_keep_mine() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    write_outside(&scratch.root, "p", &profile_json("p", "theirs"), "{}");
+    let pin = crate::profile::pin_module("search", "1", b"bytes").expect("pin");
+    let caller = sample("p", &["kept-mine"]);
+    scratch
+        .store
+        .save_with_pins(
+            &caller,
+            std::slice::from_ref(&pin),
+            None,
+            Some(SaveChoice::KeepMine),
+        )
+        .expect("keep mine");
+    let pins = scratch.store.pins("p").expect("pins");
+    assert_eq!(pins.len(), 1);
+    assert_eq!(pins[0].id(), "search");
 }

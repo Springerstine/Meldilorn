@@ -16,7 +16,7 @@ use crate::model::{LoopDepth, ModelRef};
 
 pub use bundle::{
     check_imported_profile, check_pin, export_profile, import_profile, pin_module, BundleError,
-    ImportedProfile, ModulePin,
+    ImportedProfile, ModulePin, PAYLOAD_CAP,
 };
 pub use store::{PlainDiff, ProfileStore, Version};
 pub use templates::{instantiate, starter_templates, StarterTemplate};

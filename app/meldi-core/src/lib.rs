@@ -66,7 +66,7 @@ pub use profile::{
     instantiate, llama_assistant_text, pin_module, profile_list_rows, save_conflict_labels,
     saved_profile_id_ok, starter_templates, BundleError, ChatChunk, CountField, ImportedProfile,
     ModulePin, PlainDiff, Profile, ProfileListRow, ProfileStore, SaveChoice, StarterTemplate,
-    StoreError, Version,
+    StoreError, Version, PAYLOAD_CAP,
 };
 pub use safety::{
     AuditError, AuditPort, AuditRow, Decision, LoopDepthAudit, ModelRunNote, Outcome, PolicyPort,

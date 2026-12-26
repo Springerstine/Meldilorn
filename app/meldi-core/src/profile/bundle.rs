@@ -10,7 +10,7 @@ use crate::model::ModelRef;
 use crate::safety::{AuditPort, AuditRow, Outcome};
 use crate::share::{owner_id_from_bytes, parse_scope_name, sharing_text_ok};
 
-const PAYLOAD_CAP: usize = 65_536;
+pub const PAYLOAD_CAP: usize = 65_536;
 
 /// One pinned module. The digest is SHA-384 in lowercase hex.
 #[derive(Clone, PartialEq, Eq)]

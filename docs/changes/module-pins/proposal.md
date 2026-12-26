@@ -6,11 +6,11 @@ The core can pin a module. The page cannot. After export and import, a profile s
 
 ## What changes
 
-The page pins one module file. The lockfile stores the id, the version, and the SHA-384 digest. Export writes those pins. Import saves them. A run checks each pin.
+The page pins one module file. The lockfile stores the id, the version, and the SHA-384 digest. Export writes those pins. Import saves them. A run checks each pin before the model call.
 
 Save uses the same id check as export and import. A profile already on disk with an older id still lists, loads, and runs. A save of that older id is refused.
 
-An import that the shell refuses writes one Deny `profile-import` row and no Allow row.
+An import that the shell refuses writes one Deny `profile-import` row and no Allow row. The shell writes the Allow row before the save. A failed save then writes one Deny row.
 
 ## Capabilities
 

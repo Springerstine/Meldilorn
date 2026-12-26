@@ -43,8 +43,29 @@ WHEN a stored profile id fails the save check, THE SYSTEM SHALL still list, load
 - AND load returns that id
 - AND a save of that id is refused
 
+### Requirement: Run pin check
+WHEN a profile has a pin, THE SYSTEM SHALL check that pin before the model call.
+
+#### Scenario: Matching bytes
+- WHEN the module bytes match the pin
+- THEN the run finishes
+
+#### Scenario: Changed bytes
+- WHEN the module bytes differ from the pin
+- THEN the error is `the module pin does not match`
+- AND the model is not called
+
+#### Scenario: Missing file
+- WHEN the module file is missing
+- THEN the error is `the module pin does not match`
+
+#### Scenario: Resume pin failure
+- WHEN a tool is waiting and the pin no longer matches
+- THEN resume returns `the module pin does not match`
+- AND a later approve can finish the loop
+
 ### Requirement: Import audit
-WHEN the shell refuses an import, THE SYSTEM SHALL write one Deny `profile-import` row and SHALL write no Allow row.
+WHEN the shell refuses an import, THE SYSTEM SHALL write one Deny `profile-import` row and SHALL write no Allow row. WHEN the shell accepts an import, THE SYSTEM SHALL write one Allow row before the save. WHEN that save fails, THE SYSTEM SHALL write one Deny row.
 
 #### Scenario: Secret name
 - WHEN the bundle holds a secret name
@@ -55,6 +76,17 @@ WHEN the shell refuses an import, THE SYSTEM SHALL write one Deny `profile-impor
 - WHEN the profile id is already saved
 - THEN the audit holds one Allow row from the first import
 - AND the audit holds one Deny row from the second import
+
+#### Scenario: Bad bundle
+- WHEN the bundle fails the import check
+- THEN the audit holds one Deny `profile-import` row
+- AND the audit holds no Allow `profile-import` row
+- AND the row does not contain the bundle text
+
+#### Scenario: Audit failure
+- WHEN the Allow row cannot be written
+- THEN the error is `the audit row was not written`
+- AND the profile is not saved
 
 ### Requirement: Wide test directory
 WHEN the owner-directory test makes a wide folder, THE SYSTEM SHALL set mode 0755 on that folder.

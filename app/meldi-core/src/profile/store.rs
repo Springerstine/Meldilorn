@@ -44,7 +44,12 @@ impl ProfileStore {
         note: Option<&str>,
         choice: Option<SaveChoice<'_>>,
     ) -> Result<Version, StoreError> {
-        let pins = self.pins_or_empty(profile.id())?;
+        let pins = match self.pins(profile.id()) {
+            Ok(pins) => pins,
+            Err(StoreError::UnknownProfile) => Vec::new(),
+            Err(StoreError::Codec) if self.outside_edit(profile.id())? => Vec::new(),
+            Err(err) => return Err(err),
+        };
         self.save_with_pins(profile, &pins, note, choice)
     }
 
@@ -65,7 +70,7 @@ impl ProfileStore {
             return Err(StoreError::BadId);
         }
         if self.outside_edit(profile.id())? {
-            return self.resolve_outside_edit(profile, note, choice);
+            return self.resolve_outside_edit(profile, pins, note, choice);
         }
         let bytes = self
             .codec
@@ -77,14 +82,6 @@ impl ProfileStore {
             encode_lock_pins(pins)
         };
         self.commit_bytes(profile.id(), &bytes, &lock, note)
-    }
-
-    fn pins_or_empty(&self, id: &str) -> Result<Vec<ModulePin>, StoreError> {
-        match self.pins(id) {
-            Ok(pins) => Ok(pins),
-            Err(StoreError::UnknownProfile) => Ok(Vec::new()),
-            Err(err) => Err(err),
-        }
     }
 
     pub fn diff(&self, id: &str, from: u64, to: u64) -> Result<PlainDiff, StoreError> {
@@ -116,7 +113,8 @@ impl ProfileStore {
         }
         let latest = self.latest_id(from)?;
         let profile = self.profile_at(from, latest)?;
-        self.write_new_profile(&profile, to, None)
+        let pins = self.pins(from)?;
+        self.write_new_profile(&profile, to, &pins, None)
     }
 
     pub fn list(&self) -> Result<Vec<crate::ui::ProfileSummary>, StoreError> {
@@ -185,6 +183,7 @@ impl ProfileStore {
     fn resolve_outside_edit(
         &mut self,
         profile: &Profile,
+        pins: &[ModulePin],
         note: Option<&str>,
         choice: Option<SaveChoice<'_>>,
     ) -> Result<Version, StoreError> {
@@ -198,11 +197,10 @@ impl ProfileStore {
                     .codec
                     .encode_profile(profile)
                     .map_err(|_| StoreError::Codec)?;
-                let pins = self.pins_or_empty(profile.id())?;
                 let lock = if pins.is_empty() {
                     self.codec.encode_lock()
                 } else {
-                    encode_lock_pins(&pins)
+                    encode_lock_pins(pins)
                 };
                 self.commit_bytes(profile.id(), &bytes, &lock, note)
             }
@@ -218,10 +216,11 @@ impl ProfileStore {
                 self.codec
                     .accept_strict(&lock_bytes)
                     .map_err(|_| StoreError::Codec)?;
+                decode_lock_pins(&lock_bytes).map_err(|_| StoreError::Codec)?;
                 self.commit_bytes(profile.id(), &profile_bytes, &lock_bytes, note)
             }
             Some(SaveChoice::SaveAsCopy { new_id }) => {
-                self.write_new_profile(profile, new_id, note)
+                self.write_new_profile(profile, new_id, pins, note)
             }
         }
     }
@@ -230,6 +229,7 @@ impl ProfileStore {
         &mut self,
         profile: &Profile,
         id: &str,
+        pins: &[ModulePin],
         note: Option<&str>,
     ) -> Result<Version, StoreError> {
         if !saved_profile_id_ok(id) || id == profile.id() {
@@ -255,11 +255,10 @@ impl ProfileStore {
             .codec
             .encode_profile(&stored)
             .map_err(|_| StoreError::Codec)?;
-        let pins = self.pins_or_empty(profile.id())?;
         let lock = if pins.is_empty() {
             self.codec.encode_lock()
         } else {
-            encode_lock_pins(&pins)
+            encode_lock_pins(pins)
         };
         self.commit_bytes(id, &bytes, &lock, note)
     }
