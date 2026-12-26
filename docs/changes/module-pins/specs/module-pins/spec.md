@@ -88,6 +88,30 @@ WHEN the shell refuses an import, THE SYSTEM SHALL write one Deny `profile-impor
 - THEN the error is `the audit row was not written`
 - AND the profile is not saved
 
+### Requirement: Duplicate pin
+WHEN a save names two pins with the same id, THE SYSTEM SHALL refuse the save.
+
+#### Scenario: Two search pins
+- WHEN `save_with_pins` receives two pins for `search`
+- THEN the save returns a codec error
+- AND the stored version count stays the same
+
+### Requirement: Keep mine recovery
+WHEN a saved profile holds a foreign lock in the latest version, THE SYSTEM SHALL refuse a save with no choice. WHEN that save names Keep mine, THE SYSTEM SHALL write an empty lock.
+
+#### Scenario: Committed foreign lock
+- WHEN `versions/1/profile.lock.json` and the head lock are `{"kept":true}`
+- THEN a save with no choice returns a codec error
+- AND a save with Keep mine writes `{}`
+
+### Requirement: Pin save audit
+WHEN a pin save fails after the Allow row, THE SYSTEM SHALL write one Deny `module-pin` row.
+
+#### Scenario: Failed pin save
+- WHEN the head file differs from the latest version
+- THEN the audit holds one Allow `module-pin` row
+- AND the audit holds one Deny `module-pin` row
+
 ### Requirement: Wide test directory
 WHEN the owner-directory test makes a wide folder, THE SYSTEM SHALL set mode 0755 on that folder.
 

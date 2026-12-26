@@ -261,7 +261,7 @@ pub fn pin_saved_module(
     module_id: &str,
     version: &str,
 ) -> Result<(), String> {
-    let store = ProfileStore::open(&owner_dir.join("profiles"))
+    let mut store = ProfileStore::open(&owner_dir.join("profiles"))
         .map_err(|_| "the profile store did not open".to_string())?;
     let latest = store
         .latest(id)
@@ -279,8 +279,6 @@ pub fn pin_saved_module(
     pins.push(pin);
     let allow = AuditRow::workflow_event(profile.owner_id(), Outcome::Allow, "module-pin");
     append_audit(owner_dir, allow)?;
-    let mut store = ProfileStore::open(&owner_dir.join("profiles"))
-        .map_err(|_| "the profile store did not open".to_string())?;
     if store.save_with_pins(&profile, &pins, None, None).is_err() {
         let deny = AuditRow::workflow_event(profile.owner_id(), Outcome::Deny, "module-pin");
         append_audit(owner_dir, deny)?;
@@ -2269,6 +2267,25 @@ mod tests {
         let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
         assert_eq!(count_pin_rows(&audit, "allow"), 1);
         assert_eq!(count_pin_rows(&audit, "deny"), 0);
+        assert!(!audit.contains("modules"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pin_save_failure_writes_allow_and_deny() {
+        let root = private_dir("meldi-pin-save-fail");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        std::fs::create_dir(root.join("modules")).expect("modules");
+        std::fs::write(root.join("modules").join("search"), b"bytes").expect("module");
+        let head = root.join("profiles").join("home").join("profile.json");
+        let mut bytes = std::fs::read(&head).expect("head");
+        bytes.push(b'\n');
+        std::fs::write(&head, &bytes).expect("tamper");
+        let err = pin_saved_module(&root, "home", "search", "1").expect_err("save");
+        assert_eq!(err, "the module was not pinned");
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert_eq!(count_pin_rows(&audit, "allow"), 1);
+        assert_eq!(count_pin_rows(&audit, "deny"), 1);
         assert!(!audit.contains("modules"));
         let _ = std::fs::remove_dir_all(&root);
     }

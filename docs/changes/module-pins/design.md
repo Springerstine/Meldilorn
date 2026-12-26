@@ -1,6 +1,6 @@
 # Design: Module pins on the page
 
-The lockfile holds the pins. An empty lock `{}` means no pins. A pin lock is `{"pins":[...]}`. Each pin has an id, a version, and a SHA-384 digest. "Keep theirs" accepts only those two lock shapes. Any other strict JSON lock is refused. A profile that already holds another strict lock cannot run or save. The error is `the profile lock is not allowed`. "Keep mine" can still write a valid lock and recover that profile.
+The lockfile holds the pins. An empty lock `{}` means no pins. A pin lock is `{"pins":[...]}`. Each pin has an id, a version, and a SHA-384 digest. A save refuses two pins with the same id. "Keep theirs" accepts only those two lock shapes. Any other strict JSON lock is refused. A profile that already holds another strict lock cannot run or save. The error is `the profile lock is not allowed`. A save with no choice still refuses. An explicit "Keep mine" writes an empty lock and recovers that profile, including when the foreign lock is already in the latest version. The page has no "Keep mine" control yet. This recovery is only available through the core API.
 
 The page reads `modules/<module id>` under the owner directory. The `modules` directory must not be a symlink. The open uses `O_NOFOLLOW` and `O_NONBLOCK`. The handle must be a regular file. The read stops at the payload cap plus one byte. The shell hashes the bytes and writes a new profile version. The pin writes one `module-pin` Allow row before the save. A failed save writes one Deny row. The row has no path and no digest.
 

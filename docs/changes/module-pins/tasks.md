@@ -9,3 +9,6 @@
 - [x] 7. Write the import Allow row before the save.
 - [x] 8. Audit a pin and check pins before a run.
 - [x] 9. Bound the module file read and refuse a foreign lock.
+- [x] 10. Recover a committed foreign lock with Keep mine.
+- [x] 11. Reuse one store for a pin save.
+- [x] 12. Refuse duplicate pin ids before a save.

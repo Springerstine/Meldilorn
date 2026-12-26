@@ -47,7 +47,7 @@ impl ProfileStore {
         let pins = match self.pins(profile.id()) {
             Ok(pins) => pins,
             Err(StoreError::UnknownProfile) => Vec::new(),
-            Err(StoreError::Codec) if self.outside_edit(profile.id())? => Vec::new(),
+            Err(StoreError::Codec) if matches!(choice, Some(SaveChoice::KeepMine)) => Vec::new(),
             Err(err) => return Err(err),
         };
         self.save_with_pins(profile, &pins, note, choice)
@@ -68,6 +68,9 @@ impl ProfileStore {
     ) -> Result<Version, StoreError> {
         if !saved_profile_id_ok(profile.id()) {
             return Err(StoreError::BadId);
+        }
+        if pins_have_duplicate_ids(pins) {
+            return Err(StoreError::Codec);
         }
         if self.outside_edit(profile.id())? {
             return self.resolve_outside_edit(profile, pins, note, choice);
@@ -656,4 +659,10 @@ fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), StoreError> 
     }
     fs::rename(&tmp, dir.join(name)).map_err(|_| StoreError::Io)?;
     Ok(())
+}
+
+fn pins_have_duplicate_ids(pins: &[ModulePin]) -> bool {
+    pins.iter()
+        .enumerate()
+        .any(|(index, pin)| pins[..index].iter().any(|other| other.id() == pin.id()))
 }
