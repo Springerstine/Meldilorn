@@ -162,14 +162,27 @@ pub fn start_from_template(owner_dir: &Path, template_id: &str) -> Result<(), St
     };
     let profile = Profile::new(template.id, OWNER_ID, template.name, Vec::new())
         .map_err(|_| "the profile was not accepted".to_string())?;
+    if let Ok(store) = ProfileStore::open(&owner_dir.join("profiles")) {
+        if store.latest(profile.id()).is_ok() {
+            return Err("the starter is already saved".to_string());
+        }
+    }
     let row = AuditRow::workflow_event(profile.owner_id(), Outcome::Allow, "template-start");
     append_audit(owner_dir, row)?;
-    let mut store = ProfileStore::open(&owner_dir.join("profiles"))
-        .map_err(|_| "the profile store did not open".to_string())?;
-    store
-        .save(&profile, None, None)
-        .map(|_| ())
-        .map_err(|_| "the profile was not saved".to_string())
+    let store_result = ProfileStore::open(&owner_dir.join("profiles"))
+        .map_err(|_| "the profile store did not open".to_string())
+        .and_then(|mut store| {
+            store
+                .save(&profile, None, None)
+                .map(|_| ())
+                .map_err(|_| "the profile was not saved".to_string())
+        });
+    if let Err(err) = store_result {
+        let deny = AuditRow::workflow_event(profile.owner_id(), Outcome::Deny, "template-start");
+        append_audit(owner_dir, deny)?;
+        return Err(err);
+    }
+    Ok(())
 }
 
 pub fn list_profiles(owner_dir: &Path) -> Result<String, String> {
@@ -1497,6 +1510,77 @@ mod tests {
         let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
         assert!(audit.contains("template-start"));
         assert!(!audit.contains("research task"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_second_starter_click_leaves_the_saved_profile() {
+        let root = scratch_dir("meldi-starter-again");
+        let mut perms = std::fs::metadata(&root).expect("meta").permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&root, perms).expect("mode");
+        start_from_template(&root, "research").expect("start");
+        save_profile(
+            &root,
+            "research",
+            "Research",
+            "ollama",
+            "llama3",
+            None,
+            "read_note",
+        )
+        .expect("save");
+        let store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        let before = store.latest("research").expect("latest");
+        let before_id = before.id();
+        let profile = store.profile_at("research", before_id).expect("profile");
+        let model = profile.model().expect("model").name.clone();
+        let tools = profile.tools().to_vec();
+        let err = start_from_template(&root, "research").expect_err("again");
+        assert_eq!(err, "the starter is already saved");
+        assert!(!err.contains("research"));
+        let store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        let after = store.latest("research").expect("latest");
+        assert_eq!(after.id(), before_id);
+        let profile = store.profile_at("research", after.id()).expect("profile");
+        assert_eq!(profile.model().expect("model").name, model);
+        assert_eq!(profile.tools(), tools.as_slice());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_starter_runs_after_the_owner_adds_a_model() {
+        let _guard = pause_lock();
+        let root = scratch_dir("meldi-starter-run");
+        let mut perms = std::fs::metadata(&root).expect("meta").permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&root, perms).expect("mode");
+        start_from_template(&root, "research").expect("start");
+        let model = TcpListener::bind("127.0.0.1:0").expect("model");
+        let model_port = model.local_addr().expect("addr").port();
+        let url = format!("http://127.0.0.1:{model_port}/");
+        write_endpoint(&root, &url, model_port);
+        let err = run_profile_allowing(&root, "research", "prompt-secret-xyz", &[model_port])
+            .expect_err("no model");
+        assert_eq!(err, "the profile has no model");
+        save_profile(&root, "research", "Research", "ollama", "llama3", None, "").expect("save");
+        thread::spawn(move || {
+            let Ok((mut sock, _)) = model.accept() else {
+                return;
+            };
+            let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf);
+            let body = r#"{"response":"starter-finished"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes());
+        });
+        let run = run_profile_allowing(&root, "research", "prompt-secret-xyz", &[model_port])
+            .expect("run");
+        assert_eq!(run.text, "starter-finished");
         let _ = std::fs::remove_dir_all(&root);
     }
 

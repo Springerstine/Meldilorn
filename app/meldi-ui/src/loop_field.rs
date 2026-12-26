@@ -90,7 +90,6 @@ pub fn labels_from_profile_list(json: &str) -> Vec<String> {
         .collect()
 }
 
-/// Rows for the page. A length mismatch drops the list.
 #[derive(Clone)]
 pub struct ListedStarter {
     pub id: String,
@@ -135,6 +134,7 @@ pub fn starters_from_list(json: &str) -> Vec<ListedStarter> {
     rows
 }
 
+/// Rows for the page. A length mismatch drops the list.
 pub fn rows_from_list(json: &str) -> Vec<ListedProfile> {
     let rows = listed_profiles(json);
     if rows.len() != labels_from_profile_list(json).len() {

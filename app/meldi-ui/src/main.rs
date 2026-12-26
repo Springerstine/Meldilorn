@@ -167,7 +167,7 @@ fn App() -> impl leptos::prelude::IntoView {
                                 let id = row.id.clone();
                                 view! {
                                     <li>
-                                        <button type="button" on:click=move |_| start_starter(id.clone(), set_saved, set_run_error)>{row.name.clone()}</button>
+                                        <button type="button" on:click=move |_| start_starter(id.clone(), set_saved, set_profile_name, set_run_error)>{row.name.clone()}</button>
                                         <p>{row.help.clone()}</p>
                                     </li>
                                 }
@@ -356,13 +356,25 @@ fn App() -> impl leptos::prelude::IntoView {
 fn start_starter(
     template_id: String,
     set_saved: leptos::prelude::WriteSignal<Vec<loop_field::ListedProfile>>,
+    set_profile_name: leptos::prelude::WriteSignal<String>,
     set_run_error: leptos::prelude::WriteSignal<String>,
 ) {
     use leptos::prelude::*;
     wasm_bindgen_futures::spawn_local(async move {
         match bind::start_from_template(&template_id).await {
-            Ok(_) => set_saved.set(load_saved().await),
-            Err(_) => set_run_error.set(String::from("The starter was not saved.")),
+            Ok(_) => {
+                set_profile_name.set(template_id);
+                set_saved.set(load_saved().await);
+                set_run_error.set(String::from("Add a model and save."));
+            }
+            Err(err) => {
+                let raw = err.as_string().unwrap_or_default();
+                if raw.contains("the starter is already saved") {
+                    set_run_error.set(String::from("The starter is already saved."));
+                } else {
+                    set_run_error.set(String::from("The starter was not saved."));
+                }
+            }
         }
     });
 }
@@ -422,6 +434,34 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn page_keys_match_the_tauri_command_arguments() {
+        let bind = include_str!("bind.rs");
+        let shell = include_str!("../../meldi-shell/src/main.rs");
+        assert!(shell.contains("template_id: String"));
+        assert!(shell.contains("model_name: String"));
+        assert!(shell.contains("loop_depth: String"));
+        assert!(!shell.contains("rename_all"));
+        for key in [
+            "templateId",
+            "modelName",
+            "loopDepth",
+            "id",
+            "name",
+            "kind",
+            "tools",
+        ] {
+            assert!(bind.contains(&format!("\"{key}\"")), "{key}");
+        }
+        assert!(!bind.contains("\"template_id\""));
+        assert!(!bind.contains("\"model_name\""));
+        assert!(!bind.contains("\"loop_depth\""));
+        let page = include_str!("main.rs");
+        assert!(page.contains("Add a model and save."));
+        assert!(page.contains("The starter is already saved."));
+        assert!(page.contains("set_profile_name.set(template_id)"));
+    }
+
+    #[test]
     fn bind_uses_the_public_invoke() {
         let source = include_str!("bind.rs");
         assert!(source.contains("__TAURI__"));
@@ -432,6 +472,12 @@ mod tests {
         assert!(source.contains("list_templates"));
         assert!(source.contains("start_from_template"));
         assert!(source.contains("save_profile"));
+        assert!(source.contains("\"modelName\""));
+        assert!(source.contains("\"loopDepth\""));
+        assert!(source.contains("\"templateId\""));
+        assert!(!source.contains("\"model_name\""));
+        assert!(!source.contains("\"loop_depth\""));
+        assert!(!source.contains("\"template_id\""));
         assert!(source.contains("run_profile"));
         assert!(source.contains("deny_profile"));
         assert!(source.contains("resume_profile"));

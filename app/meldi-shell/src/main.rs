@@ -329,7 +329,10 @@ mod tests {
 
 #[cfg(all(test, feature = "shell-test"))]
 mod runtime {
-    use super::app_version;
+    use super::{
+        app_version, deny_profile, list_profiles, list_templates, run_profile, save_profile,
+        start_from_template,
+    };
     use std::time::{Duration, Instant};
     use tauri::Manager;
 
@@ -376,6 +379,76 @@ mod runtime {
         );
     }
 
+    #[test]
+    fn page_argument_keys_reach_the_commands() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("meldi-ipc-{nanos}"));
+        std::fs::create_dir_all(&root).expect("root");
+        let demo = crate::demo::Demo::start_at(&root).expect("demo");
+        let app = tauri::test::mock_builder()
+            .manage(demo)
+            .invoke_handler(tauri::generate_handler![
+                app_version,
+                list_profiles,
+                list_templates,
+                start_from_template,
+                save_profile,
+                run_profile,
+                deny_profile
+            ])
+            .build(tauri::generate_context!())
+            .expect("mock app");
+        let webview = match app.get_webview_window("main") {
+            Some(window) => window,
+            None => tauri::WebviewWindowBuilder::new(
+                &app,
+                "main",
+                tauri::WebviewUrl::App("index.html".into()),
+            )
+            .build()
+            .expect("main window"),
+        };
+        let url = webview.url().expect("window url");
+        let started = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "start_from_template",
+                url.clone(),
+                serde_json::json!({ "templateId": "research" }),
+            ),
+        );
+        started.expect("templateId is the page key");
+        let saved = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "save_profile",
+                url.clone(),
+                serde_json::json!({
+                    "id": "research",
+                    "name": "Research",
+                    "kind": "ollama",
+                    "modelName": "llama3",
+                    "loopDepth": "",
+                    "tools": ""
+                }),
+            ),
+        );
+        saved.expect("modelName and loopDepth are the page keys");
+        let snake = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "start_from_template",
+                url,
+                serde_json::json!({ "template_id": "research" }),
+            ),
+        );
+        assert!(snake.is_err(), "snake_case keys must not match the command");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn require_frontend_dist() {
         let index = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist/index.html");
         assert!(
@@ -385,12 +458,20 @@ mod runtime {
     }
 
     fn invoke_request(cmd: &str, url: tauri::Url) -> tauri::webview::InvokeRequest {
+        invoke_args(cmd, url, serde_json::Value::Null)
+    }
+
+    fn invoke_args(
+        cmd: &str,
+        url: tauri::Url,
+        body: serde_json::Value,
+    ) -> tauri::webview::InvokeRequest {
         tauri::webview::InvokeRequest {
             cmd: cmd.to_string(),
             callback: tauri::ipc::CallbackFn(0),
             error: tauri::ipc::CallbackFn(1),
             url,
-            body: tauri::ipc::InvokeBody::default(),
+            body: tauri::ipc::InvokeBody::Json(body),
             headers: tauri::http::HeaderMap::new(),
             invoke_key: tauri::test::INVOKE_KEY.to_string(),
         }
