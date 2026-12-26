@@ -12,8 +12,8 @@ use std::time::Duration;
 use meldi_core::{
     export_profile, import_profile, resume_tool_loop, run_tool_loop, AskDeclared, AuditPort,
     AuditRow, ClientError, LocalKind, LocalTarget, LoopDepthAudit, LoopError, LoopResult, ModelRef,
-    ModelRunNote, Outcome, PauseToken, Profile, ProfileStore, SafetyProfile, ToolDeny, ToolHost,
-    WorkflowGraph, LIST_NOTES_CAP, TOOL_OUTPUT_CAP,
+    ModelRunNote, Outcome, PauseToken, Profile, ProfileStore, SafetyProfile, StoreError, ToolDeny,
+    ToolHost, WorkflowGraph, LIST_NOTES_CAP, TOOL_OUTPUT_CAP,
 };
 #[cfg(test)]
 use meldi_local::health_is_pq;
@@ -193,14 +193,32 @@ pub fn import_saved_profile(owner_dir: &Path, bundle: &str) -> Result<(), String
             .map_err(|_| "the audit row was not written".to_string())?;
         return Err("the profile carries pins or secret names".to_string());
     }
-    let mut store = ProfileStore::open(&owner_dir.join("profiles"))
-        .map_err(|_| "the profile store did not open".to_string())?;
-    if store.latest(imported.profile.id()).is_ok() {
-        let deny = AuditRow::profile_import(imported.profile.owner_id(), Outcome::Deny);
-        audit
-            .append(deny)
-            .map_err(|_| "the audit row was not written".to_string())?;
-        return Err("the profile is already saved".to_string());
+    let mut store = match ProfileStore::open(&owner_dir.join("profiles")) {
+        Ok(store) => store,
+        Err(_) => {
+            let deny = AuditRow::profile_import(imported.profile.owner_id(), Outcome::Deny);
+            audit
+                .append(deny)
+                .map_err(|_| "the audit row was not written".to_string())?;
+            return Err("the profile store did not open".to_string());
+        }
+    };
+    match store.latest(imported.profile.id()) {
+        Ok(_) => {
+            let deny = AuditRow::profile_import(imported.profile.owner_id(), Outcome::Deny);
+            audit
+                .append(deny)
+                .map_err(|_| "the audit row was not written".to_string())?;
+            return Err("the profile is already saved".to_string());
+        }
+        Err(StoreError::UnknownProfile) => {}
+        Err(_) => {
+            let deny = AuditRow::profile_import(imported.profile.owner_id(), Outcome::Deny);
+            audit
+                .append(deny)
+                .map_err(|_| "the audit row was not written".to_string())?;
+            return Err("the profile was not read".to_string());
+        }
     }
     if store.save(&imported.profile, None, None).is_err() {
         let deny = AuditRow::profile_import(imported.profile.owner_id(), Outcome::Deny);
@@ -1861,6 +1879,60 @@ mod tests {
         assert!(!audit.contains("note-secret-xyz"));
         let _ = std::fs::remove_dir_all(&source);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn export_accepts_a_page_saved_id() {
+        let root = private_dir("meldi-home-id");
+        save_profile(&root, "Home", "Home", "ollama", "llama3", None, "").expect("save");
+        let bundle = export_saved_profile(&root, "Home").expect("export");
+        assert!(bundle.contains("\"profile_id\":\"Home\""));
+        let again = private_dir("meldi-home-import");
+        import_saved_profile(&again, &bundle).expect("import");
+        assert!(list_profiles(&again)
+            .expect("list")
+            .contains("\"id\":\"Home\""));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&again);
+    }
+
+    #[test]
+    fn import_refuses_a_broken_existing_profile() {
+        let root = private_dir("meldi-broken");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        let bundle = export_saved_profile(&root, "home").expect("export");
+        let version = root
+            .join("profiles")
+            .join("home")
+            .join("versions")
+            .join("1");
+        std::fs::remove_file(version.join("version.json")).expect("meta");
+        let before =
+            std::fs::read(root.join("profiles").join("home").join("profile.json")).expect("head");
+        let err = import_saved_profile(&root, &bundle).expect_err("broken");
+        assert_eq!(err, "the profile was not read");
+        let after =
+            std::fs::read(root.join("profiles").join("home").join("profile.json")).expect("head");
+        assert_eq!(before, after);
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert!(audit.contains("\"outcome\":\"deny\""));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn import_audits_a_store_open_failure() {
+        let root = private_dir("meldi-store-file");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        let bundle = export_saved_profile(&root, "home").expect("export");
+        let again = private_dir("meldi-store-target");
+        std::fs::write(again.join("profiles"), "not-a-dir").expect("file");
+        let err = import_saved_profile(&again, &bundle).expect_err("store");
+        assert_eq!(err, "the profile store did not open");
+        let audit = std::fs::read_to_string(again.join("audit.jsonl")).expect("audit");
+        assert!(audit.contains("\"outcome\":\"deny\""));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&again);
     }
 
     #[test]

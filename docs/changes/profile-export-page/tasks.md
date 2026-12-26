@@ -8,3 +8,6 @@
 - [x] 6. Refuse a bundle with a pin or a secret name and save nothing.
 - [x] 7. Run an imported profile through pause and approval.
 - [x] 8. Send `bundle` to `import_profile` in the IPC test.
+- [x] 9. Refuse a lookup error that is not a missing profile.
+- [x] 10. Write a Deny row when the profile store cannot open.
+- [x] 11. Export and import a page-saved id such as `Home`.

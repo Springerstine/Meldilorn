@@ -43,6 +43,30 @@ WHEN an imported profile has a model and `read_note`, THE SYSTEM SHALL run, paus
 - WHEN the owner imports a profile, runs it, and approves `read_note`
 - THEN the loop finishes
 
+### Requirement: Page-saved id
+WHEN a saved profile id is one path segment, THE SYSTEM SHALL export and import that profile.
+
+#### Scenario: Home
+- WHEN the owner saves the id `Home` and exports it
+- THEN the export contains `Home`
+- AND a later import saves that id
+
+### Requirement: Broken profile lookup
+WHEN an existing profile cannot be read, THE SYSTEM SHALL refuse the import and SHALL leave the stored profile unchanged.
+
+#### Scenario: Missing version metadata
+- WHEN `version.json` is missing and the owner imports that id
+- THEN the error is `the profile was not read`
+- AND the stored profile bytes stay the same
+
+### Requirement: Store open failure
+WHEN the profile store cannot open during import, THE SYSTEM SHALL write a Deny audit row.
+
+#### Scenario: Profiles path is a file
+- WHEN `profiles` is a file
+- THEN the error is `the profile store did not open`
+- AND the audit holds a Deny row
+
 ### Requirement: Existing profile
 WHEN the imported profile id already exists, THE SYSTEM SHALL refuse the import and SHALL leave the stored profile unchanged.
 

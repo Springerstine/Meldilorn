@@ -170,7 +170,7 @@ pub fn import_profile(
     if crate::share::valid_owner_id(owner).is_err() {
         return Err(BundleError::BadName);
     }
-    if !valid_profile_id(profile_id) || parse_scope_name(profile_id).is_err() {
+    if !valid_profile_id(profile_id) {
         return Err(BundleError::BadPath);
     }
     if sharing_text_ok(name).is_err() || name.is_empty() {
@@ -280,7 +280,7 @@ fn read_bundle_model(value: &JsonValue) -> Result<ModelRef, BundleError> {
 }
 
 fn checked_profile(profile: &Profile) -> Result<(), BundleError> {
-    if !valid_profile_id(profile.id()) || parse_scope_name(profile.id()).is_err() {
+    if !valid_profile_id(profile.id()) {
         return Err(BundleError::BadPath);
     }
     if sharing_text_ok(profile.name()).is_err() {

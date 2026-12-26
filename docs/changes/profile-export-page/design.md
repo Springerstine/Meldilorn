@@ -4,6 +4,8 @@ The core owns export and import. The shell loads the saved profile and calls tho
 
 `export_profile` returns the strict JSON text. The shell writes the local 128-bit owner id into that text, because a saved shell profile still carries `local-owner` and the core export refuses that name. `import_profile` checks the text, rewrites the owner id, and saves the profile. If that profile id already exists, the shell refuses with `the profile is already saved`. The stored profile stays unchanged. A failed save writes a Deny `profile-import` row.
 
+A profile id follows the store rule: one path segment. The bundle accepts that same rule, so a page-saved id such as `Home` can export and import. A lookup error other than a missing profile refuses the import and leaves the stored bytes unchanged. A store-open failure writes a Deny `profile-import` row.
+
 The shell cannot store module pins or secret names yet. If either list is not empty, the shell refuses with `the profile carries pins or secret names`, writes a Deny `profile-import` row, and saves nothing. The page says `This profile carries pins or secret names.`
 
 An imported profile carries the 128-bit owner id. A profile saved on the page carries `local-owner`. Run, pause, and approve use the owner id from the saved profile. The difference changes the owner label in the audit rows. It does not block the run.
