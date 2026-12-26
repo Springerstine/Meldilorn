@@ -1,10 +1,12 @@
 {
   "identifier": "default",
-  "description": "The main window may call app_version, list_profiles, save_profile, run_profile, resume_profile, and deny_profile. No other command.",
+  "description": "The main window may call app_version, list_profiles, list_templates, start_from_template, save_profile, run_profile, resume_profile, and deny_profile. No other command.",
   "windows": ["main"],
   "permissions": [
     "allow-app-version",
     "allow-list-profiles",
+    "allow-list-templates",
+    "allow-start-from-template",
     "allow-save-profile",
     "allow-run-profile",
     "allow-resume-profile",

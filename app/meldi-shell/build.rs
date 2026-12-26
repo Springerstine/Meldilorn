@@ -9,6 +9,8 @@ fn main() {
         let manifest = tauri_build::AppManifest::new().commands(&[
             "app_version",
             "list_profiles",
+            "list_templates",
+            "start_from_template",
             "save_profile",
             "run_profile",
             "resume_profile",

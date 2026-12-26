@@ -90,6 +90,50 @@ pub fn labels_from_profile_list(json: &str) -> Vec<String> {
         .collect()
 }
 
+#[derive(Clone)]
+pub struct ListedStarter {
+    pub id: String,
+    pub name: String,
+    pub help: String,
+}
+
+/// Read the starter list the shell returns. A bad list is empty.
+pub fn starters_from_list(json: &str) -> Vec<ListedStarter> {
+    let mut rows = Vec::new();
+    let mut rest = json;
+    while let Some(start) = rest.find("{\"id\":\"") {
+        rest = &rest[start + 7..];
+        let Some(id_end) = rest.find('"') else {
+            return Vec::new();
+        };
+        let id = rest[..id_end].to_string();
+        rest = &rest[id_end..];
+        let Some(name_at) = rest.find("\"name\":\"") else {
+            return Vec::new();
+        };
+        rest = &rest[name_at + 8..];
+        let Some(name_end) = rest.find('"') else {
+            return Vec::new();
+        };
+        let name = rest[..name_end].to_string();
+        rest = &rest[name_end..];
+        let Some(help_at) = rest.find("\"help\":\"") else {
+            return Vec::new();
+        };
+        rest = &rest[help_at + 8..];
+        let Some(help_end) = rest.find('"') else {
+            return Vec::new();
+        };
+        let help = rest[..help_end].to_string();
+        rest = &rest[help_end..];
+        if id.is_empty() || name.is_empty() || !help.ends_with('.') {
+            return Vec::new();
+        }
+        rows.push(ListedStarter { id, name, help });
+    }
+    rows
+}
+
 /// Rows for the page. A length mismatch drops the list.
 pub fn rows_from_list(json: &str) -> Vec<ListedProfile> {
     let rows = listed_profiles(json);
@@ -103,10 +147,21 @@ pub fn rows_from_list(json: &str) -> Vec<ListedProfile> {
 mod tests {
     use super::{
         depth_after_save_or_switch, depth_for_selected_row, depth_text, display_run_error,
-        labels_from_profile_list, listed_profiles, parse_loop_field, rows_from_list, status_label,
-        LOOP_DEPTH_UNSUPPORTED,
+        labels_from_profile_list, listed_profiles, parse_loop_field, rows_from_list,
+        starters_from_list, status_label, LOOP_DEPTH_UNSUPPORTED,
     };
     use meldi_core::{decode_run_view, encode_run_view, LoopDepth};
+
+    #[test]
+    fn the_starter_list_keeps_the_three_names() {
+        let json = r#"[{"id":"software-development","name":"Software development","help":"This profile starts a software task on this computer."},{"id":"research","name":"Research","help":"This profile starts a research task on this computer."},{"id":"cad-simulation","name":"CAD and simulation","help":"This profile starts a design task on this computer."}]"#;
+        let rows = starters_from_list(json);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1].id, "research");
+        assert_eq!(rows[1].name, "Research");
+        assert!(rows[1].help.ends_with('.'));
+        assert!(starters_from_list("[]").is_empty());
+    }
 
     #[test]
     fn the_field_accepts_only_one_through_eight() {

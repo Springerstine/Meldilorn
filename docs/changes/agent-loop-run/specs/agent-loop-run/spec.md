@@ -87,7 +87,7 @@ WHEN a new profile run starts, THE SYSTEM SHALL clear any held pause.
 - THEN approve finds no waiting tool
 
 ### Requirement: Setup error
-WHEN resume cannot open the endpoint, the profile, or the client, THE SYSTEM SHALL keep the held pause.
+WHEN resume cannot open the endpoint, the profile, the client, or the audit file, THE SYSTEM SHALL keep the held pause.
 
 #### Scenario: Bad endpoint
 - WHEN resume uses a port that is not allowed

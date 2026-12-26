@@ -23,6 +23,18 @@ pub async fn list_profiles() -> Result<JsValue, JsValue> {
     invoke("list_profiles").await
 }
 
+pub async fn list_templates() -> Result<JsValue, JsValue> {
+    invoke("list_templates").await
+}
+
+pub async fn start_from_template(template_id: &str) -> Result<JsValue, JsValue> {
+    invoke_args(
+        "start_from_template",
+        object(&[("templateId", template_id)])?,
+    )
+    .await
+}
+
 pub async fn save_profile(
     id: &str,
     name: &str,
@@ -37,8 +49,8 @@ pub async fn save_profile(
             ("id", id),
             ("name", name),
             ("kind", kind),
-            ("model_name", model_name),
-            ("loop_depth", loop_depth),
+            ("modelName", model_name),
+            ("loopDepth", loop_depth),
             ("tools", tools),
         ])?,
     )
