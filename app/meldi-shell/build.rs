@@ -17,6 +17,7 @@ fn main() {
             "deny_profile",
             "export_profile",
             "import_profile",
+            "pin_module",
         ]);
         let attrs = tauri_build::Attributes::new().app_manifest(manifest);
         if let Err(error) = tauri_build::try_build(attrs) {

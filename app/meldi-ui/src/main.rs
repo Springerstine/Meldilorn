@@ -79,8 +79,8 @@ fn mount() {
 #[leptos::prelude::component]
 fn App() -> impl leptos::prelude::IntoView {
     use bind::{
-        app_version, deny_profile, export_profile, import_profile, resume_profile, run_profile,
-        save_profile,
+        app_version, deny_profile, export_profile, import_profile, pin_module, resume_profile,
+        run_profile, save_profile,
     };
     use leptos::prelude::*;
     use wasm_bindgen_futures::spawn_local;
@@ -106,6 +106,8 @@ fn App() -> impl leptos::prelude::IntoView {
     let (pause_input, set_pause_input) = signal(String::new());
     let (export_text, set_export_text) = signal(String::new());
     let (import_text, set_import_text) = signal(String::new());
+    let (module_id, set_module_id) = signal(String::new());
+    let (module_version, set_module_version) = signal(String::new());
     let (starters, set_starters) = signal(Vec::<loop_field::ListedStarter>::new());
     spawn_local(async move {
         let text = match app_version().await {
@@ -232,8 +234,13 @@ fn App() -> impl leptos::prelude::IntoView {
                                 set_loop_depth.set(loop_field::depth_after_save_or_switch());
                                 set_saved.set(load_saved().await);
                             }
-                            Err(_) => {
-                                set_run_error.set(String::from("The profile was not saved."));
+                            Err(err) => {
+                                let raw = err.as_string().unwrap_or_default();
+                                if raw.contains("the profile id is not allowed") {
+                                    set_run_error.set(String::from("The profile id is not allowed."));
+                                } else {
+                                    set_run_error.set(String::from("The profile was not saved."));
+                                }
                             }
                         }
                     });
@@ -266,9 +273,9 @@ fn App() -> impl leptos::prelude::IntoView {
                                 let raw = err.as_string().unwrap_or_default();
                                 if raw.contains("the profile is already saved") {
                                     set_run_error.set(String::from("The profile is already saved."));
-                                } else if raw.contains("the profile carries pins or secret names") {
+                                } else if raw.contains("the profile carries secret names") {
                                     set_run_error.set(String::from(
-                                        "This profile carries pins or secret names.",
+                                        "This profile carries secret names.",
                                     ));
                                 } else {
                                     set_run_error.set(String::from("The profile was not imported."));
@@ -277,6 +284,21 @@ fn App() -> impl leptos::prelude::IntoView {
                         }
                     });
                 }>"Import"</button>
+                <label for="module-id">"Module id"</label>
+                <input id="module-id" type="text" on:input=move |ev| set_module_id.set(event_target_value(&ev))/>
+                <label for="module-version">"Module version"</label>
+                <input id="module-version" type="text" on:input=move |ev| set_module_version.set(event_target_value(&ev))/>
+                <button id="pin-module" on:click=move |_| {
+                    let id = profile_name.get();
+                    let module = module_id.get();
+                    let version = module_version.get();
+                    spawn_local(async move {
+                        match pin_module(&id, &module, &version).await {
+                            Ok(_) => set_run_error.set(String::new()),
+                            Err(_) => set_run_error.set(String::from("The module was not pinned.")),
+                        }
+                    });
+                }>"Pin"</button>
                 <label for="prompt">"Prompt"</label>
                 <input id="prompt" type="text" on:input=move |ev| set_prompt.set(event_target_value(&ev))/>
                 <button id="run-profile" on:click=move |_| {
@@ -494,6 +516,8 @@ mod tests {
             "kind",
             "tools",
             "bundle",
+            "moduleId",
+            "version",
         ] {
             assert!(bind.contains(&format!("\"{key}\"")), "{key}");
         }
@@ -518,7 +542,9 @@ mod tests {
         assert!(source.contains("start_from_template"));
         assert!(source.contains("export_profile"));
         assert!(source.contains("import_profile"));
+        assert!(source.contains("pin_module"));
         assert!(source.contains("\"bundle\""));
+        assert!(source.contains("\"moduleId\""));
         assert!(source.contains("save_profile"));
         assert!(source.contains("\"modelName\""));
         assert!(source.contains("\"loopDepth\""));

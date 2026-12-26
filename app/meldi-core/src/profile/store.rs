@@ -11,8 +11,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::bundle::{decode_lock_pins, encode_lock_pins, ModulePin};
 use super::codec::ProfileCodec;
-use super::{valid_profile_id, Profile, SaveChoice, StoreError};
+use super::{saved_profile_id_ok, valid_profile_id, Profile, SaveChoice, StoreError};
 
 /// The store holds a host path. This type does not implement `Debug`.
 ///
@@ -43,6 +44,26 @@ impl ProfileStore {
         note: Option<&str>,
         choice: Option<SaveChoice<'_>>,
     ) -> Result<Version, StoreError> {
+        let pins = self.pins_or_empty(profile.id())?;
+        self.save_with_pins(profile, &pins, note, choice)
+    }
+
+    pub fn pins(&self, id: &str) -> Result<Vec<ModulePin>, StoreError> {
+        let latest = self.latest_id(id)?;
+        let (_, lock_bytes) = self.version_files(id, latest)?;
+        decode_lock_pins(&lock_bytes).map_err(|_| StoreError::Codec)
+    }
+
+    pub fn save_with_pins(
+        &mut self,
+        profile: &Profile,
+        pins: &[ModulePin],
+        note: Option<&str>,
+        choice: Option<SaveChoice<'_>>,
+    ) -> Result<Version, StoreError> {
+        if !saved_profile_id_ok(profile.id()) {
+            return Err(StoreError::BadId);
+        }
         if self.outside_edit(profile.id())? {
             return self.resolve_outside_edit(profile, note, choice);
         }
@@ -50,8 +71,20 @@ impl ProfileStore {
             .codec
             .encode_profile(profile)
             .map_err(|_| StoreError::Codec)?;
-        let lock = self.codec.encode_lock();
+        let lock = if pins.is_empty() {
+            self.codec.encode_lock()
+        } else {
+            encode_lock_pins(pins)
+        };
         self.commit_bytes(profile.id(), &bytes, &lock, note)
+    }
+
+    fn pins_or_empty(&self, id: &str) -> Result<Vec<ModulePin>, StoreError> {
+        match self.pins(id) {
+            Ok(pins) => Ok(pins),
+            Err(StoreError::UnknownProfile) => Ok(Vec::new()),
+            Err(err) => Err(err),
+        }
     }
 
     pub fn diff(&self, id: &str, from: u64, to: u64) -> Result<PlainDiff, StoreError> {
@@ -158,11 +191,19 @@ impl ProfileStore {
         match choice {
             None => Err(StoreError::OutsideEdit),
             Some(SaveChoice::KeepMine) => {
+                if !saved_profile_id_ok(profile.id()) {
+                    return Err(StoreError::BadId);
+                }
                 let bytes = self
                     .codec
                     .encode_profile(profile)
                     .map_err(|_| StoreError::Codec)?;
-                let lock = self.codec.encode_lock();
+                let pins = self.pins_or_empty(profile.id())?;
+                let lock = if pins.is_empty() {
+                    self.codec.encode_lock()
+                } else {
+                    encode_lock_pins(&pins)
+                };
                 self.commit_bytes(profile.id(), &bytes, &lock, note)
             }
             Some(SaveChoice::KeepTheirs) => {
@@ -191,7 +232,7 @@ impl ProfileStore {
         id: &str,
         note: Option<&str>,
     ) -> Result<Version, StoreError> {
-        if !valid_profile_id(id) || id == profile.id() {
+        if !saved_profile_id_ok(id) || id == profile.id() {
             return Err(if id == profile.id() {
                 StoreError::SameId
             } else {
@@ -214,7 +255,12 @@ impl ProfileStore {
             .codec
             .encode_profile(&stored)
             .map_err(|_| StoreError::Codec)?;
-        let lock = self.codec.encode_lock();
+        let pins = self.pins_or_empty(profile.id())?;
+        let lock = if pins.is_empty() {
+            self.codec.encode_lock()
+        } else {
+            encode_lock_pins(&pins)
+        };
         self.commit_bytes(id, &bytes, &lock, note)
     }
 

@@ -15,7 +15,8 @@ use std::path::{Component, Path};
 use crate::model::{LoopDepth, ModelRef};
 
 pub use bundle::{
-    check_pin, export_profile, import_profile, pin_module, BundleError, ImportedProfile, ModulePin,
+    check_imported_profile, check_pin, export_profile, import_profile, pin_module, BundleError,
+    ImportedProfile, ModulePin,
 };
 pub use store::{PlainDiff, ProfileStore, Version};
 pub use templates::{instantiate, starter_templates, StarterTemplate};
@@ -378,6 +379,17 @@ pub(crate) fn valid_profile_id(id: &str) -> bool {
         (Some(Component::Normal(part)), None) => part == id,
         _ => false,
     }
+}
+
+/// Save and bundle ids share this check. The read path still uses `valid_profile_id`.
+pub fn saved_profile_id_ok(id: &str) -> bool {
+    if !valid_profile_id(id) || id.len() > 64 || id.starts_with('.') {
+        return false;
+    }
+    if id.contains('/') || id.contains('\\') || id.contains(':') {
+        return false;
+    }
+    crate::share::sharing_text_ok(id).is_ok()
 }
 
 #[cfg(test)]

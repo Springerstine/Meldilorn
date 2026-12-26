@@ -5,7 +5,7 @@
 
 use super::codec::{decode, encode, JsonValue};
 use super::sha384::sha384_hex;
-use super::{valid_profile_id, Profile};
+use super::{saved_profile_id_ok, Profile};
 use crate::model::ModelRef;
 use crate::safety::{AuditPort, AuditRow, Outcome};
 use crate::share::{owner_id_from_bytes, parse_scope_name, sharing_text_ok};
@@ -136,13 +136,12 @@ pub struct ImportedProfile {
     pub secret_names: Vec<String>,
 }
 
-/// Import a profile. The owner id becomes the local 128-bit owner id.
-/// One audit row is written after the checks pass.
-pub fn import_profile(
+/// Check a profile bundle. The owner id becomes the local 128-bit owner id.
+/// This function writes no audit row.
+pub fn check_imported_profile(
     bytes: &[u8],
     local_owner: &[u8; 16],
     secret_values: &[&str],
-    audit: &mut dyn AuditPort,
 ) -> Result<ImportedProfile, BundleError> {
     if bytes.len() > PAYLOAD_CAP {
         return Err(BundleError::TooLarge);
@@ -170,7 +169,7 @@ pub fn import_profile(
     if crate::share::valid_owner_id(owner).is_err() {
         return Err(BundleError::BadName);
     }
-    if !bundle_profile_id_ok(profile_id) {
+    if !saved_profile_id_ok(profile_id) {
         return Err(BundleError::BadPath);
     }
     if sharing_text_ok(name).is_err() || name.is_empty() {
@@ -195,13 +194,25 @@ pub fn import_profile(
     let local = owner_id_from_bytes(local_owner);
     let profile = Profile::new_with_model(profile_id, &local, name, tools, model)
         .map_err(|_| BundleError::BadName)?;
-    let row = AuditRow::profile_import(&local, Outcome::Allow);
-    audit.append(row).map_err(|_| BundleError::AuditFailed)?;
     Ok(ImportedProfile {
         profile,
         modules,
         secret_names,
     })
+}
+
+/// Import a profile. The owner id becomes the local 128-bit owner id.
+/// One audit row is written after the checks pass.
+pub fn import_profile(
+    bytes: &[u8],
+    local_owner: &[u8; 16],
+    secret_values: &[&str],
+    audit: &mut dyn AuditPort,
+) -> Result<ImportedProfile, BundleError> {
+    let imported = check_imported_profile(bytes, local_owner, secret_values)?;
+    let row = AuditRow::profile_import(imported.profile.owner_id(), Outcome::Allow);
+    audit.append(row).map_err(|_| BundleError::AuditFailed)?;
+    Ok(imported)
 }
 
 fn bundle_value(profile: &Profile, pins: &[ModulePin], secret_names: &[&str]) -> JsonValue {
@@ -279,20 +290,8 @@ fn read_bundle_model(value: &JsonValue) -> Result<ModelRef, BundleError> {
     }
 }
 
-/// Bundle ids stay one path segment. The store rule is wider.
-/// `sharing_text_ok` refuses control, bidi, and format characters, including zero-width marks.
-fn bundle_profile_id_ok(id: &str) -> bool {
-    if !valid_profile_id(id) || id.len() > 64 || id.starts_with('.') {
-        return false;
-    }
-    if id.contains('/') || id.contains('\\') || id.contains(':') {
-        return false;
-    }
-    sharing_text_ok(id).is_ok()
-}
-
 fn checked_profile(profile: &Profile) -> Result<(), BundleError> {
-    if !bundle_profile_id_ok(profile.id()) {
+    if !saved_profile_id_ok(profile.id()) {
         return Err(BundleError::BadPath);
     }
     if sharing_text_ok(profile.name()).is_err() {
@@ -410,6 +409,40 @@ fn string_list(value: &JsonValue) -> Result<Vec<String>, BundleError> {
         out.push(item.string().map_err(|_| BundleError::Codec)?.to_string());
     }
     Ok(out)
+}
+
+/// Empty lock `{}` means no pins. A pin lock is `{"pins":[...]}`.
+pub(crate) fn encode_lock_pins(pins: &[ModulePin]) -> Vec<u8> {
+    if pins.is_empty() {
+        return encode(&JsonValue::Object(Vec::new()));
+    }
+    let items = pins
+        .iter()
+        .map(|pin| {
+            JsonValue::Object(vec![
+                ("digest".to_string(), JsonValue::String(pin.digest.clone())),
+                ("id".to_string(), JsonValue::String(pin.id.clone())),
+                (
+                    "version".to_string(),
+                    JsonValue::String(pin.version.clone()),
+                ),
+            ])
+        })
+        .collect();
+    encode(&JsonValue::Object(vec![(
+        "pins".to_string(),
+        JsonValue::Array(items),
+    )]))
+}
+
+pub(crate) fn decode_lock_pins(bytes: &[u8]) -> Result<Vec<ModulePin>, BundleError> {
+    let value = decode(bytes).map_err(|_| BundleError::Codec)?;
+    let fields = value.object().map_err(|_| BundleError::Codec)?;
+    if fields.is_empty() {
+        return Ok(Vec::new());
+    }
+    super::codec::exact_keys(fields, &["pins"]).map_err(|_| BundleError::Codec)?;
+    pin_list(required(fields, "pins")?)
 }
 
 fn pin_list(value: &JsonValue) -> Result<Vec<ModulePin>, BundleError> {

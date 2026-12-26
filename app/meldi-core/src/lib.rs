@@ -62,10 +62,11 @@ pub use model::{
     LocalTarget, LoopDepth, LoopDepthStatus, ModelRef,
 };
 pub use profile::{
-    chat_stream_chunk, check_pin, export_profile, import_profile, instantiate,
-    llama_assistant_text, pin_module, profile_list_rows, save_conflict_labels, starter_templates,
-    BundleError, ChatChunk, CountField, ImportedProfile, ModulePin, PlainDiff, Profile,
-    ProfileListRow, ProfileStore, SaveChoice, StarterTemplate, StoreError, Version,
+    chat_stream_chunk, check_imported_profile, check_pin, export_profile, import_profile,
+    instantiate, llama_assistant_text, pin_module, profile_list_rows, save_conflict_labels,
+    saved_profile_id_ok, starter_templates, BundleError, ChatChunk, CountField, ImportedProfile,
+    ModulePin, PlainDiff, Profile, ProfileListRow, ProfileStore, SaveChoice, StarterTemplate,
+    StoreError, Version,
 };
 pub use safety::{
     AuditError, AuditPort, AuditRow, Decision, LoopDepthAudit, ModelRunNote, Outcome, PolicyPort,

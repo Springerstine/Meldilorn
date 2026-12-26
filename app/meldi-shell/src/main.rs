@@ -148,6 +148,17 @@ fn import_profile(state: tauri::State<'_, demo::Demo>, bundle: String) -> Result
 }
 
 #[cfg(feature = "shell")]
+#[tauri::command]
+fn pin_module(
+    state: tauri::State<'_, demo::Demo>,
+    id: String,
+    module_id: String,
+    version: String,
+) -> Result<(), String> {
+    demo::pin_saved_module(state.owner_dir(), &id, &module_id, &version)
+}
+
+#[cfg(feature = "shell")]
 fn run_shell() {
     use tauri::Manager;
 
@@ -177,7 +188,8 @@ fn run_shell() {
             resume_profile,
             deny_profile,
             export_profile,
-            import_profile
+            import_profile,
+            pin_module
         ])
         .build(tauri::generate_context!())
         .expect("meldi-shell failed");
@@ -351,7 +363,7 @@ mod tests {
 mod runtime {
     use super::{
         app_version, deny_profile, export_profile, import_profile, list_profiles, list_templates,
-        run_profile, save_profile, start_from_template,
+        pin_module, run_profile, save_profile, start_from_template,
     };
     use std::time::{Duration, Instant};
     use tauri::Manager;
@@ -426,7 +438,8 @@ mod runtime {
                 run_profile,
                 deny_profile,
                 export_profile,
-                import_profile
+                import_profile,
+                pin_module
             ])
             .build(tauri::generate_context!())
             .expect("mock app");
@@ -511,6 +524,22 @@ mod runtime {
             ),
         );
         imported.expect("bundle is the page key");
+        let pin_root = root.join("modules");
+        std::fs::create_dir_all(&pin_root).expect("modules");
+        std::fs::write(pin_root.join("search"), b"bytes").expect("module");
+        let pinned = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "pin_module",
+                url.clone(),
+                serde_json::json!({
+                    "id": "research",
+                    "moduleId": "search",
+                    "version": "1"
+                }),
+            ),
+        );
+        pinned.expect("moduleId is the page key");
         let listed = crate::demo::list_profiles(&import_root).expect("list");
         assert!(listed.contains("\"id\":\"research\""));
         let _ = std::fs::remove_dir_all(&import_root);

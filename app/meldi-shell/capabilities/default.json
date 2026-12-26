@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "The main window may call app_version, list_profiles, list_templates, start_from_template, save_profile, run_profile, resume_profile, deny_profile, export_profile, and import_profile. No other command.",
+  "description": "The main window may call app_version, list_profiles, list_templates, start_from_template, save_profile, run_profile, resume_profile, deny_profile, export_profile, import_profile, and pin_module. No other command.",
   "windows": ["main"],
   "permissions": [
     "allow-app-version",
@@ -12,6 +12,7 @@
     "allow-resume-profile",
     "allow-deny-profile",
     "allow-export-profile",
-    "allow-import-profile"
+    "allow-import-profile",
+    "allow-pin-module"
   ]
 }
