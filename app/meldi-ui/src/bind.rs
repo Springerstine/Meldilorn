@@ -29,6 +29,7 @@ pub async fn save_profile(
     kind: &str,
     model_name: &str,
     loop_depth: &str,
+    tools: &str,
 ) -> Result<JsValue, JsValue> {
     invoke_args(
         "save_profile",
@@ -38,9 +39,18 @@ pub async fn save_profile(
             ("kind", kind),
             ("model_name", model_name),
             ("loop_depth", loop_depth),
+            ("tools", tools),
         ])?,
     )
     .await
+}
+
+pub async fn resume_profile(id: &str) -> Result<JsValue, JsValue> {
+    invoke_args("resume_profile", object(&[("id", id)])?).await
+}
+
+pub async fn deny_profile(id: &str) -> Result<JsValue, JsValue> {
+    invoke_args("deny_profile", object(&[("id", id)])?).await
 }
 
 pub async fn run_profile(id: &str, prompt: &str) -> Result<JsValue, JsValue> {

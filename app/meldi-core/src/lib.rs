@@ -18,6 +18,7 @@
 
 #![forbid(unsafe_code)]
 
+mod agent_loop;
 mod bench;
 mod container;
 mod contract;
@@ -40,6 +41,11 @@ mod ui;
 mod workflow;
 
 // Domain types stay public with the default build. The checks stay in `testkit`.
+pub use agent_loop::{
+    decode_pause_view, encode_pause_view, note_name_ok, resume_tool_loop, run_tool_loop,
+    start_loop, tool_input_ok, AskDeclared, LoopCall, LoopError, LoopResult, PauseToken, ToolDeny,
+    ToolHost, DEFAULT_PROFILE_TOOLS, LIST_NOTES_CAP, LOOP_BUDGET, NOTE_NAME_MAX, TOOL_OUTPUT_CAP,
+};
 pub use bench::{
     llama_completion_envelope, parse_peak_working_set, passing_answer, peak_rss_from_status,
     peak_rss_in_gate, read_peak_rss_file, record_with_rss, run_bench, run_timed, tool_suite,

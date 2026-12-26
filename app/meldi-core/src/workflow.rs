@@ -37,6 +37,7 @@ pub struct WorkflowGraph {
     current: Option<String>,
     paused: bool,
     stopped: bool,
+    pause_key: u64,
 }
 
 /// Why a workflow call failed. The text is fixed.
@@ -82,7 +83,16 @@ impl WorkflowGraph {
             current: None,
             paused: false,
             stopped: false,
+            pause_key: 0,
         }
+    }
+
+    pub(crate) fn set_pause_key(&mut self, key: u64) {
+        self.pause_key = key;
+    }
+
+    pub(crate) fn pause_key(&self) -> u64 {
+        self.pause_key
     }
 
     pub(crate) fn add_step(&mut self, id: &str) -> Result<(), WorkflowDeny> {

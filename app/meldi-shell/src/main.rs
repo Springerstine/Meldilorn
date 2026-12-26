@@ -73,9 +73,18 @@ fn save_profile(
     kind: String,
     model_name: String,
     loop_depth: String,
+    tools: String,
 ) -> Result<(), String> {
     let depth = meldi_core::LoopDepth::parse_field(&loop_depth).map_err(|err| err.to_string())?;
-    demo::save_profile(state.owner_dir(), &id, &name, &kind, &model_name, depth)
+    demo::save_profile(
+        state.owner_dir(),
+        &id,
+        &name,
+        &kind,
+        &model_name,
+        depth,
+        &tools,
+    )
 }
 
 #[cfg(feature = "shell")]
@@ -86,10 +95,29 @@ fn run_profile(
     prompt: String,
 ) -> Result<String, String> {
     let run = demo::run_profile(state.owner_dir(), &id, &prompt)?;
-    Ok(meldi_core::encode_run_view(
-        &run.text,
-        run.loop_status.as_str(),
-    ))
+    Ok(run_view(&run))
+}
+
+#[cfg(feature = "shell")]
+fn run_view(run: &demo::ProfileRun) -> String {
+    if let (Some(tool), Some(input)) = (&run.pause_tool, &run.pause_input) {
+        meldi_core::encode_pause_view(tool, input)
+    } else {
+        meldi_core::encode_run_view(&run.text, run.loop_status.as_str())
+    }
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn resume_profile(state: tauri::State<'_, demo::Demo>, id: String) -> Result<String, String> {
+    let run = demo::resume_profile(state.owner_dir(), &id)?;
+    Ok(run_view(&run))
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn deny_profile(state: tauri::State<'_, demo::Demo>, id: String) -> Result<(), String> {
+    demo::deny_profile(state.owner_dir(), &id)
 }
 
 #[cfg(feature = "shell")]
@@ -116,7 +144,9 @@ fn run_shell() {
             app_version,
             list_profiles,
             save_profile,
-            run_profile
+            run_profile,
+            resume_profile,
+            deny_profile
         ])
         .build(tauri::generate_context!())
         .expect("meldi-shell failed");
@@ -186,6 +216,8 @@ mod tests {
             "allow-list-profiles",
             "allow-save-profile",
             "allow-run-profile",
+            "allow-resume-profile",
+            "allow-deny-profile",
         ] {
             assert!(caps.contains(name), "{name}");
         }
@@ -193,6 +225,8 @@ mod tests {
         assert!(build.contains("\"list_profiles\""));
         assert!(build.contains("\"save_profile\""));
         assert!(build.contains("\"run_profile\""));
+        assert!(build.contains("\"resume_profile\""));
+        assert!(build.contains("\"deny_profile\""));
         assert!(!build.contains('*'));
         assert!(!build.contains("not_allowed"));
         assert!(!caps.contains("core:default"));
@@ -212,6 +246,8 @@ mod tests {
         assert!(body.contains("list_profiles"));
         assert!(body.contains("save_profile"));
         assert!(body.contains("run_profile"));
+        assert!(body.contains("resume_profile"));
+        assert!(body.contains("deny_profile"));
         assert!(!body.contains("not_allowed"));
         let cargo = include_str!("../Cargo.toml");
         let shell = cargo

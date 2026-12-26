@@ -81,3 +81,19 @@ Language default is Rust (ADR-0003, ACCEPTED 2026-11-29). When the Cargo workspa
 
 ## 7. Owners
 Dev Architect, Dev AI Harness, Dev Data, Dev Networking, Dev Security, Dev Design. See `docs/README.md` section 3.
+
+## 8. BranchLore
+Use `repomem` before a broad file read. Keep the state directory outside this repo. Mode `0700`.
+
+```sh
+repomem index --root . --state-dir /tmp/meldilorn-branchlore
+repomem status --root . --state-dir /tmp/meldilorn-branchlore --excluded
+repomem context --compact --grouped --root . --state-dir /tmp/meldilorn-branchlore --task "your task" --budget-bytes 8192 --json
+repomem explore --root . --state-dir /tmp/meldilorn-branchlore --task "your task" --budget-bytes 8192 --json
+repomem expand --root . --state-dir /tmp/meldilorn-branchlore --handle HANDLE --budget-bytes 8192 --json
+```
+
+`context --compact --grouped` finds matching lines. `context --grouped` without `--compact` returns `invalid_arguments`. `explore` returns a next step. `expand` rereads one handle. A search miss does not prove a file is absent. Read the file when the packet omits it.
+
+A lexical build is enough. It needs a C++20 compiler, CMake, SQLite with FTS5, Boost 1.78 or later, OpenSSL 3, and libgit2 1.9. Tree-sitter 0.25 or later is optional. llama.cpp is optional. Do not write the index into this repo.
+

@@ -71,7 +71,7 @@ fn mount() {
 #[cfg(target_arch = "wasm32")]
 #[leptos::prelude::component]
 fn App() -> impl leptos::prelude::IntoView {
-    use bind::{app_version, run_profile, save_profile};
+    use bind::{app_version, deny_profile, resume_profile, run_profile, save_profile};
     use leptos::prelude::*;
     use wasm_bindgen_futures::spawn_local;
 
@@ -92,6 +92,8 @@ fn App() -> impl leptos::prelude::IntoView {
     let (answer, set_answer) = signal(String::new());
     let (loop_status, set_loop_status) = signal(String::new());
     let (run_error, set_run_error) = signal(String::new());
+    let (pause_tool, set_pause_tool) = signal(String::new());
+    let (pause_input, set_pause_input) = signal(String::new());
     spawn_local(async move {
         let text = match app_version().await {
             Ok(value) => value.as_string().unwrap_or_default(),
@@ -104,7 +106,7 @@ fn App() -> impl leptos::prelude::IntoView {
     });
     let name = screen.values.name.clone();
     let model = screen.values.model_name.clone();
-    let tools = screen.values.tools.clone();
+    let (tools, set_tools) = signal(screen.values.tools.clone());
     let memory = screen.values.memory_mode.clone();
     let offline = screen.values.offline_only;
     view! {
@@ -182,12 +184,13 @@ fn App() -> impl leptos::prelude::IntoView {
                     let kind = model_kind.get();
                     let model = model_name.get();
                     let depth = loop_depth.get();
+                    let tool_text = tools.get();
                     if let Err(err) = loop_field::parse_loop_field(&depth) {
                         set_run_error.set(err.to_string());
                         return;
                     }
                     spawn_local(async move {
-                        match save_profile(&id, &id, &kind, &model, &depth).await {
+                        match save_profile(&id, &id, &kind, &model, &depth, &tool_text).await {
                             Ok(_) => {
                                 set_loop_depth.set(loop_field::depth_after_save_or_switch());
                                 set_saved.set(load_saved().await);
@@ -207,14 +210,25 @@ fn App() -> impl leptos::prelude::IntoView {
                         match run_profile(&id, &prompt).await {
                             Ok(value) => {
                                 let raw = value.as_string().unwrap_or_default();
-                                match meldi_core::decode_run_view(&raw) {
-                                    Some((text, status)) => {
-                                        set_answer.set(text);
-                                        set_loop_status.set(loop_field::status_label(&status).to_string());
-                                        set_run_error.set(String::new());
-                                    }
-                                    None => {
-                                        set_run_error.set(String::from("The model did not answer."));
+                                if let Some((tool, input)) = meldi_core::decode_pause_view(&raw) {
+                                    set_pause_tool.set(tool);
+                                    set_pause_input.set(input);
+                                    set_answer.set(String::new());
+                                    set_run_error.set(String::from("the workflow is paused"));
+                                } else {
+                                    match meldi_core::decode_run_view(&raw) {
+                                        Some((text, status)) => {
+                                            set_pause_tool.set(String::new());
+                                            set_pause_input.set(String::new());
+                                            set_answer.set(text);
+                                            set_loop_status
+                                                .set(loop_field::status_label(&status).to_string());
+                                            set_run_error.set(String::new());
+                                        }
+                                        None => {
+                                            set_run_error
+                                                .set(String::from("The model did not answer."));
+                                        }
                                     }
                                 }
                             }
@@ -230,6 +244,57 @@ fn App() -> impl leptos::prelude::IntoView {
                 <p id="answer">{move || answer.get()}</p>
                 <p id="loop-status">{move || loop_status.get()}</p>
                 <p id="run-error">{move || run_error.get()}</p>
+                <button id="approve-tool" on:click=move |_| {
+                    let id = profile_name.get();
+                    spawn_local(async move {
+                        match resume_profile(&id).await {
+                            Ok(value) => {
+                                let raw = value.as_string().unwrap_or_default();
+                                if let Some((tool, input)) = meldi_core::decode_pause_view(&raw) {
+                                    set_pause_tool.set(tool);
+                                    set_pause_input.set(input);
+                                    set_run_error.set(String::from("the workflow is paused"));
+                                } else {
+                                    match meldi_core::decode_run_view(&raw) {
+                                        Some((text, status)) => {
+                                            set_pause_tool.set(String::new());
+                                            set_pause_input.set(String::new());
+                                            set_answer.set(text);
+                                            set_loop_status
+                                                .set(loop_field::status_label(&status).to_string());
+                                            set_run_error.set(String::new());
+                                        }
+                                        None => {
+                                            set_run_error
+                                                .set(String::from("The model did not answer."));
+                                        }
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                let raw = err.as_string().unwrap_or_default();
+                                set_run_error.set(loop_field::display_run_error(&raw));
+                            }
+                        }
+                    });
+                }>"Approve"</button>
+                <p id="pause-tool">{move || pause_tool.get()}</p>
+                <p id="pause-input">{move || pause_input.get()}</p>
+                <button id="deny-tool" on:click=move |_| {
+                    let id = profile_name.get();
+                    spawn_local(async move {
+                        match deny_profile(&id).await {
+                            Ok(_) => {
+                                set_pause_tool.set(String::new());
+                                set_pause_input.set(String::new());
+                                set_run_error.set(String::new());
+                            }
+                            Err(_) => {
+                                set_run_error.set(String::from("no tool is waiting"));
+                            }
+                        }
+                    });
+                }>"Deny"</button>
             </section>
             <section id="profile-editor">
                 <h1>{screen.editor_label}</h1>
@@ -241,7 +306,7 @@ fn App() -> impl leptos::prelude::IntoView {
                 <input id="model" type="text" prop:value=model/>
                 <p>{screen.controls[1].help}</p>
                 <label for="tools">{screen.controls[2].label}</label>
-                <input id="tools" type="text" prop:value=tools/>
+                <input id="tools" type="text" prop:value=move || tools.get() on:input=move |ev| set_tools.set(event_target_value(&ev))/>
                 <p>{screen.controls[2].help}</p>
                 <label for="memory">{screen.controls[3].label}</label>
                 <input id="memory" type="text" prop:value=memory/>
@@ -286,7 +351,7 @@ impl meldi_core::UiPort for PageProfiles {
             id: "home".to_string(),
             name: "Home".to_string(),
             model_name: "local".to_string(),
-            tools: "read".to_string(),
+            tools: meldi_core::DEFAULT_PROFILE_TOOLS.to_string(),
             memory_mode: "session".to_string(),
             offline_only: true,
         })
@@ -308,6 +373,8 @@ mod tests {
         assert!(source.contains("list_profiles"));
         assert!(source.contains("save_profile"));
         assert!(source.contains("run_profile"));
+        assert!(source.contains("deny_profile"));
+        assert!(source.contains("resume_profile"));
         assert!(!source.contains("listen-token"));
         assert!(!source.contains("local-model"));
         assert!(!source.contains("sha384"));

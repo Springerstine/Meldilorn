@@ -186,6 +186,12 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 - Exit test: a diff fixture larger than the S2b row count renders the visible rows. The S2b medians stay in ADR-0010. This slice records its own measurement. It does not reuse those medians as a product target.
 - Carries closed: the diff-view virtualization follow-up.
 
+### P3-10a. Agent loop run
+
+- Scope: one profile run starts one agent loop. A declared tool pauses for the owner. `read_note` and `list_notes` run after approval. Tool output is data. The change folder is `../changes/agent-loop-run/`.
+- This slice does not add MCP. Phase 3 Q13 stays.
+- Exit test: the rows in `../changes/agent-loop-run/specs/agent-loop-run/spec.md`.
+
 ### P3-11. Other P1 product work
 
 - Scope, after the slices above: MCP tools (R-TOOL-2, https://modelcontextprotocol.io/), module pinning (R-PROF-6), export and import (R-PROF-5), starter templates (R-PROF-7), the product sandbox adapters (R-SAFE-6, R-SAFE-7, R-SAFE-8), and the localhost browser UI (R-UI-5). This slice implements pinning, export and import, and the starter templates. It does not add MCP or stdio protocol code. Phase 3 Q13 says this phase does not add protocol code. The sandbox adapters and the localhost browser UI stay out. ADR-0016 picks JSON-RPC 2.0 over stdio for modules that are not MCP tools. The MCP requirement stays in the PRD.
