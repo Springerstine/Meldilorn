@@ -10,10 +10,10 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use meldi_core::{
-    resume_tool_loop, run_tool_loop, AskDeclared, AuditPort, AuditRow, ClientError, LocalKind,
-    LocalTarget, LoopDepthAudit, LoopError, LoopResult, ModelRef, ModelRunNote, Outcome,
-    PauseToken, Profile, ProfileStore, SafetyProfile, ToolDeny, ToolHost, WorkflowGraph,
-    LIST_NOTES_CAP, TOOL_OUTPUT_CAP,
+    export_profile, import_profile, resume_tool_loop, run_tool_loop, AskDeclared, AuditPort,
+    AuditRow, ClientError, LocalKind, LocalTarget, LoopDepthAudit, LoopError, LoopResult, ModelRef,
+    ModelRunNote, Outcome, PauseToken, Profile, ProfileStore, SafetyProfile, ToolDeny, ToolHost,
+    WorkflowGraph, LIST_NOTES_CAP, TOOL_OUTPUT_CAP,
 };
 #[cfg(test)]
 use meldi_local::health_is_pq;
@@ -150,6 +150,59 @@ pub fn list_templates() -> String {
     }
     out.push(']');
     out
+}
+
+/// Export one saved profile. The text has no secret value.
+pub fn export_saved_profile(owner_dir: &Path, id: &str) -> Result<String, String> {
+    let store = ProfileStore::open(&owner_dir.join("profiles"))
+        .map_err(|_| "the profile store did not open".to_string())?;
+    let latest = store
+        .latest(id)
+        .map_err(|_| "the profile was not found".to_string())?;
+    let profile = store
+        .profile_at(id, latest.id())
+        .map_err(|_| "the profile was not read".to_string())?;
+    let memory =
+        meldi_store::open(owner_dir).map_err(|_| "the owner id was not read".to_string())?;
+    let owner = meldi_core::owner_id_from_bytes(memory.owner_id());
+    let exported = Profile::new_with_model(
+        profile.id(),
+        &owner,
+        profile.name(),
+        profile.tools().to_vec(),
+        profile.model().cloned(),
+    )
+    .map_err(|_| "the profile was not exported".to_string())?;
+    let bytes = export_profile(&exported, &[], &[], &[])
+        .map_err(|_| "the profile was not exported".to_string())?;
+    String::from_utf8(bytes).map_err(|_| "the profile was not exported".to_string())
+}
+
+/// Import one profile. An existing profile id is refused.
+pub fn import_saved_profile(owner_dir: &Path, bundle: &str) -> Result<(), String> {
+    let memory =
+        meldi_store::open(owner_dir).map_err(|_| "the owner id was not read".to_string())?;
+    let mut audit = FileAudit::open(&owner_dir.join("audit.jsonl"))
+        .map_err(|_| "the audit row was not written".to_string())?;
+    let imported = import_profile(bundle.as_bytes(), memory.owner_id(), &[], &mut audit)
+        .map_err(|_| "the profile was not imported".to_string())?;
+    let mut store = ProfileStore::open(&owner_dir.join("profiles"))
+        .map_err(|_| "the profile store did not open".to_string())?;
+    if store.latest(imported.profile.id()).is_ok() {
+        let deny = AuditRow::profile_import(imported.profile.owner_id(), Outcome::Deny);
+        audit
+            .append(deny)
+            .map_err(|_| "the audit row was not written".to_string())?;
+        return Err("the profile is already saved".to_string());
+    }
+    if store.save(&imported.profile, None, None).is_err() {
+        let deny = AuditRow::profile_import(imported.profile.owner_id(), Outcome::Deny);
+        audit
+            .append(deny)
+            .map_err(|_| "the audit row was not written".to_string())?;
+        return Err("the profile was not saved".to_string());
+    }
+    Ok(())
 }
 
 /// Save one starter profile. The profile id is the template id.
@@ -921,9 +974,10 @@ fn listen_text(err: ListenError) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        deny_profile, ensure_notes, list_notes, list_profiles, list_templates, read_note,
-        resume_profile_allowing, run_profile, run_profile_allowing, save_profile,
-        start_from_template, Demo, LoopDepthAudit, TOOL_OUTPUT_CAP,
+        deny_profile, ensure_notes, export_saved_profile, import_saved_profile, list_notes,
+        list_profiles, list_templates, read_note, resume_profile_allowing, run_profile,
+        run_profile_allowing, save_profile, start_from_template, Demo, LoopDepthAudit,
+        TOOL_OUTPUT_CAP,
     };
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -1635,6 +1689,96 @@ mod tests {
     fn pause_lock() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         LOCK.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn demo_start_refuses_a_wide_temp_dir_and_accepts_mode_0700() {
+        let wide = scratch_dir("meldi-wide");
+        let err = match Demo::start_at(&wide) {
+            Err(err) => err,
+            Ok(_) => panic!("wide"),
+        };
+        assert_eq!(err, "the owner directory was not accepted");
+        let private = scratch_dir("meldi-private");
+        let mut perms = std::fs::metadata(&private).expect("meta").permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&private, perms).expect("mode");
+        let demo = Demo::start_at(&private).expect("private");
+        drop(demo);
+        let _ = std::fs::remove_dir_all(&wide);
+        let _ = std::fs::remove_dir_all(&private);
+    }
+
+    #[test]
+    fn export_then_import_round_trips_and_refuses_an_existing_id() {
+        let root = scratch_dir("meldi-export");
+        let mut perms = std::fs::metadata(&root).expect("meta").permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&root, perms).expect("mode");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "read_note").expect("save");
+        let bundle = export_saved_profile(&root, "home").expect("export");
+        assert!(bundle.contains("\"profile_id\":\"home\""));
+        assert!(!bundle.contains("prompt-secret"));
+        let again = scratch_dir("meldi-import");
+        let mut perms = std::fs::metadata(&again).expect("meta").permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&again, perms).expect("mode");
+        import_saved_profile(&again, &bundle).expect("import");
+        let listed = list_profiles(&again).expect("list");
+        assert!(listed.contains("\"id\":\"home\""));
+        let err = import_saved_profile(&again, &bundle).expect_err("exists");
+        assert_eq!(err, "the profile is already saved");
+        assert!(!err.contains("home"));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&again);
+    }
+
+    #[test]
+    fn a_profile_load_error_keeps_the_pause() {
+        let _guard = pause_lock();
+        let root = scratch_dir("meldi-load-keep");
+        let mut perms = std::fs::metadata(&root).expect("meta").permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&root, perms).expect("mode");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "read_note").expect("save");
+        let notes = root.join("notes");
+        std::fs::create_dir(&notes).expect("notes");
+        std::fs::write(notes.join("today.md"), "note-secret-xyz").expect("note");
+        let model = TcpListener::bind("127.0.0.1:0").expect("model");
+        let model_port = model.local_addr().expect("addr").port();
+        thread::spawn(move || {
+            for body in [
+                r#"{"response":"{\"name\":\"read_note\",\"path\":\"today.md\"}"}"#,
+                r#"{"response":"finished"}"#,
+            ] {
+                let Ok((mut sock, _)) = model.accept() else {
+                    return;
+                };
+                let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf);
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes());
+            }
+        });
+        let url = format!("http://127.0.0.1:{model_port}/");
+        write_endpoint(&root, &url, model_port);
+        run_profile_allowing(&root, "home", "prompt-secret-xyz", &[model_port]).expect("pause");
+        let profiles = root.join("profiles");
+        let held = root.join("profiles-held");
+        std::fs::rename(&profiles, &held).expect("hide");
+        let err = resume_profile_allowing(&root, "home", &[model_port]).expect_err("load");
+        assert_eq!(err, "the profile was not found");
+        assert!(!err.contains("today.md"));
+        assert!(!err.contains("prompt-secret-xyz"));
+        std::fs::rename(&held, &profiles).expect("restore");
+        let run = resume_profile_allowing(&root, "home", &[model_port]).expect("resume");
+        assert_eq!(run.text, "finished");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn scratch_dir(prefix: &str) -> std::path::PathBuf {

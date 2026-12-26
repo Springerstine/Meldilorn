@@ -1,0 +1,13 @@
+# Design: Profile export and import on the page
+
+The core owns export and import. The shell loads the saved profile and calls those functions. The page shows the export text and sends the import text. The page does not open a file.
+
+`export_profile` returns the strict JSON text. The shell writes the local 128-bit owner id into that text, because a saved shell profile still carries `local-owner` and the core export refuses that name. `import_profile` checks the text, rewrites the owner id, and saves the profile. If that profile id already exists, the shell refuses with `the profile is already saved`. The stored profile stays unchanged. A failed save writes a Deny `profile-import` row.
+
+The page sends camelCase keys. `id` and `bundle` are the same in camelCase and snake_case.
+
+The IPC test sets the owner directory to mode 0700 before `Demo::start_at`. A directory made by `create_dir_all` is mode 0755 under the usual umask, and the owner-dir check refuses it. The snake_case call uses a starter that is not saved yet. The error names the missing `templateId` argument.
+
+Resume loads the profile before it takes the pause. If the profile store cannot open, the pause stays. A later approve can finish the loop.
+
+This slice does not add an ADR. ADR-0002 stays ACCEPTED.

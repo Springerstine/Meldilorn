@@ -1,0 +1,45 @@
+# Spec Delta: profile-export-page
+
+## Purpose
+
+The page exports and imports one profile.
+
+## ADDED Requirements
+
+### Requirement: Export
+WHEN the owner exports the open profile, THE SYSTEM SHALL return the profile text and SHALL omit secret values.
+
+#### Scenario: Export home
+- WHEN the owner exports `home`
+- THEN the text contains the profile id
+- AND the text does not contain a prompt
+
+### Requirement: Import
+WHEN the owner imports a checked profile text, THE SYSTEM SHALL save that profile.
+
+#### Scenario: Import into an empty store
+- WHEN the owner imports an exported profile into a store that does not have that id
+- THEN the profile list contains that id
+
+### Requirement: Existing profile
+WHEN the imported profile id already exists, THE SYSTEM SHALL refuse the import and SHALL leave the stored profile unchanged.
+
+#### Scenario: Second import
+- WHEN the same text is imported again
+- THEN the error is `the profile is already saved`
+- AND the error does not contain the id
+
+### Requirement: Profile load on resume
+WHEN resume cannot load the profile, THE SYSTEM SHALL keep the held pause.
+
+#### Scenario: Profile store missing
+- WHEN a tool is waiting and the profile store cannot open
+- THEN resume returns `the profile was not found`
+- AND a later approve can finish the loop
+
+### Requirement: IPC owner directory
+WHEN the IPC test starts the demo, THE SYSTEM SHALL use an owner directory of mode 0700.
+
+#### Scenario: Wide directory
+- WHEN `Demo::start_at` receives a directory that is not mode 0700
+- THEN the error is `the owner directory was not accepted`
