@@ -69,6 +69,14 @@ pub async fn run_profile(id: &str, prompt: &str) -> Result<JsValue, JsValue> {
     invoke_args("run_profile", object(&[("id", id), ("prompt", prompt)])?).await
 }
 
+pub async fn export_profile(id: &str) -> Result<JsValue, JsValue> {
+    invoke_args("export_profile", object(&[("id", id)])?).await
+}
+
+pub async fn import_profile(bundle: &str) -> Result<JsValue, JsValue> {
+    invoke_args("import_profile", object(&[("bundle", bundle)])?).await
+}
+
 fn object(pairs: &[(&str, &str)]) -> Result<JsValue, JsValue> {
     let object = js_sys::Object::new();
     for (key, value) in pairs {

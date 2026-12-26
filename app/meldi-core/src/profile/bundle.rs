@@ -170,7 +170,7 @@ pub fn import_profile(
     if crate::share::valid_owner_id(owner).is_err() {
         return Err(BundleError::BadName);
     }
-    if !valid_profile_id(profile_id) || parse_scope_name(profile_id).is_err() {
+    if !bundle_profile_id_ok(profile_id) {
         return Err(BundleError::BadPath);
     }
     if sharing_text_ok(name).is_err() || name.is_empty() {
@@ -279,8 +279,20 @@ fn read_bundle_model(value: &JsonValue) -> Result<ModelRef, BundleError> {
     }
 }
 
+/// Bundle ids stay one path segment. The store rule is wider.
+/// `sharing_text_ok` refuses control, bidi, and format characters, including zero-width marks.
+fn bundle_profile_id_ok(id: &str) -> bool {
+    if !valid_profile_id(id) || id.len() > 64 || id.starts_with('.') {
+        return false;
+    }
+    if id.contains('/') || id.contains('\\') || id.contains(':') {
+        return false;
+    }
+    sharing_text_ok(id).is_ok()
+}
+
 fn checked_profile(profile: &Profile) -> Result<(), BundleError> {
-    if !valid_profile_id(profile.id()) || parse_scope_name(profile.id()).is_err() {
+    if !bundle_profile_id_ok(profile.id()) {
         return Err(BundleError::BadPath);
     }
     if sharing_text_ok(profile.name()).is_err() {
@@ -626,5 +638,65 @@ mod tests {
         assert_ne!(dup, text);
         assert!(import_profile(dup.as_bytes(), &other, &[], &mut audit).is_err());
         assert!(!text.contains("local-model.json"));
+    }
+
+    fn json_escape(id: &str) -> String {
+        let mut out = String::new();
+        for ch in id.chars() {
+            match ch {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+                c => out.push(c),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn bundle_ids_keep_page_names_and_refuse_unsafe_ids() {
+        let local = owner_id_from_bytes(&owner());
+        for id in ["Home", "My profile"] {
+            let profile =
+                Profile::new(id, &local, "Home", vec!["search".to_string()]).expect("profile");
+            let bytes = export_profile(&profile, &[], &[], &[]).expect("export");
+            let mut audit = Rec(Vec::new());
+            let loaded = import_profile(&bytes, &owner(), &[], &mut audit).expect("import");
+            assert_eq!(loaded.profile.id(), id);
+        }
+        let home = Profile::new("home", &local, "Home", vec!["search".to_string()]).expect("home");
+        let text =
+            String::from_utf8(export_profile(&home, &[], &[], &[]).expect("export")).expect("utf8");
+        let long = "a".repeat(65);
+        let bad = [
+            "ho\nme",
+            "ho\u{0001}me",
+            "ho\u{202e}me",
+            "ho\u{200b}me",
+            long.as_str(),
+            "ho\\me",
+            "ho:me",
+            "ho/me",
+            ".home",
+        ];
+        for id in bad {
+            let dirty = text.replace(
+                "\"profile_id\":\"home\"",
+                &format!("\"profile_id\":\"{}\"", json_escape(id)),
+            );
+            assert_ne!(dirty, text);
+            let mut audit = Rec(Vec::new());
+            match import_profile(dirty.as_bytes(), &owner(), &[], &mut audit) {
+                Err(err) => {
+                    assert_eq!(err, BundleError::BadPath);
+                    assert!(!err.to_string().contains(id));
+                }
+                Ok(_) => panic!("bad id"),
+            }
+            assert!(audit.0.is_empty());
+            if let Ok(profile) = Profile::new(id, &local, "Home", vec!["search".to_string()]) {
+                assert!(export_profile(&profile, &[], &[], &[]).is_err());
+            }
+        }
     }
 }

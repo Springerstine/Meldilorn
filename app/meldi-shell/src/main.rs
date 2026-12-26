@@ -136,6 +136,18 @@ fn deny_profile(state: tauri::State<'_, demo::Demo>, id: String) -> Result<(), S
 }
 
 #[cfg(feature = "shell")]
+#[tauri::command]
+fn export_profile(state: tauri::State<'_, demo::Demo>, id: String) -> Result<String, String> {
+    demo::export_saved_profile(state.owner_dir(), &id)
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn import_profile(state: tauri::State<'_, demo::Demo>, bundle: String) -> Result<(), String> {
+    demo::import_saved_profile(state.owner_dir(), &bundle)
+}
+
+#[cfg(feature = "shell")]
 fn run_shell() {
     use tauri::Manager;
 
@@ -163,7 +175,9 @@ fn run_shell() {
             save_profile,
             run_profile,
             resume_profile,
-            deny_profile
+            deny_profile,
+            export_profile,
+            import_profile
         ])
         .build(tauri::generate_context!())
         .expect("meldi-shell failed");
@@ -237,6 +251,8 @@ mod tests {
             "allow-run-profile",
             "allow-resume-profile",
             "allow-deny-profile",
+            "allow-export-profile",
+            "allow-import-profile",
         ] {
             assert!(caps.contains(name), "{name}");
         }
@@ -248,6 +264,8 @@ mod tests {
         assert!(build.contains("\"run_profile\""));
         assert!(build.contains("\"resume_profile\""));
         assert!(build.contains("\"deny_profile\""));
+        assert!(build.contains("\"export_profile\""));
+        assert!(build.contains("\"import_profile\""));
         assert!(!build.contains('*'));
         assert!(!build.contains("not_allowed"));
         assert!(!caps.contains("core:default"));
@@ -271,6 +289,8 @@ mod tests {
         assert!(body.contains("run_profile"));
         assert!(body.contains("resume_profile"));
         assert!(body.contains("deny_profile"));
+        assert!(body.contains("export_profile"));
+        assert!(body.contains("import_profile"));
         assert!(!body.contains("not_allowed"));
         let cargo = include_str!("../Cargo.toml");
         let shell = cargo
@@ -330,8 +350,8 @@ mod tests {
 #[cfg(all(test, feature = "shell-test"))]
 mod runtime {
     use super::{
-        app_version, deny_profile, list_profiles, list_templates, run_profile, save_profile,
-        start_from_template,
+        app_version, deny_profile, export_profile, import_profile, list_profiles, list_templates,
+        run_profile, save_profile, start_from_template,
     };
     use std::time::{Duration, Instant};
     use tauri::Manager;
@@ -387,6 +407,13 @@ mod runtime {
             .as_nanos();
         let root = std::env::temp_dir().join(format!("meldi-ipc-{nanos}"));
         std::fs::create_dir_all(&root).expect("root");
+        let mut perms = std::fs::metadata(&root).expect("meta").permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            perms.set_mode(0o700);
+            std::fs::set_permissions(&root, perms).expect("mode");
+        }
         let demo = crate::demo::Demo::start_at(&root).expect("demo");
         let app = tauri::test::mock_builder()
             .manage(demo)
@@ -397,7 +424,9 @@ mod runtime {
                 start_from_template,
                 save_profile,
                 run_profile,
-                deny_profile
+                deny_profile,
+                export_profile,
+                import_profile
             ])
             .build(tauri::generate_context!())
             .expect("mock app");
@@ -437,15 +466,69 @@ mod runtime {
             ),
         );
         saved.expect("modelName and loopDepth are the page keys");
+        let exported = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "export_profile",
+                url.clone(),
+                serde_json::json!({ "id": "research" }),
+            ),
+        );
+        let exported = exported.expect("id is the page key");
+        let bundle = exported.deserialize::<String>().expect("export text");
+        let import_root = std::env::temp_dir().join(format!("meldi-ipc-import-{nanos}"));
+        std::fs::create_dir_all(&import_root).expect("import root");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut import_perms = std::fs::metadata(&import_root).expect("meta").permissions();
+            import_perms.set_mode(0o700);
+            std::fs::set_permissions(&import_root, import_perms).expect("mode");
+        }
+        let import_demo = crate::demo::Demo::start_at(&import_root).expect("import demo");
+        let import_app = tauri::test::mock_builder()
+            .manage(import_demo)
+            .invoke_handler(tauri::generate_handler![import_profile])
+            .build(tauri::generate_context!())
+            .expect("import app");
+        let import_view = match import_app.get_webview_window("main") {
+            Some(window) => window,
+            None => tauri::WebviewWindowBuilder::new(
+                &import_app,
+                "main",
+                tauri::WebviewUrl::App("index.html".into()),
+            )
+            .build()
+            .expect("main window"),
+        };
+        let import_url = import_view.url().expect("window url");
+        let imported = tauri::test::get_ipc_response(
+            &import_view,
+            invoke_args(
+                "import_profile",
+                import_url,
+                serde_json::json!({ "bundle": bundle }),
+            ),
+        );
+        imported.expect("bundle is the page key");
+        let listed = crate::demo::list_profiles(&import_root).expect("list");
+        assert!(listed.contains("\"id\":\"research\""));
+        let _ = std::fs::remove_dir_all(&import_root);
         let snake = tauri::test::get_ipc_response(
             &webview,
             invoke_args(
                 "start_from_template",
                 url,
-                serde_json::json!({ "template_id": "research" }),
+                serde_json::json!({ "template_id": "software-development" }),
             ),
         );
-        assert!(snake.is_err(), "snake_case keys must not match the command");
+        let snake_err = snake.expect_err("snake_case keys must not match the command");
+        let snake_text = snake_err.to_string();
+        assert!(
+            snake_text.contains("templateId"),
+            "missing argument text: {snake_text}"
+        );
+        assert!(!snake_text.contains("already saved"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

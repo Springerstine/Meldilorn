@@ -78,7 +78,10 @@ fn mount() {
 #[cfg(target_arch = "wasm32")]
 #[leptos::prelude::component]
 fn App() -> impl leptos::prelude::IntoView {
-    use bind::{app_version, deny_profile, resume_profile, run_profile, save_profile};
+    use bind::{
+        app_version, deny_profile, export_profile, import_profile, resume_profile, run_profile,
+        save_profile,
+    };
     use leptos::prelude::*;
     use wasm_bindgen_futures::spawn_local;
 
@@ -101,6 +104,8 @@ fn App() -> impl leptos::prelude::IntoView {
     let (run_error, set_run_error) = signal(String::new());
     let (pause_tool, set_pause_tool) = signal(String::new());
     let (pause_input, set_pause_input) = signal(String::new());
+    let (export_text, set_export_text) = signal(String::new());
+    let (import_text, set_import_text) = signal(String::new());
     let (starters, set_starters) = signal(Vec::<loop_field::ListedStarter>::new());
     spawn_local(async move {
         let text = match app_version().await {
@@ -233,6 +238,45 @@ fn App() -> impl leptos::prelude::IntoView {
                         }
                     });
                 }>"Save"</button>
+                <button id="export-profile" on:click=move |_| {
+                    let id = profile_name.get();
+                    spawn_local(async move {
+                        match export_profile(&id).await {
+                            Ok(value) => {
+                                set_export_text.set(value.as_string().unwrap_or_default());
+                                set_run_error.set(String::new());
+                            }
+                            Err(_) => set_run_error.set(String::from("The profile was not exported.")),
+                        }
+                    });
+                }>"Export"</button>
+                <label for="export-text">"Export text"</label>
+                <input id="export-text" type="text" prop:value=move || export_text.get()/>
+                <label for="import-text">"Import text"</label>
+                <input id="import-text" type="text" on:input=move |ev| set_import_text.set(event_target_value(&ev))/>
+                <button id="import-profile" on:click=move |_| {
+                    let bundle = import_text.get();
+                    spawn_local(async move {
+                        match import_profile(&bundle).await {
+                            Ok(_) => {
+                                set_saved.set(load_saved().await);
+                                set_run_error.set(String::new());
+                            }
+                            Err(err) => {
+                                let raw = err.as_string().unwrap_or_default();
+                                if raw.contains("the profile is already saved") {
+                                    set_run_error.set(String::from("The profile is already saved."));
+                                } else if raw.contains("the profile carries pins or secret names") {
+                                    set_run_error.set(String::from(
+                                        "This profile carries pins or secret names.",
+                                    ));
+                                } else {
+                                    set_run_error.set(String::from("The profile was not imported."));
+                                }
+                            }
+                        }
+                    });
+                }>"Import"</button>
                 <label for="prompt">"Prompt"</label>
                 <input id="prompt" type="text" on:input=move |ev| set_prompt.set(event_target_value(&ev))/>
                 <button id="run-profile" on:click=move |_| {
@@ -449,6 +493,7 @@ mod tests {
             "name",
             "kind",
             "tools",
+            "bundle",
         ] {
             assert!(bind.contains(&format!("\"{key}\"")), "{key}");
         }
@@ -471,6 +516,9 @@ mod tests {
         assert!(source.contains("list_profiles"));
         assert!(source.contains("list_templates"));
         assert!(source.contains("start_from_template"));
+        assert!(source.contains("export_profile"));
+        assert!(source.contains("import_profile"));
+        assert!(source.contains("\"bundle\""));
         assert!(source.contains("save_profile"));
         assert!(source.contains("\"modelName\""));
         assert!(source.contains("\"loopDepth\""));
