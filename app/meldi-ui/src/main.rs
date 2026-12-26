@@ -266,6 +266,10 @@ fn App() -> impl leptos::prelude::IntoView {
                                 let raw = err.as_string().unwrap_or_default();
                                 if raw.contains("the profile is already saved") {
                                     set_run_error.set(String::from("The profile is already saved."));
+                                } else if raw.contains("the profile carries pins or secret names") {
+                                    set_run_error.set(String::from(
+                                        "This profile carries pins or secret names.",
+                                    ));
                                 } else {
                                     set_run_error.set(String::from("The profile was not imported."));
                                 }

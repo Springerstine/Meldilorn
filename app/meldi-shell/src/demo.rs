@@ -186,6 +186,13 @@ pub fn import_saved_profile(owner_dir: &Path, bundle: &str) -> Result<(), String
         .map_err(|_| "the audit row was not written".to_string())?;
     let imported = import_profile(bundle.as_bytes(), memory.owner_id(), &[], &mut audit)
         .map_err(|_| "the profile was not imported".to_string())?;
+    if !imported.modules.is_empty() || !imported.secret_names.is_empty() {
+        let deny = AuditRow::profile_import(imported.profile.owner_id(), Outcome::Deny);
+        audit
+            .append(deny)
+            .map_err(|_| "the audit row was not written".to_string())?;
+        return Err("the profile carries pins or secret names".to_string());
+    }
     let mut store = ProfileStore::open(&owner_dir.join("profiles"))
         .map_err(|_| "the profile store did not open".to_string())?;
     if store.latest(imported.profile.id()).is_ok() {
@@ -1732,6 +1739,128 @@ mod tests {
         assert!(!err.contains("home"));
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&again);
+    }
+
+    fn private_dir(prefix: &str) -> std::path::PathBuf {
+        let root = scratch_dir(prefix);
+        let mut perms = std::fs::metadata(&root).expect("meta").permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&root, perms).expect("mode");
+        root
+    }
+
+    fn pinned_or_named_bundle(secret: bool) -> String {
+        let owner = meldi_core::owner_id_from_bytes(&[3u8; 16]);
+        let profile = meldi_core::Profile::new_with_model(
+            "notes",
+            &owner,
+            "Notes",
+            vec!["read_note".to_string()],
+            Some(
+                meldi_core::ModelRef::new(meldi_core::LocalKind::Ollama, "llama3").expect("model"),
+            ),
+        )
+        .expect("profile");
+        let pin = meldi_core::pin_module("search", "1", b"bytes").expect("pin");
+        let bytes = if secret {
+            meldi_core::export_profile(&profile, &[], &["api_token"], &[]).expect("export")
+        } else {
+            meldi_core::export_profile(&profile, &[pin], &[], &[]).expect("export")
+        };
+        String::from_utf8(bytes).expect("utf8")
+    }
+
+    #[test]
+    fn import_refuses_a_bundle_with_a_pin() {
+        let root = private_dir("meldi-pin");
+        let bundle = pinned_or_named_bundle(false);
+        let err = import_saved_profile(&root, &bundle).expect_err("pin");
+        assert_eq!(err, "the profile carries pins or secret names");
+        assert!(!err.contains("search"));
+        assert!(!err.contains("notes"));
+        assert!(
+            list_profiles(&root).unwrap_or_else(|_| "[]".to_string()) == "[]"
+                || !list_profiles(&root).expect("list").contains("notes")
+        );
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert!(audit.contains("\"outcome\":\"deny\""));
+        assert!(audit.contains("profile-import"));
+        assert!(!audit.contains("api_token"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn import_refuses_a_bundle_with_a_secret_name() {
+        let root = private_dir("meldi-secret-name");
+        let bundle = pinned_or_named_bundle(true);
+        let err = import_saved_profile(&root, &bundle).expect_err("secret");
+        assert_eq!(err, "the profile carries pins or secret names");
+        assert!(!err.contains("api_token"));
+        assert!(!list_profiles(&root).unwrap_or_default().contains("notes"));
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert!(audit.contains("\"outcome\":\"deny\""));
+        assert!(!audit.contains("api_token"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_imported_profile_runs_pauses_and_finishes() {
+        let _guard = pause_lock();
+        let source = private_dir("meldi-import-src");
+        save_profile(
+            &source,
+            "home",
+            "Home",
+            "ollama",
+            "llama3",
+            None,
+            "read_note",
+        )
+        .expect("save");
+        let bundle = export_saved_profile(&source, "home").expect("export");
+        let root = private_dir("meldi-import-run");
+        import_saved_profile(&root, &bundle).expect("import");
+        let store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        let latest = store.latest("home").expect("latest");
+        let profile = store.profile_at("home", latest.id()).expect("profile");
+        assert_ne!(profile.owner_id(), "local-owner");
+        assert_eq!(profile.owner_id().len(), 32);
+        let notes = root.join("notes");
+        std::fs::create_dir(&notes).expect("notes");
+        std::fs::write(notes.join("today.md"), "note-secret-xyz").expect("note");
+        let model = TcpListener::bind("127.0.0.1:0").expect("model");
+        let model_port = model.local_addr().expect("addr").port();
+        thread::spawn(move || {
+            for body in [
+                r#"{"response":"{\"name\":\"read_note\",\"path\":\"today.md\"}"}"#,
+                r#"{"response":"finished"}"#,
+            ] {
+                let Ok((mut sock, _)) = model.accept() else {
+                    return;
+                };
+                let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf);
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes());
+            }
+        });
+        let url = format!("http://127.0.0.1:{model_port}/");
+        write_endpoint(&root, &url, model_port);
+        let paused =
+            run_profile_allowing(&root, "home", "prompt-secret-xyz", &[model_port]).expect("pause");
+        assert_eq!(paused.pause_tool.as_deref(), Some("read_note"));
+        let run = resume_profile_allowing(&root, "home", &[model_port]).expect("resume");
+        assert_eq!(run.text, "finished");
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert!(audit.contains(profile.owner_id()));
+        assert!(!audit.contains("prompt-secret-xyz"));
+        assert!(!audit.contains("note-secret-xyz"));
+        let _ = std::fs::remove_dir_all(&source);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

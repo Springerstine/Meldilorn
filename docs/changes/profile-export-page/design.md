@@ -4,6 +4,10 @@ The core owns export and import. The shell loads the saved profile and calls tho
 
 `export_profile` returns the strict JSON text. The shell writes the local 128-bit owner id into that text, because a saved shell profile still carries `local-owner` and the core export refuses that name. `import_profile` checks the text, rewrites the owner id, and saves the profile. If that profile id already exists, the shell refuses with `the profile is already saved`. The stored profile stays unchanged. A failed save writes a Deny `profile-import` row.
 
+The shell cannot store module pins or secret names yet. If either list is not empty, the shell refuses with `the profile carries pins or secret names`, writes a Deny `profile-import` row, and saves nothing. The page says `This profile carries pins or secret names.`
+
+An imported profile carries the 128-bit owner id. A profile saved on the page carries `local-owner`. Run, pause, and approve use the owner id from the saved profile. The difference changes the owner label in the audit rows. It does not block the run.
+
 The page sends camelCase keys. `id` and `bundle` are the same in camelCase and snake_case.
 
 The IPC test sets the owner directory to mode 0700 before `Demo::start_at`. A directory made by `create_dir_all` is mode 0755 under the usual umask, and the owner-dir check refuses it. The snake_case call uses a starter that is not saved yet. The error names the missing `templateId` argument.

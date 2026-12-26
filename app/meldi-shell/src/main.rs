@@ -474,7 +474,46 @@ mod runtime {
                 serde_json::json!({ "id": "research" }),
             ),
         );
-        exported.expect("id is the page key");
+        let exported = exported.expect("id is the page key");
+        let bundle = exported.deserialize::<String>().expect("export text");
+        let import_root = std::env::temp_dir().join(format!("meldi-ipc-import-{nanos}"));
+        std::fs::create_dir_all(&import_root).expect("import root");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut import_perms = std::fs::metadata(&import_root).expect("meta").permissions();
+            import_perms.set_mode(0o700);
+            std::fs::set_permissions(&import_root, import_perms).expect("mode");
+        }
+        let import_demo = crate::demo::Demo::start_at(&import_root).expect("import demo");
+        let import_app = tauri::test::mock_builder()
+            .manage(import_demo)
+            .invoke_handler(tauri::generate_handler![import_profile])
+            .build(tauri::generate_context!())
+            .expect("import app");
+        let import_view = match import_app.get_webview_window("main") {
+            Some(window) => window,
+            None => tauri::WebviewWindowBuilder::new(
+                &import_app,
+                "main",
+                tauri::WebviewUrl::App("index.html".into()),
+            )
+            .build()
+            .expect("main window"),
+        };
+        let import_url = import_view.url().expect("window url");
+        let imported = tauri::test::get_ipc_response(
+            &import_view,
+            invoke_args(
+                "import_profile",
+                import_url,
+                serde_json::json!({ "bundle": bundle }),
+            ),
+        );
+        imported.expect("bundle is the page key");
+        let listed = crate::demo::list_profiles(&import_root).expect("list");
+        assert!(listed.contains("\"id\":\"research\""));
+        let _ = std::fs::remove_dir_all(&import_root);
         let snake = tauri::test::get_ipc_response(
             &webview,
             invoke_args(

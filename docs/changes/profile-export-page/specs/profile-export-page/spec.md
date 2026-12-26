@@ -21,6 +21,28 @@ WHEN the owner imports a checked profile text, THE SYSTEM SHALL save that profil
 - WHEN the owner imports an exported profile into a store that does not have that id
 - THEN the profile list contains that id
 
+### Requirement: Pins and secret names
+WHEN an imported bundle has a module pin or a secret name, THE SYSTEM SHALL refuse the import, SHALL save nothing, and SHALL write a Deny audit row.
+
+#### Scenario: Pin
+- WHEN the bundle holds a module pin
+- THEN the error is `the profile carries pins or secret names`
+- AND the profile list does not contain that id
+- AND the error does not contain the pin
+
+#### Scenario: Secret name
+- WHEN the bundle holds a secret name
+- THEN the error is `the profile carries pins or secret names`
+- AND the profile list does not contain that id
+- AND the error does not contain the secret name
+
+### Requirement: Imported run
+WHEN an imported profile has a model and `read_note`, THE SYSTEM SHALL run, pause, and finish after approval.
+
+#### Scenario: Import then approve
+- WHEN the owner imports a profile, runs it, and approves `read_note`
+- THEN the loop finishes
+
 ### Requirement: Existing profile
 WHEN the imported profile id already exists, THE SYSTEM SHALL refuse the import and SHALL leave the stored profile unchanged.
 
