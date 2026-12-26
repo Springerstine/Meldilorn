@@ -77,6 +77,14 @@ pub async fn import_profile(bundle: &str) -> Result<JsValue, JsValue> {
     invoke_args("import_profile", object(&[("bundle", bundle)])?).await
 }
 
+pub async fn pin_module(id: &str, module_id: &str, version: &str) -> Result<JsValue, JsValue> {
+    invoke_args(
+        "pin_module",
+        object(&[("id", id), ("moduleId", module_id), ("version", version)])?,
+    )
+    .await
+}
+
 fn object(pairs: &[(&str, &str)]) -> Result<JsValue, JsValue> {
     let object = js_sys::Object::new();
     for (key, value) in pairs {

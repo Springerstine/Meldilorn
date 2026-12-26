@@ -204,6 +204,12 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 - This slice does not add MCP. Phase 3 Q13 stays.
 - Exit test: the rows in `../changes/profile-export-page/specs/profile-export-page/spec.md`.
 
+### P3-10d. Module pins on the page
+
+- Scope: the page pins one module file. The lockfile stores the id, the version, and the SHA-384 digest. Export and import keep those pins. The change folder is `../changes/module-pins/`. Save uses the bundle id check. A refused import writes one Deny row.
+- This slice does not add MCP. Phase 3 Q13 stays.
+- Exit test: the rows in `../changes/module-pins/specs/module-pins/spec.md`.
+
 ### P3-11. Other P1 product work
 
 - Scope, after the slices above: MCP tools (R-TOOL-2, https://modelcontextprotocol.io/), module pinning (R-PROF-6), export and import (R-PROF-5), starter templates (R-PROF-7), the product sandbox adapters (R-SAFE-6, R-SAFE-7, R-SAFE-8), and the localhost browser UI (R-UI-5). This slice implements pinning, export and import, and the starter templates. It does not add MCP or stdio protocol code. Phase 3 Q13 says this phase does not add protocol code. The sandbox adapters and the localhost browser UI stay out. ADR-0016 picks JSON-RPC 2.0 over stdio for modules that are not MCP tools. The MCP requirement stays in the PRD.

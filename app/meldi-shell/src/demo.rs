@@ -10,10 +10,11 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use meldi_core::{
-    export_profile, import_profile, resume_tool_loop, run_tool_loop, AskDeclared, AuditPort,
-    AuditRow, ClientError, LocalKind, LocalTarget, LoopDepthAudit, LoopError, LoopResult, ModelRef,
+    check_imported_profile, check_pin, export_profile, owner_id_from_bytes, pin_module,
+    resume_tool_loop, run_tool_loop, saved_profile_id_ok, AskDeclared, AuditPort, AuditRow,
+    ClientError, LocalKind, LocalTarget, LoopDepthAudit, LoopError, LoopResult, ModelRef,
     ModelRunNote, Outcome, PauseToken, Profile, ProfileStore, SafetyProfile, StoreError, ToolDeny,
-    ToolHost, WorkflowGraph, LIST_NOTES_CAP, TOOL_OUTPUT_CAP,
+    ToolHost, WorkflowGraph, LIST_NOTES_CAP, PAYLOAD_CAP, TOOL_OUTPUT_CAP,
 };
 #[cfg(test)]
 use meldi_local::health_is_pq;
@@ -173,7 +174,10 @@ pub fn export_saved_profile(owner_dir: &Path, id: &str) -> Result<String, String
         profile.model().cloned(),
     )
     .map_err(|_| "the profile was not exported".to_string())?;
-    let bytes = export_profile(&exported, &[], &[], &[])
+    let pins = store
+        .pins(id)
+        .map_err(|_| "the profile was not exported".to_string())?;
+    let bytes = export_profile(&exported, &pins, &[], &[])
         .map_err(|_| "the profile was not exported".to_string())?;
     String::from_utf8(bytes).map_err(|_| "the profile was not exported".to_string())
 }
@@ -184,48 +188,151 @@ pub fn import_saved_profile(owner_dir: &Path, bundle: &str) -> Result<(), String
         meldi_store::open(owner_dir).map_err(|_| "the owner id was not read".to_string())?;
     let mut audit = FileAudit::open(&owner_dir.join("audit.jsonl"))
         .map_err(|_| "the audit row was not written".to_string())?;
-    let imported = import_profile(bundle.as_bytes(), memory.owner_id(), &[], &mut audit)
-        .map_err(|_| "the profile was not imported".to_string())?;
-    if !imported.modules.is_empty() || !imported.secret_names.is_empty() {
-        let deny = AuditRow::profile_import(imported.profile.owner_id(), Outcome::Deny);
-        audit
-            .append(deny)
-            .map_err(|_| "the audit row was not written".to_string())?;
-        return Err("the profile carries pins or secret names".to_string());
+    let local_owner = owner_id_from_bytes(memory.owner_id());
+    let imported = match check_imported_profile(bundle.as_bytes(), memory.owner_id(), &[]) {
+        Ok(imported) => imported,
+        Err(_) => {
+            return deny_import(&mut audit, &local_owner, "the profile was not imported");
+        }
+    };
+    if !imported.secret_names.is_empty() {
+        return deny_import(
+            &mut audit,
+            imported.profile.owner_id(),
+            "the profile carries secret names",
+        );
     }
     let mut store = match ProfileStore::open(&owner_dir.join("profiles")) {
         Ok(store) => store,
         Err(_) => {
-            let deny = AuditRow::profile_import(imported.profile.owner_id(), Outcome::Deny);
-            audit
-                .append(deny)
-                .map_err(|_| "the audit row was not written".to_string())?;
-            return Err("the profile store did not open".to_string());
+            return deny_import(
+                &mut audit,
+                imported.profile.owner_id(),
+                "the profile store did not open",
+            );
         }
     };
     match store.latest(imported.profile.id()) {
         Ok(_) => {
-            let deny = AuditRow::profile_import(imported.profile.owner_id(), Outcome::Deny);
-            audit
-                .append(deny)
-                .map_err(|_| "the audit row was not written".to_string())?;
-            return Err("the profile is already saved".to_string());
+            return deny_import(
+                &mut audit,
+                imported.profile.owner_id(),
+                "the profile is already saved",
+            );
         }
         Err(StoreError::UnknownProfile) => {}
         Err(_) => {
-            let deny = AuditRow::profile_import(imported.profile.owner_id(), Outcome::Deny);
-            audit
-                .append(deny)
-                .map_err(|_| "the audit row was not written".to_string())?;
-            return Err("the profile was not read".to_string());
+            return deny_import(
+                &mut audit,
+                imported.profile.owner_id(),
+                "the profile was not read",
+            );
         }
     }
-    if store.save(&imported.profile, None, None).is_err() {
-        let deny = AuditRow::profile_import(imported.profile.owner_id(), Outcome::Deny);
-        audit
-            .append(deny)
-            .map_err(|_| "the audit row was not written".to_string())?;
-        return Err("the profile was not saved".to_string());
+    let allow = AuditRow::profile_import(imported.profile.owner_id(), Outcome::Allow);
+    audit
+        .append(allow)
+        .map_err(|_| "the audit row was not written".to_string())?;
+    if store
+        .save_with_pins(&imported.profile, &imported.modules, None, None)
+        .is_err()
+    {
+        return deny_import(
+            &mut audit,
+            imported.profile.owner_id(),
+            "the profile was not saved",
+        );
+    }
+    Ok(())
+}
+
+fn deny_import(audit: &mut FileAudit, owner_id: &str, text: &str) -> Result<(), String> {
+    let deny = AuditRow::profile_import(owner_id, Outcome::Deny);
+    audit
+        .append(deny)
+        .map_err(|_| "the audit row was not written".to_string())?;
+    Err(text.to_string())
+}
+
+/// Pin one module file for a saved profile. The file is `modules/<module id>`.
+pub fn pin_saved_module(
+    owner_dir: &Path,
+    id: &str,
+    module_id: &str,
+    version: &str,
+) -> Result<(), String> {
+    let mut store = ProfileStore::open(&owner_dir.join("profiles"))
+        .map_err(|_| "the profile store did not open".to_string())?;
+    let latest = store
+        .latest(id)
+        .map_err(|_| "the profile was not found".to_string())?;
+    let profile = store
+        .profile_at(id, latest.id())
+        .map_err(|_| "the profile was not read".to_string())?;
+    let bytes = read_module_bytes(owner_dir, module_id)?;
+    let pin = pin_module(module_id, version, &bytes)
+        .map_err(|_| "the module was not pinned".to_string())?;
+    let mut pins = store
+        .pins(id)
+        .map_err(|_| "the profile was not read".to_string())?;
+    pins.retain(|item| item.id() != module_id);
+    pins.push(pin);
+    let allow = AuditRow::workflow_event(profile.owner_id(), Outcome::Allow, "module-pin");
+    append_audit(owner_dir, allow)?;
+    if store.save_with_pins(&profile, &pins, None, None).is_err() {
+        let deny = AuditRow::workflow_event(profile.owner_id(), Outcome::Deny, "module-pin");
+        append_audit(owner_dir, deny)?;
+        return Err("the module was not pinned".to_string());
+    }
+    Ok(())
+}
+
+fn read_module_bytes(owner_dir: &Path, module_id: &str) -> Result<Vec<u8>, String> {
+    if module_id.is_empty()
+        || module_id.contains('/')
+        || module_id.contains('\\')
+        || module_id.contains(':')
+        || module_id.starts_with('.')
+    {
+        return Err("the module was not pinned".to_string());
+    }
+    let modules = owner_dir.join("modules");
+    let dir_meta =
+        std::fs::symlink_metadata(&modules).map_err(|_| "the module was not pinned".to_string())?;
+    if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
+        return Err("the module was not pinned".to_string());
+    }
+    let path = modules.join(module_id);
+    let mut file = open_note(&path).map_err(|_| "the module was not pinned".to_string())?;
+    let meta = file
+        .metadata()
+        .map_err(|_| "the module was not pinned".to_string())?;
+    if !meta.is_file() {
+        return Err("the module was not pinned".to_string());
+    }
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take((PAYLOAD_CAP + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "the module was not pinned".to_string())?;
+    if bytes.len() > PAYLOAD_CAP {
+        return Err("the module was not pinned".to_string());
+    }
+    Ok(bytes)
+}
+
+fn check_saved_pins(owner_dir: &Path, id: &str) -> Result<(), String> {
+    let store = ProfileStore::open(&owner_dir.join("profiles"))
+        .map_err(|_| "the profile store did not open".to_string())?;
+    let pins = store.pins(id).map_err(|err| match err {
+        StoreError::Codec => "the profile lock is not allowed".to_string(),
+        _ => "the profile was not read".to_string(),
+    })?;
+    for pin in &pins {
+        let bytes = read_module_bytes(owner_dir, pin.id())
+            .map_err(|_| "the module pin does not match".to_string())?;
+        check_pin(&pins, pin.id(), pin.version(), &bytes)
+            .map_err(|_| "the module pin does not match".to_string())?;
     }
     Ok(())
 }
@@ -313,6 +420,9 @@ pub fn save_profile(
         .ok_or("the model name is not allowed")?
         .with_loop_depth(loop_depth);
     let tools = parse_tools(tools)?;
+    if !saved_profile_id_ok(id) {
+        return Err("the profile id is not allowed".to_string());
+    }
     let profile = Profile::new_with_model(id, OWNER_ID, name, tools, Some(model))
         .map_err(|_| "the profile was not accepted")?;
     let saved = profile.model().ok_or("the profile has no model")?;
@@ -415,6 +525,7 @@ fn run_loaded(
     let profile = store
         .profile_at(id, latest.id())
         .map_err(|_| "the profile was not read")?;
+    check_saved_pins(owner_dir, id)?;
     let model = profile.model().ok_or("the profile has no model")?;
     let client = LocalClient::with_timeout(Duration::from_secs(5))
         .map_err(|_| "the client was not built")?;
@@ -581,6 +692,7 @@ fn load_resume_target(
     let profile = store
         .profile_at(id, latest.id())
         .map_err(|_| "the profile was not read")?;
+    check_saved_pins(owner_dir, id)?;
     if profile.model().is_none() {
         return Err("the profile has no model".to_string());
     }
@@ -1002,8 +1114,8 @@ fn listen_text(err: ListenError) -> String {
 mod tests {
     use super::{
         deny_profile, ensure_notes, export_saved_profile, import_saved_profile, list_notes,
-        list_profiles, list_templates, read_note, resume_profile_allowing, run_profile,
-        run_profile_allowing, save_profile, start_from_template, Demo, LoopDepthAudit,
+        list_profiles, list_templates, pin_saved_module, read_note, resume_profile_allowing,
+        run_profile, run_profile_allowing, save_profile, start_from_template, Demo, LoopDepthAudit,
         TOOL_OUTPUT_CAP,
     };
     use std::io::{Read, Write};
@@ -1743,6 +1855,9 @@ mod tests {
     #[test]
     fn demo_start_refuses_a_wide_temp_dir_and_accepts_mode_0700() {
         let wide = scratch_dir("meldi-wide");
+        let mut wide_perms = std::fs::metadata(&wide).expect("meta").permissions();
+        wide_perms.set_mode(0o755);
+        std::fs::set_permissions(&wide, wide_perms).expect("wide mode");
         let err = match Demo::start_at(&wide) {
             Err(err) => err,
             Ok(_) => panic!("wide"),
@@ -1778,8 +1893,21 @@ mod tests {
         let err = import_saved_profile(&again, &bundle).expect_err("exists");
         assert_eq!(err, "the profile is already saved");
         assert!(!err.contains("home"));
+        let audit = std::fs::read_to_string(again.join("audit.jsonl")).expect("audit");
+        assert_eq!(count_import_rows(&audit, "allow"), 1);
+        assert_eq!(count_import_rows(&audit, "deny"), 1);
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&again);
+    }
+
+    fn count_import_rows(audit: &str, outcome: &str) -> usize {
+        audit
+            .lines()
+            .filter(|line| {
+                line.contains("profile-import")
+                    && line.contains(&format!("\"outcome\":\"{outcome}\""))
+            })
+            .count()
     }
 
     fn private_dir(prefix: &str) -> std::path::PathBuf {
@@ -1812,21 +1940,19 @@ mod tests {
     }
 
     #[test]
-    fn import_refuses_a_bundle_with_a_pin() {
+    fn import_saves_a_bundle_with_a_pin() {
         let root = private_dir("meldi-pin");
         let bundle = pinned_or_named_bundle(false);
-        let err = import_saved_profile(&root, &bundle).expect_err("pin");
-        assert_eq!(err, "the profile carries pins or secret names");
-        assert!(!err.contains("search"));
-        assert!(!err.contains("notes"));
-        assert!(
-            list_profiles(&root).unwrap_or_else(|_| "[]".to_string()) == "[]"
-                || !list_profiles(&root).expect("list").contains("notes")
-        );
+        import_saved_profile(&root, &bundle).expect("pin import");
+        let store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        let pins = store.pins("notes").expect("pins");
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0].id(), "search");
+        let exported = export_saved_profile(&root, "notes").expect("export");
+        assert!(exported.contains("\"id\":\"search\""));
         let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
-        assert!(audit.contains("\"outcome\":\"deny\""));
-        assert!(audit.contains("profile-import"));
-        assert!(!audit.contains("api_token"));
+        assert_eq!(count_import_rows(&audit, "allow"), 1);
+        assert_eq!(count_import_rows(&audit, "deny"), 0);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1835,11 +1961,12 @@ mod tests {
         let root = private_dir("meldi-secret-name");
         let bundle = pinned_or_named_bundle(true);
         let err = import_saved_profile(&root, &bundle).expect_err("secret");
-        assert_eq!(err, "the profile carries pins or secret names");
+        assert_eq!(err, "the profile carries secret names");
         assert!(!err.contains("api_token"));
         assert!(!list_profiles(&root).unwrap_or_default().contains("notes"));
         let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
-        assert!(audit.contains("\"outcome\":\"deny\""));
+        assert_eq!(count_import_rows(&audit, "allow"), 0);
+        assert_eq!(count_import_rows(&audit, "deny"), 1);
         assert!(!audit.contains("api_token"));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1905,6 +2032,99 @@ mod tests {
     }
 
     #[test]
+    fn save_refuses_each_bad_id_class() {
+        let long = "a".repeat(65);
+        let bad = [
+            "ho\nme",
+            "ho\u{0001}me",
+            "ho\u{202e}me",
+            "ho\u{200b}me",
+            long.as_str(),
+            "ho\\me",
+            "ho:me",
+            "ho/me",
+            ".home",
+        ];
+        for id in bad {
+            let root = private_dir("meldi-bad-save");
+            let err =
+                save_profile(&root, id, "Home", "ollama", "llama3", None, "").expect_err("bad");
+            assert_eq!(err, "the profile id is not allowed");
+            assert!(!err.contains(id));
+            assert!(!root.join("profiles").join(id).exists());
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn a_legacy_id_still_lists_and_loads() {
+        let root = private_dir("meldi-legacy");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        let from = root.join("profiles").join("home");
+        let to = root.join("profiles").join("bad:id");
+        std::fs::rename(&from, &to).expect("rename");
+        for path in [
+            to.join("profile.json"),
+            to.join("versions").join("1").join("profile.json"),
+        ] {
+            let text = std::fs::read_to_string(&path).expect("read");
+            std::fs::write(
+                &path,
+                text.replace("\"profile_id\":\"home\"", "\"profile_id\":\"bad:id\""),
+            )
+            .expect("write");
+        }
+        let listed = list_profiles(&root).expect("list");
+        assert!(listed.contains("\"id\":\"bad:id\""));
+        let store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        let latest = store.latest("bad:id").expect("latest");
+        let profile = store.profile_at("bad:id", latest.id()).expect("load");
+        assert_eq!(profile.id(), "bad:id");
+        let model = TcpListener::bind("127.0.0.1:0").expect("model");
+        let model_port = model.local_addr().expect("addr").port();
+        thread::spawn(move || {
+            let Ok((mut sock, _)) = model.accept() else {
+                return;
+            };
+            let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf);
+            let body = r#"{"response":"legacy-ok"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes());
+        });
+        let url = format!("http://127.0.0.1:{model_port}/");
+        write_endpoint(&root, &url, model_port);
+        let run = run_profile_allowing(&root, "bad:id", "hello", &[model_port]).expect("run");
+        assert_eq!(run.text, "legacy-ok");
+        let err =
+            save_profile(&root, "bad:id", "Home", "ollama", "llama3", None, "").expect_err("edit");
+        assert_eq!(err, "the profile id is not allowed");
+        assert!(!err.contains("bad:id"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pin_round_trips_through_export() {
+        let root = private_dir("meldi-pin-page");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        std::fs::create_dir(root.join("modules")).expect("modules");
+        std::fs::write(root.join("modules").join("search"), b"bytes").expect("module");
+        pin_saved_module(&root, "home", "search", "1").expect("pin");
+        let bundle = export_saved_profile(&root, "home").expect("export");
+        assert!(bundle.contains("\"id\":\"search\""));
+        let again = private_dir("meldi-pin-import");
+        import_saved_profile(&again, &bundle).expect("import");
+        let store = meldi_core::ProfileStore::open(&again.join("profiles")).expect("store");
+        assert_eq!(store.pins("home").expect("pins")[0].version(), "1");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&again);
+    }
+
+    #[test]
     fn export_accepts_a_page_saved_id() {
         for id in ["Home", "My profile"] {
             let root = private_dir("meldi-page-id");
@@ -1966,6 +2186,8 @@ mod tests {
             assert!(!listed.contains(id));
             let audit = std::fs::read_to_string(again.join("audit.jsonl")).unwrap_or_default();
             assert!(!audit.contains(id));
+            assert_eq!(count_import_rows(&audit, "allow"), 0);
+            assert_eq!(count_import_rows(&audit, "deny"), 1);
             let _ = std::fs::remove_dir_all(&again);
         }
         let _ = std::fs::remove_dir_all(&root);
@@ -1990,7 +2212,8 @@ mod tests {
             std::fs::read(root.join("profiles").join("home").join("profile.json")).expect("head");
         assert_eq!(before, after);
         let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
-        assert!(audit.contains("\"outcome\":\"deny\""));
+        assert_eq!(count_import_rows(&audit, "allow"), 0);
+        assert_eq!(count_import_rows(&audit, "deny"), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2005,9 +2228,186 @@ mod tests {
         let err = import_saved_profile(&again, &bundle).expect_err("store");
         assert_eq!(err, "the profile store did not open");
         let audit = std::fs::read_to_string(again.join("audit.jsonl")).expect("audit");
-        assert!(audit.contains("\"outcome\":\"deny\""));
+        assert_eq!(count_import_rows(&audit, "allow"), 0);
+        assert_eq!(count_import_rows(&audit, "deny"), 1);
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&again);
+    }
+
+    fn count_pin_rows(audit: &str, outcome: &str) -> usize {
+        audit
+            .lines()
+            .filter(|line| {
+                line.contains("module-pin") && line.contains(&format!("\"outcome\":\"{outcome}\""))
+            })
+            .count()
+    }
+
+    #[test]
+    fn import_audit_failure_saves_nothing() {
+        let root = private_dir("meldi-import-audit");
+        let source = private_dir("meldi-import-audit-src");
+        save_profile(&source, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        let bundle = export_saved_profile(&source, "home").expect("export");
+        std::os::unix::fs::symlink("missing-audit", root.join("audit.jsonl")).expect("link");
+        let err = import_saved_profile(&root, &bundle).expect_err("audit");
+        assert_eq!(err, "the audit row was not written");
+        assert!(!root.join("profiles").join("home").exists());
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&source);
+    }
+
+    #[test]
+    fn pin_writes_an_audit_row() {
+        let root = private_dir("meldi-pin-audit");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        std::fs::create_dir(root.join("modules")).expect("modules");
+        std::fs::write(root.join("modules").join("search"), b"bytes").expect("module");
+        pin_saved_module(&root, "home", "search", "1").expect("pin");
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert_eq!(count_pin_rows(&audit, "allow"), 1);
+        assert_eq!(count_pin_rows(&audit, "deny"), 0);
+        assert!(!audit.contains("modules"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pin_save_failure_writes_allow_and_deny() {
+        let root = private_dir("meldi-pin-save-fail");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        std::fs::create_dir(root.join("modules")).expect("modules");
+        std::fs::write(root.join("modules").join("search"), b"bytes").expect("module");
+        let head = root.join("profiles").join("home").join("profile.json");
+        let mut bytes = std::fs::read(&head).expect("head");
+        bytes.push(b'\n');
+        std::fs::write(&head, &bytes).expect("tamper");
+        let err = pin_saved_module(&root, "home", "search", "1").expect_err("save");
+        assert_eq!(err, "the module was not pinned");
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert_eq!(count_pin_rows(&audit, "allow"), 1);
+        assert_eq!(count_pin_rows(&audit, "deny"), 1);
+        assert!(!audit.contains("modules"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pin_refuses_a_symlink_a_fifo_and_an_over_cap_file() {
+        let root = private_dir("meldi-pin-file");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        std::fs::create_dir(root.join("modules")).expect("modules");
+        std::os::unix::fs::symlink("search-real", root.join("modules").join("search"))
+            .expect("link");
+        let err = pin_saved_module(&root, "home", "search", "1").expect_err("symlink");
+        assert_eq!(err, "the module was not pinned");
+        std::fs::remove_file(root.join("modules").join("search")).expect("unlink");
+        let fifo = root.join("modules").join("search");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo");
+        assert!(status.success());
+        let err = pin_saved_module(&root, "home", "search", "1").expect_err("fifo");
+        assert_eq!(err, "the module was not pinned");
+        std::fs::remove_file(&fifo).expect("rm fifo");
+        std::fs::write(&fifo, vec![0u8; 65_537]).expect("big");
+        let err = pin_saved_module(&root, "home", "search", "1").expect_err("cap");
+        assert_eq!(err, "the module was not pinned");
+        let held = root.join("modules-held");
+        std::fs::rename(root.join("modules"), &held).expect("move");
+        std::os::unix::fs::symlink(&held, root.join("modules")).expect("dir link");
+        let err = pin_saved_module(&root, "home", "search", "1").expect_err("dir");
+        assert_eq!(err, "the module was not pinned");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_matching_pin_runs_and_a_changed_pin_stops_before_the_model() {
+        let root = private_dir("meldi-pin-run");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        std::fs::create_dir(root.join("modules")).expect("modules");
+        std::fs::write(root.join("modules").join("search"), b"bytes").expect("module");
+        pin_saved_module(&root, "home", "search", "1").expect("pin");
+        let model = TcpListener::bind("127.0.0.1:0").expect("model");
+        let model_port = model.local_addr().expect("addr").port();
+        thread::spawn(move || {
+            let Ok((mut sock, _)) = model.accept() else {
+                return;
+            };
+            let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf);
+            let body = r#"{"response":"pinned-ok"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes());
+        });
+        let url = format!("http://127.0.0.1:{model_port}/");
+        write_endpoint(&root, &url, model_port);
+        let run = run_profile_allowing(&root, "home", "hello", &[model_port]).expect("run");
+        assert_eq!(run.text, "pinned-ok");
+        std::fs::write(root.join("modules").join("search"), b"changed").expect("change");
+        let closed = TcpListener::bind("127.0.0.1:0").expect("closed");
+        let closed_port = closed.local_addr().expect("addr").port();
+        drop(closed);
+        write_endpoint(
+            &root,
+            &format!("http://127.0.0.1:{closed_port}/"),
+            closed_port,
+        );
+        let err =
+            run_profile_allowing(&root, "home", "hello", &[closed_port]).expect_err("changed");
+        assert_eq!(err, "the module pin does not match");
+        std::fs::remove_file(root.join("modules").join("search")).expect("missing");
+        let err =
+            run_profile_allowing(&root, "home", "hello", &[closed_port]).expect_err("missing");
+        assert_eq!(err, "the module pin does not match");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_pin_failure_keeps_the_pause() {
+        let _guard = pause_lock();
+        let root = private_dir("meldi-pin-pause");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "read_note").expect("save");
+        std::fs::create_dir(root.join("modules")).expect("modules");
+        std::fs::write(root.join("modules").join("search"), b"bytes").expect("module");
+        pin_saved_module(&root, "home", "search", "1").expect("pin");
+        let notes = root.join("notes");
+        std::fs::create_dir(&notes).expect("notes");
+        std::fs::write(notes.join("today.md"), "note-secret-xyz").expect("note");
+        let model = TcpListener::bind("127.0.0.1:0").expect("model");
+        let model_port = model.local_addr().expect("addr").port();
+        thread::spawn(move || {
+            for body in [
+                r#"{"response":"{\"name\":\"read_note\",\"path\":\"today.md\"}"}"#,
+                r#"{"response":"finished"}"#,
+            ] {
+                let Ok((mut sock, _)) = model.accept() else {
+                    return;
+                };
+                let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf);
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes());
+            }
+        });
+        let url = format!("http://127.0.0.1:{model_port}/");
+        write_endpoint(&root, &url, model_port);
+        run_profile_allowing(&root, "home", "prompt-secret-xyz", &[model_port]).expect("pause");
+        std::fs::write(root.join("modules").join("search"), b"changed").expect("change");
+        let err = resume_profile_allowing(&root, "home", &[model_port]).expect_err("pin");
+        assert_eq!(err, "the module pin does not match");
+        std::fs::write(root.join("modules").join("search"), b"bytes").expect("restore");
+        let run = resume_profile_allowing(&root, "home", &[model_port]).expect("resume");
+        assert_eq!(run.text, "finished");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

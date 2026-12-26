@@ -41,7 +41,7 @@ File names `profile.json` and `profile.lock.json` are the PROPOSED names in `pro
 
 Each profile is a directory under the store root. The head files are the two JSON files. `versions/<id>/` holds the profile bytes, the lock bytes, and `version.json`. `version.json` holds the timestamp and the note when the note is set. The version id text has no leading zero.
 
-The lockfile this slice writes is `{}`. This slice does not pin module bytes. R-PROF-6 is a later slice. "Keep theirs" can keep other strict JSON lock bytes. It does not interpret them.
+The lockfile this slice writes is `{}`. A later pin slice stores pins in that file. "Keep theirs" accepts `{}` or a valid pin lock. Any other strict JSON lock is refused.
 
 The core has no domain field. A tool is a string on the profile. The string is data.
 
