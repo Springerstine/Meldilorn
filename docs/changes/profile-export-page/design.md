@@ -4,7 +4,9 @@ The core owns export and import. The shell loads the saved profile and calls tho
 
 `export_profile` returns the strict JSON text. The shell writes the local 128-bit owner id into that text, because a saved shell profile still carries `local-owner` and the core export refuses that name. `import_profile` checks the text, rewrites the owner id, and saves the profile. If that profile id already exists, the shell refuses with `the profile is already saved`. The stored profile stays unchanged. A failed save writes a Deny `profile-import` row.
 
-A profile id follows the store rule: one path segment. The bundle accepts that same rule, so a page-saved id such as `Home` can export and import. A lookup error other than a missing profile refuses the import and leaves the stored bytes unchanged. A store-open failure writes a Deny `profile-import` row.
+The store accepts a profile id that is one path segment. The bundle uses a tighter rule. The id is one path segment and at most 64 bytes. It has no control, bidi, or zero-width character. It has no `/`, `\`, or `:`. It does not start with a dot. `sharing_text_ok` already refuses the control, bidi, and format characters. The bundle reuses that check. `Home` and `My profile` pass. A refused id returns fixed text. The text does not echo the id. `valid_profile_id` stays unchanged.
+
+A lookup error other than a missing profile refuses the import and leaves the stored bytes unchanged. A store-open failure writes a Deny `profile-import` row. A starter whose saved profile cannot be read is not treated as missing.
 
 The shell cannot store module pins or secret names yet. If either list is not empty, the shell refuses with `the profile carries pins or secret names`, writes a Deny `profile-import` row, and saves nothing. The page says `This profile carries pins or secret names.`
 

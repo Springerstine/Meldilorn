@@ -241,8 +241,10 @@ pub fn start_from_template(owner_dir: &Path, template_id: &str) -> Result<(), St
     let profile = Profile::new(template.id, OWNER_ID, template.name, Vec::new())
         .map_err(|_| "the profile was not accepted".to_string())?;
     if let Ok(store) = ProfileStore::open(&owner_dir.join("profiles")) {
-        if store.latest(profile.id()).is_ok() {
-            return Err("the starter is already saved".to_string());
+        match store.latest(profile.id()) {
+            Ok(_) => return Err("the starter is already saved".to_string()),
+            Err(StoreError::UnknownProfile) => {}
+            Err(_) => return Err("the profile was not read".to_string()),
         }
     }
     let row = AuditRow::workflow_event(profile.owner_id(), Outcome::Allow, "template-start");
@@ -1628,6 +1630,27 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_starter_profile_is_not_treated_as_missing() {
+        let root = private_dir("meldi-starter-broken");
+        start_from_template(&root, "research").expect("start");
+        let version = root
+            .join("profiles")
+            .join("research")
+            .join("versions")
+            .join("1");
+        std::fs::remove_file(version.join("version.json")).expect("meta");
+        let before = std::fs::read(root.join("profiles").join("research").join("profile.json"))
+            .expect("head");
+        let err = start_from_template(&root, "research").expect_err("broken");
+        assert_eq!(err, "the profile was not read");
+        assert!(!err.contains("research"));
+        let after = std::fs::read(root.join("profiles").join("research").join("profile.json"))
+            .expect("head");
+        assert_eq!(before, after);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_starter_runs_after_the_owner_adds_a_model() {
         let _guard = pause_lock();
         let root = scratch_dir("meldi-starter-run");
@@ -1883,17 +1906,69 @@ mod tests {
 
     #[test]
     fn export_accepts_a_page_saved_id() {
-        let root = private_dir("meldi-home-id");
-        save_profile(&root, "Home", "Home", "ollama", "llama3", None, "").expect("save");
-        let bundle = export_saved_profile(&root, "Home").expect("export");
-        assert!(bundle.contains("\"profile_id\":\"Home\""));
-        let again = private_dir("meldi-home-import");
-        import_saved_profile(&again, &bundle).expect("import");
-        assert!(list_profiles(&again)
-            .expect("list")
-            .contains("\"id\":\"Home\""));
+        for id in ["Home", "My profile"] {
+            let root = private_dir("meldi-page-id");
+            save_profile(&root, id, id, "ollama", "llama3", None, "").expect("save");
+            let bundle = export_saved_profile(&root, id).expect("export");
+            assert!(bundle.contains(&format!("\"profile_id\":\"{id}\"")));
+            let again = private_dir("meldi-page-import");
+            import_saved_profile(&again, &bundle).expect("import");
+            assert!(list_profiles(&again)
+                .expect("list")
+                .contains(&format!("\"id\":\"{id}\"")));
+            let _ = std::fs::remove_dir_all(&root);
+            let _ = std::fs::remove_dir_all(&again);
+        }
+    }
+
+    fn json_escape_id(id: &str) -> String {
+        let mut out = String::new();
+        for ch in id.chars() {
+            match ch {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+                c => out.push(c),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn import_refuses_an_unsafe_profile_id() {
+        let root = private_dir("meldi-bad-id-src");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        let bundle = export_saved_profile(&root, "home").expect("export");
+        let long = "a".repeat(65);
+        let bad = [
+            "ho\nme",
+            "ho\u{0001}me",
+            "ho\u{202e}me",
+            "ho\u{200b}me",
+            long.as_str(),
+            "ho\\me",
+            "ho:me",
+            "ho/me",
+            ".home",
+        ];
+        for id in bad {
+            let dirty = bundle.replace(
+                "\"profile_id\":\"home\"",
+                &format!("\"profile_id\":\"{}\"", json_escape_id(id)),
+            );
+            assert_ne!(dirty, bundle);
+            let again = private_dir("meldi-bad-id");
+            let err = import_saved_profile(&again, &dirty).expect_err("bad");
+            assert_eq!(err, "the profile was not imported");
+            assert!(!err.contains(id));
+            assert!(!again.join("profiles").join(id).exists());
+            let listed = list_profiles(&again).unwrap_or_else(|_| "[]".to_string());
+            assert!(!listed.contains(id));
+            let audit = std::fs::read_to_string(again.join("audit.jsonl")).unwrap_or_default();
+            assert!(!audit.contains(id));
+            let _ = std::fs::remove_dir_all(&again);
+        }
         let _ = std::fs::remove_dir_all(&root);
-        let _ = std::fs::remove_dir_all(&again);
     }
 
     #[test]

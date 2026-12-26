@@ -44,12 +44,70 @@ WHEN an imported profile has a model and `read_note`, THE SYSTEM SHALL run, paus
 - THEN the loop finishes
 
 ### Requirement: Page-saved id
-WHEN a saved profile id is one path segment, THE SYSTEM SHALL export and import that profile.
+WHEN a saved profile id is one path segment, at most 64 bytes, and free of control, bidi, zero-width, `/`, `\`, `:`, and a leading dot, THE SYSTEM SHALL export and import that profile.
 
 #### Scenario: Home
 - WHEN the owner saves the id `Home` and exports it
 - THEN the export contains `Home`
 - AND a later import saves that id
+
+#### Scenario: Name with a space
+- WHEN the owner saves the id `My profile` and exports it
+- THEN the export contains `My profile`
+- AND a later import saves that id
+
+### Requirement: Unsafe bundle id
+WHEN an imported bundle has an unsafe profile id, THE SYSTEM SHALL refuse the import, SHALL save nothing, and SHALL keep the id out of the error and the audit file.
+
+#### Scenario: Newline
+- WHEN the bundle id contains a newline
+- THEN the error is `the profile was not imported`
+- AND nothing is saved
+- AND the error and the audit file do not contain the id
+
+#### Scenario: Control character
+- WHEN the bundle id contains a control character
+- THEN the error is `the profile was not imported`
+- AND nothing is saved
+- AND the error and the audit file do not contain the id
+
+#### Scenario: Bidi override
+- WHEN the bundle id contains U+202E
+- THEN the error is `the profile was not imported`
+- AND nothing is saved
+- AND the error and the audit file do not contain the id
+
+#### Scenario: Zero-width character
+- WHEN the bundle id contains a zero-width character
+- THEN the error is `the profile was not imported`
+- AND nothing is saved
+- AND the error and the audit file do not contain the id
+
+#### Scenario: Long id
+- WHEN the bundle id is longer than 64 bytes
+- THEN the error is `the profile was not imported`
+- AND nothing is saved
+- AND the error and the audit file do not contain the id
+
+#### Scenario: Backslash or colon
+- WHEN the bundle id contains `\` or `:`
+- THEN the error is `the profile was not imported`
+- AND nothing is saved
+- AND the error and the audit file do not contain the id
+
+#### Scenario: Slash or leading dot
+- WHEN the bundle id contains `/` or starts with a dot
+- THEN the error is `the profile was not imported`
+- AND nothing is saved
+- AND the error and the audit file do not contain the id
+
+### Requirement: Broken starter lookup
+WHEN a starter profile cannot be read, THE SYSTEM SHALL refuse the start and SHALL leave the stored profile unchanged.
+
+#### Scenario: Missing starter version metadata
+- WHEN `version.json` is missing for a saved starter
+- THEN the error is `the profile was not read`
+- AND the stored profile bytes stay the same
 
 ### Requirement: Broken profile lookup
 WHEN an existing profile cannot be read, THE SYSTEM SHALL refuse the import and SHALL leave the stored profile unchanged.
