@@ -240,7 +240,7 @@ fn paused_run(token: &PauseToken) -> ProfileRun {
         text: String::new(),
         loop_status: LoopDepthAudit::Failed,
         pause_tool: Some(token.tool().to_string()),
-        pause_input: Some(token.shown_input()),
+        pause_input: Some(token.shown_input().to_string()),
     }
 }
 
@@ -641,13 +641,7 @@ fn create_notes_dir(root: &Path) -> Result<(), String> {
 }
 
 fn safe_note(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    if bytes.is_empty() || bytes.len() > 64 || name.contains("..") {
-        return false;
-    }
-    bytes
-        .iter()
-        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    meldi_core::note_name_ok(name)
 }
 
 fn read_note(root: &Path, name: &str) -> Result<String, ToolDeny> {

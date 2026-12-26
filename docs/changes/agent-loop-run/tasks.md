@@ -8,3 +8,4 @@
 - [x] 6. Bind each pause to a one-use token and keep Deny as Deny (covers R-SAFE-2).
 - [x] 7. Show the pending tool and the sanitized input, and add Deny (covers R-WF-4).
 - [x] 8. Open a note without following a symlink, and cap the note list (covers R-TOOL-3).
+- [x] 9. Refuse a tool call before pause unless the shown input is the input that will run (covers R-TOOL-3, R-WF-4).

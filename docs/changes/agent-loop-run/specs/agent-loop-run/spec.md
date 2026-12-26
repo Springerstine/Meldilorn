@@ -23,12 +23,31 @@ WHEN the model asks for a declared tool, THE SYSTEM SHALL pause and SHALL not ru
 - AND the note is not read
 
 ### Requirement: Pause view
-WHEN a tool call pauses, THE SYSTEM SHALL show the tool and the sanitized input and SHALL omit the prompt and the note body.
+WHEN a tool call pauses, THE SYSTEM SHALL show the tool and the same input that will run and SHALL omit the prompt and the note body.
 
 #### Scenario: Shown input
-- WHEN the model input holds a control character
-- THEN the shown input drops that character
-- AND the shown input is at most 64 characters
+- WHEN the owner sees a paused `read_note` call
+- THEN the shown input is byte-for-byte the name that `read_note` will open
+
+### Requirement: Input check
+WHEN a tool call arrives, THE SYSTEM SHALL refuse it before a pause unless the tool would accept that input exactly as shown.
+
+#### Scenario: Bad name
+- WHEN `read_note` receives a name longer than 64 bytes, a control character, U+202E, a zero-width character, or a path separator
+- THEN the run returns `the tool input is not allowed`
+- AND no tool runs
+- AND no pause is held
+- AND the error does not contain the input
+
+#### Scenario: Later pause
+- WHEN a later tool call in the same loop has a bad input
+- THEN the run refuses that call
+- AND no new pause is held
+
+#### Scenario: List input
+- WHEN `list_notes` receives a non-empty input
+- THEN the run refuses the call
+- AND no pause is held
 
 ### Requirement: Approved tool
 WHEN the owner approves a paused tool, THE SYSTEM SHALL run that tool and SHALL treat the tool output as data.
