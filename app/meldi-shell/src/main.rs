@@ -66,6 +66,21 @@ fn list_profiles(state: tauri::State<'_, demo::Demo>) -> Result<String, String> 
 
 #[cfg(feature = "shell")]
 #[tauri::command]
+fn list_templates() -> String {
+    demo::list_templates()
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn start_from_template(
+    state: tauri::State<'_, demo::Demo>,
+    template_id: String,
+) -> Result<(), String> {
+    demo::start_from_template(state.owner_dir(), &template_id)
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
 fn save_profile(
     state: tauri::State<'_, demo::Demo>,
     id: String,
@@ -143,6 +158,8 @@ fn run_shell() {
         .invoke_handler(tauri::generate_handler![
             app_version,
             list_profiles,
+            list_templates,
+            start_from_template,
             save_profile,
             run_profile,
             resume_profile,
@@ -214,6 +231,8 @@ mod tests {
         for name in [
             "allow-app-version",
             "allow-list-profiles",
+            "allow-list-templates",
+            "allow-start-from-template",
             "allow-save-profile",
             "allow-run-profile",
             "allow-resume-profile",
@@ -223,6 +242,8 @@ mod tests {
         }
         assert!(build.contains("\"app_version\""));
         assert!(build.contains("\"list_profiles\""));
+        assert!(build.contains("\"list_templates\""));
+        assert!(build.contains("\"start_from_template\""));
         assert!(build.contains("\"save_profile\""));
         assert!(build.contains("\"run_profile\""));
         assert!(build.contains("\"resume_profile\""));
@@ -244,6 +265,8 @@ mod tests {
         let body = &source[start..end];
         assert!(body.contains("app_version"));
         assert!(body.contains("list_profiles"));
+        assert!(body.contains("list_templates"));
+        assert!(body.contains("start_from_template"));
         assert!(body.contains("save_profile"));
         assert!(body.contains("run_profile"));
         assert!(body.contains("resume_profile"));

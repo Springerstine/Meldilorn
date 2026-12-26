@@ -27,7 +27,14 @@ fn main() {
         let graph = advanced::page_graph();
         let rows = advanced::large_diff_fixture();
         let advanced = advanced::advanced_screen(&graph, &rows, 0, 24);
+        let starters = loop_field::starters_from_list(
+            r#"[{"id":"research","name":"Research","help":"This profile starts a research task on this computer."}]"#,
+        );
         let _ = (
+            starters
+                .first()
+                .map(|row| row.id.len() + row.name.len() + row.help.len())
+                .unwrap_or(0),
             screen.list_label,
             screen.list_help,
             screen.profiles.len(),
@@ -94,6 +101,7 @@ fn App() -> impl leptos::prelude::IntoView {
     let (run_error, set_run_error) = signal(String::new());
     let (pause_tool, set_pause_tool) = signal(String::new());
     let (pause_input, set_pause_input) = signal(String::new());
+    let (starters, set_starters) = signal(Vec::<loop_field::ListedStarter>::new());
     spawn_local(async move {
         let text = match app_version().await {
             Ok(value) => value.as_string().unwrap_or_default(),
@@ -103,6 +111,9 @@ fn App() -> impl leptos::prelude::IntoView {
     });
     spawn_local(async move {
         set_saved.set(load_saved().await);
+    });
+    spawn_local(async move {
+        set_starters.set(load_starters().await);
     });
     let name = screen.values.name.clone();
     let model = screen.values.model_name.clone();
@@ -144,6 +155,27 @@ fn App() -> impl leptos::prelude::IntoView {
                     </button>
                 </section>
             </Show>
+            <section id="starters">
+                <h1>"Starters"</h1>
+                <p>"These starters save a profile on this computer."</p>
+                <ul id="starter-list">
+                    {move || {
+                        starters
+                            .get()
+                            .into_iter()
+                            .map(|row| {
+                                let id = row.id.clone();
+                                view! {
+                                    <li>
+                                        <button type="button" on:click=move |_| start_starter(id.clone(), set_saved, set_run_error)>{row.name.clone()}</button>
+                                        <p>{row.help.clone()}</p>
+                                    </li>
+                                }
+                            })
+                            .collect_view()
+                    }}
+                </ul>
+            </section>
             <section id="profile-list">
                 <h1>{screen.list_label}</h1>
                 <p>{screen.list_help}</p>
@@ -321,6 +353,32 @@ fn App() -> impl leptos::prelude::IntoView {
 }
 
 #[cfg(target_arch = "wasm32")]
+fn start_starter(
+    template_id: String,
+    set_saved: leptos::prelude::WriteSignal<Vec<loop_field::ListedProfile>>,
+    set_run_error: leptos::prelude::WriteSignal<String>,
+) {
+    use leptos::prelude::*;
+    wasm_bindgen_futures::spawn_local(async move {
+        match bind::start_from_template(&template_id).await {
+            Ok(_) => set_saved.set(load_saved().await),
+            Err(_) => set_run_error.set(String::from("The starter was not saved.")),
+        }
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn load_starters() -> Vec<loop_field::ListedStarter> {
+    let Ok(value) = bind::list_templates().await else {
+        return Vec::new();
+    };
+    let Some(text) = value.as_string() else {
+        return Vec::new();
+    };
+    loop_field::starters_from_list(&text)
+}
+
+#[cfg(target_arch = "wasm32")]
 async fn load_saved() -> Vec<loop_field::ListedProfile> {
     use bind::list_profiles;
     let Ok(value) = list_profiles().await else {
@@ -371,6 +429,8 @@ mod tests {
         assert!(source.contains("invoke"));
         assert!(source.contains("app_version"));
         assert!(source.contains("list_profiles"));
+        assert!(source.contains("list_templates"));
+        assert!(source.contains("start_from_template"));
         assert!(source.contains("save_profile"));
         assert!(source.contains("run_profile"));
         assert!(source.contains("deny_profile"));

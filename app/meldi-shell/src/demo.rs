@@ -133,6 +133,45 @@ fn serve_loop(listener: LoopbackListener, audit_path: PathBuf) {
     }
 }
 
+/// The three starter templates. The text is fixed.
+pub fn list_templates() -> String {
+    let mut out = String::from("[");
+    for (index, template) in meldi_core::starter_templates().iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"id\":");
+        push_json(&mut out, template.id);
+        out.push_str(",\"name\":");
+        push_json(&mut out, template.name);
+        out.push_str(",\"help\":");
+        push_json(&mut out, template.help);
+        out.push('}');
+    }
+    out.push(']');
+    out
+}
+
+/// Save one starter profile. The profile id is the template id.
+pub fn start_from_template(owner_dir: &Path, template_id: &str) -> Result<(), String> {
+    let Some(template) = meldi_core::starter_templates()
+        .iter()
+        .find(|item| item.id == template_id)
+    else {
+        return Err("the template was not found".to_string());
+    };
+    let profile = Profile::new(template.id, OWNER_ID, template.name, Vec::new())
+        .map_err(|_| "the profile was not accepted".to_string())?;
+    let row = AuditRow::workflow_event(profile.owner_id(), Outcome::Allow, "template-start");
+    append_audit(owner_dir, row)?;
+    let mut store = ProfileStore::open(&owner_dir.join("profiles"))
+        .map_err(|_| "the profile store did not open".to_string())?;
+    store
+        .save(&profile, None, None)
+        .map(|_| ())
+        .map_err(|_| "the profile was not saved".to_string())
+}
+
 pub fn list_profiles(owner_dir: &Path) -> Result<String, String> {
     let store = ProfileStore::open(&owner_dir.join("profiles"))
         .map_err(|_| "the profile store did not open")?;
@@ -422,10 +461,7 @@ fn resume_after_setup(
     endpoint: &LocalEndpointConfig,
 ) -> Result<ProfileRun, String> {
     check_pending(owner_dir, id)?;
-    // A setup error must leave the pause in place.
-    let _ready = load_resume_target(owner_dir, id, endpoint)?;
-    let held = take_matching(owner_dir, id)?;
-    resume_held(owner_dir, held, endpoint)
+    resume_held(owner_dir, id, endpoint)
 }
 
 fn check_pending(owner_dir: &Path, id: &str) -> Result<(), String> {
@@ -504,10 +540,14 @@ fn take_matching(owner_dir: &Path, id: &str) -> Result<Pending, String> {
 
 fn resume_held(
     owner_dir: &Path,
-    mut held: Pending,
+    id: &str,
     endpoint: &LocalEndpointConfig,
 ) -> Result<ProfileRun, String> {
-    let (profile, client) = load_resume_target(owner_dir, &held.profile, endpoint)?;
+    // Load the profile and open the audit file before the pause leaves the slot.
+    let (profile, client) = load_resume_target(owner_dir, id, endpoint)?;
+    let mut audit = FileAudit::open(&owner_dir.join("audit.jsonl"))
+        .map_err(|_| "the audit row was not written".to_string())?;
+    let mut held = take_matching(owner_dir, id)?;
     let model = profile.model().ok_or("the profile has no model")?;
     let target = LocalTarget {
         base: endpoint.url(),
@@ -520,8 +560,6 @@ fn resume_held(
     let notes = Notes {
         root: owner_dir.join("notes"),
     };
-    let mut audit = FileAudit::open(&owner_dir.join("audit.jsonl"))
-        .map_err(|_| "the audit row was not written".to_string())?;
     let plain = PlainModel {
         client: &client,
         kind: model.kind,
@@ -870,8 +908,9 @@ fn listen_text(err: ListenError) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        deny_profile, ensure_notes, list_notes, list_profiles, read_note, resume_profile_allowing,
-        run_profile, run_profile_allowing, save_profile, Demo, LoopDepthAudit, TOOL_OUTPUT_CAP,
+        deny_profile, ensure_notes, list_notes, list_profiles, list_templates, read_note,
+        resume_profile_allowing, run_profile, run_profile_allowing, save_profile,
+        start_from_template, Demo, LoopDepthAudit, TOOL_OUTPUT_CAP,
     };
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -881,6 +920,7 @@ mod tests {
 
     #[test]
     fn the_shell_saves_lists_and_runs_one_local_model() {
+        let _guard = pause_lock();
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("clock")
@@ -1128,6 +1168,7 @@ mod tests {
 
     #[test]
     fn a_failed_run_records_the_loop_depth_and_hides_the_prompt() {
+        let _guard = pause_lock();
         let root = scratch_dir("meldi-fail");
         let mut perms = std::fs::metadata(&root).expect("meta").permissions();
         perms.set_mode(0o700);
@@ -1209,6 +1250,7 @@ mod tests {
 
     #[test]
     fn a_tool_call_pauses_and_an_approval_finishes_the_loop() {
+        let _guard = pause_lock();
         let root = scratch_dir("meldi-loop");
         let mut perms = std::fs::metadata(&root).expect("meta").permissions();
         perms.set_mode(0o700);
@@ -1299,6 +1341,7 @@ mod tests {
 
     #[test]
     fn deny_clears_the_pause_and_a_new_run_drops_an_old_pause() {
+        let _guard = pause_lock();
         let root = scratch_dir("meldi-deny");
         let mut perms = std::fs::metadata(&root).expect("meta").permissions();
         perms.set_mode(0o700);
@@ -1353,6 +1396,7 @@ mod tests {
 
     #[test]
     fn a_setup_error_keeps_the_pause() {
+        let _guard = pause_lock();
         let root = scratch_dir("meldi-keep");
         let mut perms = std::fs::metadata(&root).expect("meta").permissions();
         perms.set_mode(0o700);
@@ -1430,6 +1474,83 @@ mod tests {
         ensure_notes(&notes).expect("notes");
         assert!(read_note(&notes, "absent.md").is_err());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn starter_templates_save_and_an_unknown_id_is_refused() {
+        let root = scratch_dir("meldi-starters");
+        let mut perms = std::fs::metadata(&root).expect("meta").permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&root, perms).expect("mode");
+        let listed = list_templates();
+        assert!(listed.contains("software-development"));
+        assert!(listed.contains("research"));
+        assert!(listed.contains("cad-simulation"));
+        assert!(listed.contains("Software development"));
+        start_from_template(&root, "research").expect("start");
+        let profiles = list_profiles(&root).expect("list");
+        assert!(profiles.contains("\"id\":\"research\""));
+        assert!(profiles.contains("Research"));
+        let err = start_from_template(&root, "missing").expect_err("unknown");
+        assert_eq!(err, "the template was not found");
+        assert!(!err.contains("missing"));
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert!(audit.contains("template-start"));
+        assert!(!audit.contains("research task"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_audit_setup_error_keeps_the_pause() {
+        let _guard = pause_lock();
+        let root = scratch_dir("meldi-audit-keep");
+        let mut perms = std::fs::metadata(&root).expect("meta").permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&root, perms).expect("mode");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "read_note").expect("save");
+        let notes = root.join("notes");
+        std::fs::create_dir(&notes).expect("notes");
+        std::fs::write(notes.join("today.md"), "note-secret-xyz").expect("note");
+        let model = TcpListener::bind("127.0.0.1:0").expect("model");
+        let model_port = model.local_addr().expect("addr").port();
+        thread::spawn(move || {
+            for body in [
+                r#"{"response":"{\"name\":\"read_note\",\"path\":\"today.md\"}"}"#,
+                r#"{"response":"finished"}"#,
+            ] {
+                let Ok((mut sock, _)) = model.accept() else {
+                    return;
+                };
+                let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf);
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes());
+            }
+        });
+        let url = format!("http://127.0.0.1:{model_port}/");
+        write_endpoint(&root, &url, model_port);
+        run_profile_allowing(&root, "home", "prompt-secret-xyz", &[model_port]).expect("pause");
+        let audit_path = root.join("audit.jsonl");
+        std::fs::remove_file(&audit_path).expect("remove");
+        std::os::unix::fs::symlink("missing-audit", &audit_path).expect("link");
+        let err = resume_profile_allowing(&root, "home", &[model_port]).expect_err("audit");
+        assert_eq!(err, "the audit row was not written");
+        assert!(!err.contains("today.md"));
+        assert!(!err.contains("prompt-secret-xyz"));
+        std::fs::remove_file(&audit_path).expect("unlink");
+        let run = resume_profile_allowing(&root, "home", &[model_port]).expect("resume");
+        assert_eq!(run.text, "finished");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn pause_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|err| err.into_inner())
     }
 
     fn scratch_dir(prefix: &str) -> std::path::PathBuf {

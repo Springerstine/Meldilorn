@@ -113,6 +113,7 @@ mod tests {
         assert_eq!(screen.controls.len(), 5);
         let page = include_str!("main.rs");
         assert!(page.contains("id=\"profile-list\""));
+        assert!(page.contains("id=\"starters\""));
         assert!(page.contains("id=\"profile-editor\""));
         assert!(!page.contains("inner_html"));
         assert!(!page.contains("canvas"));
