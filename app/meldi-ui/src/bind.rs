@@ -126,6 +126,14 @@ pub async fn copy_profile(from_id: &str, to_id: &str) -> Result<JsValue, JsValue
     .await
 }
 
+pub async fn memory_mode(id: &str) -> Result<JsValue, JsValue> {
+    invoke_args("memory_mode", object(&[("id", id)])?).await
+}
+
+pub async fn set_memory_mode(id: &str, mode: &str) -> Result<JsValue, JsValue> {
+    invoke_args("set_memory_mode", object(&[("id", id), ("mode", mode)])?).await
+}
+
 fn object(pairs: &[(&str, &str)]) -> Result<JsValue, JsValue> {
     let object = js_sys::Object::new();
     for (key, value) in pairs {

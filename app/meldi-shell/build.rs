@@ -22,6 +22,8 @@ fn main() {
             "diff_versions",
             "rollback_profile",
             "copy_profile",
+            "memory_mode",
+            "set_memory_mode",
         ]);
         let attrs = tauri_build::Attributes::new().app_manifest(manifest);
         if let Err(error) = tauri_build::try_build(attrs) {
