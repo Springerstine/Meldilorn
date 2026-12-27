@@ -94,19 +94,31 @@ fn save_profile(
     copy_id: String,
 ) -> Result<(), String> {
     let depth = meldi_core::LoopDepth::parse_field(&loop_depth).map_err(|err| err.to_string())?;
-    demo::save_profile_choice(
-        state.owner_dir(),
-        demo::PageSave {
-            id: &id,
-            name: &name,
-            kind: &kind,
-            model_name: &model_name,
-            loop_depth: depth,
-            tools: &tools,
-            save_choice: &save_choice,
-            copy_id: &copy_id,
-        },
-    )
+    if save_choice.is_empty() {
+        demo::save_profile(
+            state.owner_dir(),
+            &id,
+            &name,
+            &kind,
+            &model_name,
+            depth,
+            &tools,
+        )
+    } else {
+        demo::save_profile_choice(
+            state.owner_dir(),
+            demo::PageSave {
+                id: &id,
+                name: &name,
+                kind: &kind,
+                model_name: &model_name,
+                loop_depth: depth,
+                tools: &tools,
+                save_choice: &save_choice,
+                copy_id: &copy_id,
+            },
+        )
+    }
 }
 
 #[cfg(feature = "shell")]
