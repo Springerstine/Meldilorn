@@ -109,6 +109,8 @@ fn App() -> impl leptos::prelude::IntoView {
     let (module_id, set_module_id) = signal(String::new());
     let (module_version, set_module_version) = signal(String::new());
     let (copy_to, set_copy_to) = signal(String::new());
+    let (save_copy_id, set_save_copy_id) = signal(String::new());
+    let (save_conflict, set_save_conflict) = signal(false);
     let (from_version, set_from_version) = signal(String::new());
     let (to_version, set_to_version) = signal(String::new());
     let (rollback_version, set_rollback_version) = signal(String::new());
@@ -235,22 +237,101 @@ fn App() -> impl leptos::prelude::IntoView {
                         return;
                     }
                     spawn_local(async move {
-                        match save_profile(&id, &id, &kind, &model, &depth, &tool_text).await {
+                        match save_profile(&id, &id, &kind, &model, &depth, &tool_text, "", "").await {
                             Ok(_) => {
+                                set_save_conflict.set(false);
                                 set_loop_depth.set(loop_field::depth_after_save_or_switch());
                                 set_saved.set(load_saved().await);
+                                set_run_error.set(String::new());
                             }
                             Err(err) => {
                                 let raw = err.as_string().unwrap_or_default();
-                                if raw.contains("the profile id is not allowed") {
+                                if raw.contains("an outside edit stops this save") {
+                                    set_save_conflict.set(true);
+                                    set_run_error.set(String::from("An outside edit stops this save."));
+                                } else if raw.contains("the profile id is not allowed") {
+                                    set_save_conflict.set(false);
                                     set_run_error.set(String::from("The profile id is not allowed."));
                                 } else {
+                                    set_save_conflict.set(false);
                                     set_run_error.set(String::from("The profile was not saved."));
                                 }
                             }
                         }
                     });
                 }>"Save"</button>
+                {move || save_conflict.get().then(|| view! {
+                    <p>"Keep mine writes the profile on this page."</p>
+                    <button id="keep-mine" on:click=move |_| {
+                        let id = profile_name.get();
+                        let kind = model_kind.get();
+                        let model = model_name.get();
+                        let depth = loop_depth.get();
+                        let tool_text = tools.get();
+                        spawn_local(async move {
+                            match save_profile(&id, &id, &kind, &model, &depth, &tool_text, "Keep mine", "").await {
+                                Ok(_) => {
+                                    set_save_conflict.set(false);
+                                    set_loop_depth.set(loop_field::depth_after_save_or_switch());
+                                    set_saved.set(load_saved().await);
+                                    set_run_error.set(String::new());
+                                }
+                                Err(_) => set_run_error.set(String::from("The profile was not saved.")),
+                            }
+                        });
+                    }>"Keep mine"</button>
+                    <p>"Keep theirs writes the profile that is on disk."</p>
+                    <button id="keep-theirs" on:click=move |_| {
+                        let id = profile_name.get();
+                        let kind = model_kind.get();
+                        let model = model_name.get();
+                        let depth = loop_depth.get();
+                        let tool_text = tools.get();
+                        spawn_local(async move {
+                            match save_profile(&id, &id, &kind, &model, &depth, &tool_text, "Keep theirs", "").await {
+                                Ok(_) => {
+                                    set_save_conflict.set(false);
+                                    set_loop_depth.set(loop_field::depth_after_save_or_switch());
+                                    set_saved.set(load_saved().await);
+                                    set_run_error.set(String::new());
+                                }
+                                Err(_) => set_run_error.set(String::from("The profile was not saved.")),
+                            }
+                        });
+                    }>"Keep theirs"</button>
+                    <label for="save-copy-id">"Save as copy name"</label>
+                    <input id="save-copy-id" type="text" on:input=move |ev| set_save_copy_id.set(event_target_value(&ev))/>
+                    <p>"Save as copy writes a new profile and leaves the open profile in place."</p>
+                    <button id="save-as-copy" on:click=move |_| {
+                        let id = profile_name.get();
+                        let kind = model_kind.get();
+                        let model = model_name.get();
+                        let depth = loop_depth.get();
+                        let tool_text = tools.get();
+                        let copy_id = save_copy_id.get();
+                        spawn_local(async move {
+                            match save_profile(&id, &id, &kind, &model, &depth, &tool_text, "Save as copy", &copy_id).await {
+                                Ok(_) => {
+                                    set_save_conflict.set(false);
+                                    set_saved.set(load_saved().await);
+                                    set_run_error.set(String::new());
+                                }
+                                Err(err) => {
+                                    let raw = err.as_string().unwrap_or_default();
+                                    if raw.contains("the profile id is not allowed") {
+                                        set_run_error.set(String::from("The profile id is not allowed."));
+                                    } else if raw.contains("the profile is already saved") {
+                                        set_run_error.set(String::from("The profile is already saved."));
+                                    } else if raw.contains("the copy uses the same profile id") {
+                                        set_run_error.set(String::from("The copy uses the same profile id."));
+                                    } else {
+                                        set_run_error.set(String::from("The profile was not saved."));
+                                    }
+                                }
+                            }
+                        });
+                    }>"Save as copy"</button>
+                })}
                 <button id="export-profile" on:click=move |_| {
                     let id = profile_name.get();
                     spawn_local(async move {
@@ -610,6 +691,8 @@ mod tests {
             "toId",
             "fromVersion",
             "toVersion",
+            "saveChoice",
+            "copyId",
         ] {
             assert!(bind.contains(&format!("\"{key}\"")), "{key}");
         }
@@ -620,6 +703,10 @@ mod tests {
         assert!(page.contains("Add a model and save."));
         assert!(page.contains("The starter is already saved."));
         assert!(page.contains("set_profile_name.set(template_id)"));
+        assert!(page.contains("Keep mine"));
+        assert!(page.contains("Keep theirs"));
+        assert!(page.contains("Save as copy"));
+        assert!(page.contains("An outside edit stops this save."));
     }
 
     #[test]
@@ -648,6 +735,10 @@ mod tests {
         assert!(source.contains("save_profile"));
         assert!(source.contains("\"modelName\""));
         assert!(source.contains("\"loopDepth\""));
+        assert!(source.contains("\"saveChoice\""));
+        assert!(source.contains("\"copyId\""));
+        assert!(!source.contains("\"save_choice\""));
+        assert!(!source.contains("\"copy_id\""));
         assert!(source.contains("\"templateId\""));
         assert!(!source.contains("\"model_name\""));
         assert!(!source.contains("\"loop_depth\""));

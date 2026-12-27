@@ -13,8 +13,8 @@ use meldi_core::{
     check_imported_profile, check_pin, export_profile, owner_id_from_bytes, pin_module,
     resume_tool_loop, run_tool_loop, saved_profile_id_ok, AskDeclared, AuditPort, AuditRow,
     ClientError, LocalKind, LocalTarget, LoopDepthAudit, LoopError, LoopResult, ModelRef,
-    ModelRunNote, Outcome, PauseToken, Profile, ProfileStore, SafetyProfile, StoreError, ToolDeny,
-    ToolHost, WorkflowGraph, LIST_NOTES_CAP, PAYLOAD_CAP, TOOL_OUTPUT_CAP,
+    ModelRunNote, Outcome, PauseToken, Profile, ProfileStore, SafetyProfile, SaveChoice,
+    StoreError, ToolDeny, ToolHost, WorkflowGraph, LIST_NOTES_CAP, PAYLOAD_CAP, TOOL_OUTPUT_CAP,
 };
 #[cfg(test)]
 use meldi_local::health_is_pq;
@@ -542,15 +542,45 @@ pub fn save_profile(
     loop_depth: Option<meldi_core::LoopDepth>,
     tools: &str,
 ) -> Result<(), String> {
-    let kind = LocalKind::parse(kind).ok_or("the model kind is not known")?;
-    let model = ModelRef::new(kind, model_name)
+    save_profile_choice(
+        owner_dir,
+        PageSave {
+            id,
+            name,
+            kind,
+            model_name,
+            loop_depth,
+            tools,
+            save_choice: "",
+            copy_id: "",
+        },
+    )
+}
+
+/// One page save. An empty choice is a normal save.
+pub struct PageSave<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub kind: &'a str,
+    pub model_name: &'a str,
+    pub loop_depth: Option<meldi_core::LoopDepth>,
+    pub tools: &'a str,
+    pub save_choice: &'a str,
+    pub copy_id: &'a str,
+}
+
+/// Save a profile. An empty choice is a normal save. The three labels resolve an outside edit.
+pub fn save_profile_choice(owner_dir: &Path, request: PageSave<'_>) -> Result<(), String> {
+    let kind = LocalKind::parse(request.kind).ok_or("the model kind is not known")?;
+    let model = ModelRef::new(kind, request.model_name)
         .ok_or("the model name is not allowed")?
-        .with_loop_depth(loop_depth);
-    let tools = parse_tools(tools)?;
-    if !saved_profile_id_ok(id) {
+        .with_loop_depth(request.loop_depth);
+    let tools = parse_tools(request.tools)?;
+    if !saved_profile_id_ok(request.id) {
         return Err("the profile id is not allowed".to_string());
     }
-    let profile = Profile::new_with_model(id, OWNER_ID, name, tools, Some(model))
+    let choice = parse_save_choice(request.save_choice, request.copy_id)?;
+    let profile = Profile::new_with_model(request.id, OWNER_ID, request.name, tools, Some(model))
         .map_err(|_| "the profile was not accepted")?;
     let saved = profile.model().ok_or("the profile has no model")?;
     let row = AuditRow::profile_save(profile.owner_id(), profile.id(), saved.kind, &saved.name);
@@ -559,9 +589,9 @@ pub fn save_profile(
         .map_err(|_| "the profile store did not open".to_string())
         .and_then(|mut store| {
             store
-                .save(&profile, None, None)
+                .save(&profile, None, choice)
                 .map(|_| ())
-                .map_err(|_| "the profile was not saved".to_string())
+                .map_err(save_store_error)
         });
     if let Err(err) = store_result {
         let deny = AuditRow::profile_save_denied(
@@ -574,6 +604,34 @@ pub fn save_profile(
         return Err(err);
     }
     Ok(())
+}
+
+fn parse_save_choice<'a>(
+    save_choice: &str,
+    copy_id: &'a str,
+) -> Result<Option<SaveChoice<'a>>, String> {
+    match save_choice {
+        "" => Ok(None),
+        "Keep mine" => Ok(Some(SaveChoice::KeepMine)),
+        "Keep theirs" => Ok(Some(SaveChoice::KeepTheirs)),
+        "Save as copy" => {
+            if !saved_profile_id_ok(copy_id) {
+                return Err("the profile id is not allowed".to_string());
+            }
+            Ok(Some(SaveChoice::SaveAsCopy { new_id: copy_id }))
+        }
+        _ => Err("the save choice is not allowed".to_string()),
+    }
+}
+
+fn save_store_error(err: StoreError) -> String {
+    match err {
+        StoreError::OutsideEdit => "an outside edit stops this save".to_string(),
+        StoreError::SameId => "the copy uses the same profile id".to_string(),
+        StoreError::ProfileExists => "the profile is already saved".to_string(),
+        StoreError::BadId => "the profile id is not allowed".to_string(),
+        _ => "the profile was not saved".to_string(),
+    }
 }
 
 pub struct ProfileRun {
@@ -1243,8 +1301,8 @@ mod tests {
         copy_profile, deny_profile, diff_versions, ensure_notes, export_saved_profile,
         import_saved_profile, list_notes, list_profiles, list_templates, list_versions,
         pin_saved_module, read_note, resume_profile_allowing, rollback_profile, run_profile,
-        run_profile_allowing, save_profile, start_from_template, Demo, LoopDepthAudit,
-        TOOL_OUTPUT_CAP,
+        run_profile_allowing, save_profile, save_profile_choice, start_from_template, Demo,
+        LoopDepthAudit, PageSave, TOOL_OUTPUT_CAP,
     };
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -1474,7 +1532,7 @@ mod tests {
         std::fs::set_permissions(&head, file_perms).expect("file mode");
         let err =
             save_profile(&root, "home", "Away", "ollama", "llama3", None, "").expect_err("second");
-        assert_eq!(err, "the profile was not saved");
+        assert_eq!(err, "an outside edit stops this save");
         let store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
         let version = store.latest("home").expect("latest");
         assert_eq!(version.id(), 1);
@@ -2358,6 +2416,177 @@ mod tests {
         assert_eq!(count_label_rows(&audit, "profile-rollback", "allow"), 2);
         assert_eq!(count_label_rows(&audit, "profile-rollback", "deny"), 1);
         assert!(!audit.contains("read_note"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn write_outside_name(root: &std::path::Path, id: &str, name: &str) {
+        let path = root.join("profiles").join(id).join("profile.json");
+        let text = std::fs::read_to_string(&path).expect("head");
+        let updated = text.replace("\"name\":\"Home\"", &format!("\"name\":\"{name}\""));
+        assert_ne!(updated, text);
+        std::fs::write(&path, updated).expect("outside");
+    }
+
+    #[test]
+    fn an_outside_edit_stops_the_page_save_and_offers_the_three_labels() {
+        let root = private_dir("meldi-save-conflict");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        write_outside_name(&root, "home", "Disk");
+        let err = save_profile(&root, "home", "Home", "ollama", "llama3", None, "read_note")
+            .expect_err("outside");
+        assert_eq!(err, "an outside edit stops this save");
+        let store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        assert_eq!(store.history("home").expect("history").len(), 1);
+        let labels = meldi_core::save_conflict_labels();
+        assert_eq!(labels, ["Keep mine", "Keep theirs", "Save as copy"]);
+        let page = include_str!("../../meldi-ui/src/main.rs");
+        assert!(page.contains("Keep mine"));
+        assert!(page.contains("Keep theirs"));
+        assert!(page.contains("Save as copy"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn keep_mine_writes_the_page_profile() {
+        let root = private_dir("meldi-keep-mine");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        write_outside_name(&root, "home", "Disk");
+        save_profile_choice(
+            &root,
+            PageSave {
+                id: "home",
+                name: "Home",
+                kind: "ollama",
+                model_name: "llama3",
+                loop_depth: None,
+                tools: "read_note",
+                save_choice: "Keep mine",
+                copy_id: "",
+            },
+        )
+        .expect("keep mine");
+        let store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        let latest = store.latest("home").expect("latest");
+        assert_eq!(
+            store
+                .profile_at("home", latest.id())
+                .expect("profile")
+                .tools(),
+            &["read_note".to_string()]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn keep_theirs_writes_the_outside_bytes() {
+        let root = private_dir("meldi-keep-theirs");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        write_outside_name(&root, "home", "Disk");
+        let outside = std::fs::read(root.join("profiles").join("home").join("profile.json"))
+            .expect("outside");
+        save_profile_choice(
+            &root,
+            PageSave {
+                id: "home",
+                name: "Home",
+                kind: "ollama",
+                model_name: "llama3",
+                loop_depth: None,
+                tools: "",
+                save_choice: "Keep theirs",
+                copy_id: "",
+            },
+        )
+        .expect("keep theirs");
+        let store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        let history = store.history("home").expect("history");
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[1].profile_bytes(), outside.as_slice());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn save_as_copy_leaves_the_original_and_refuses_a_used_id() {
+        let root = private_dir("meldi-save-copy");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        save_profile(&root, "other", "Home", "ollama", "llama3", None, "").expect("other");
+        write_outside_name(&root, "home", "Disk");
+        let before =
+            std::fs::read(root.join("profiles").join("home").join("profile.json")).expect("head");
+        save_profile_choice(
+            &root,
+            PageSave {
+                id: "home",
+                name: "Home",
+                kind: "ollama",
+                model_name: "llama3",
+                loop_depth: None,
+                tools: "read_note",
+                save_choice: "Save as copy",
+                copy_id: "home-copy",
+            },
+        )
+        .expect("copy");
+        let store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        assert_eq!(store.history("home").expect("home").len(), 1);
+        assert_eq!(store.history("home-copy").expect("copy").len(), 1);
+        assert_eq!(
+            std::fs::read(root.join("profiles").join("home").join("profile.json")).expect("head"),
+            before
+        );
+        let same = save_profile_choice(
+            &root,
+            PageSave {
+                id: "home",
+                name: "Home",
+                kind: "ollama",
+                model_name: "llama3",
+                loop_depth: None,
+                tools: "",
+                save_choice: "Save as copy",
+                copy_id: "home",
+            },
+        )
+        .expect_err("same");
+        assert_eq!(same, "the copy uses the same profile id");
+        let target_before =
+            std::fs::read(root.join("profiles").join("other").join("profile.json")).expect("other");
+        let used = save_profile_choice(
+            &root,
+            PageSave {
+                id: "home",
+                name: "Home",
+                kind: "ollama",
+                model_name: "llama3",
+                loop_depth: None,
+                tools: "",
+                save_choice: "Save as copy",
+                copy_id: "other",
+            },
+        )
+        .expect_err("used");
+        assert_eq!(used, "the profile is already saved");
+        assert_eq!(
+            std::fs::read(root.join("profiles").join("other").join("profile.json")).expect("other"),
+            target_before
+        );
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        let allows = audit
+            .lines()
+            .filter(|line| {
+                line.contains("\"action\":\"profile-save\"")
+                    && line.contains("\"outcome\":\"allow\"")
+            })
+            .count();
+        let denies = audit
+            .lines()
+            .filter(|line| {
+                line.contains("\"action\":\"profile-save\"")
+                    && line.contains("\"outcome\":\"deny\"")
+            })
+            .count();
+        assert!(allows >= 1);
+        assert!(denies >= 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 

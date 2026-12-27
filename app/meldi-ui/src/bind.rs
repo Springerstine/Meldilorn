@@ -35,6 +35,7 @@ pub async fn start_from_template(template_id: &str) -> Result<JsValue, JsValue> 
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn save_profile(
     id: &str,
     name: &str,
@@ -42,6 +43,8 @@ pub async fn save_profile(
     model_name: &str,
     loop_depth: &str,
     tools: &str,
+    save_choice: &str,
+    copy_id: &str,
 ) -> Result<JsValue, JsValue> {
     invoke_args(
         "save_profile",
@@ -52,6 +55,8 @@ pub async fn save_profile(
             ("modelName", model_name),
             ("loopDepth", loop_depth),
             ("tools", tools),
+            ("saveChoice", save_choice),
+            ("copyId", copy_id),
         ])?,
     )
     .await
