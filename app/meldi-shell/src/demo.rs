@@ -372,6 +372,133 @@ pub fn start_from_template(owner_dir: &Path, template_id: &str) -> Result<(), St
     Ok(())
 }
 
+/// List the saved versions of one profile. The list has no profile bytes.
+pub fn list_versions(owner_dir: &Path, id: &str) -> Result<String, String> {
+    let store = ProfileStore::open(&owner_dir.join("profiles"))
+        .map_err(|_| "the profile store did not open".to_string())?;
+    let versions = store.history(id).map_err(version_read_error)?;
+    let mut out = String::from("[");
+    for (index, version) in versions.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"version\":");
+        out.push_str(&version.id().to_string());
+        out.push_str(",\"timestamp\":");
+        out.push_str(&version.timestamp().to_string());
+        out.push_str(",\"note\":");
+        match version.note() {
+            Some(note) => push_json(&mut out, note),
+            None => out.push_str("null"),
+        }
+        out.push('}');
+    }
+    out.push(']');
+    Ok(out)
+}
+
+/// Name each tool that differs between two versions.
+pub fn diff_versions(
+    owner_dir: &Path,
+    id: &str,
+    from_version: &str,
+    to_version: &str,
+) -> Result<String, String> {
+    let from = parse_version(from_version)?;
+    let to = parse_version(to_version)?;
+    let store = ProfileStore::open(&owner_dir.join("profiles"))
+        .map_err(|_| "the profile store did not open".to_string())?;
+    let diff = store.diff(id, from, to).map_err(version_read_error)?;
+    Ok(diff.to_string())
+}
+
+/// Restore an earlier version as a new version. Later versions stay.
+pub fn rollback_profile(owner_dir: &Path, id: &str, version: &str) -> Result<(), String> {
+    let version = parse_version(version)?;
+    let mut store = ProfileStore::open(&owner_dir.join("profiles"))
+        .map_err(|_| "the profile store did not open".to_string())?;
+    let latest = store.latest(id).map_err(version_read_error)?;
+    let profile = store
+        .profile_at(id, latest.id())
+        .map_err(|_| "the profile was not read".to_string())?;
+    let allow = AuditRow::workflow_event(profile.owner_id(), Outcome::Allow, "profile-rollback");
+    append_audit(owner_dir, allow)?;
+    if store.rollback(id, version, None).is_err() {
+        let deny = AuditRow::workflow_event(profile.owner_id(), Outcome::Deny, "profile-rollback");
+        append_audit(owner_dir, deny)?;
+        return Err(rollback_error(&store, id, version));
+    }
+    Ok(())
+}
+
+/// Copy one profile to a new id. The copy keeps the pins.
+pub fn copy_profile(owner_dir: &Path, from_id: &str, to_id: &str) -> Result<(), String> {
+    if !saved_profile_id_ok(to_id) {
+        return Err("the profile id is not allowed".to_string());
+    }
+    let mut store = ProfileStore::open(&owner_dir.join("profiles"))
+        .map_err(|_| "the profile store did not open".to_string())?;
+    let latest = store.latest(from_id).map_err(version_read_error)?;
+    let profile = store
+        .profile_at(from_id, latest.id())
+        .map_err(|_| "the profile was not read".to_string())?;
+    let allow = AuditRow::workflow_event(profile.owner_id(), Outcome::Allow, "profile-copy");
+    append_audit(owner_dir, allow)?;
+    match store.copy(from_id, to_id) {
+        Ok(_) => Ok(()),
+        Err(err) => {
+            let deny = AuditRow::workflow_event(profile.owner_id(), Outcome::Deny, "profile-copy");
+            append_audit(owner_dir, deny)?;
+            Err(copy_error(err))
+        }
+    }
+}
+
+fn parse_version(text: &str) -> Result<u64, String> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err("the version is not allowed".to_string());
+    }
+    if text.len() > 1 && text.starts_with('0') {
+        return Err("the version is not allowed".to_string());
+    }
+    let version = text
+        .parse::<u64>()
+        .map_err(|_| "the version is not allowed".to_string())?;
+    if version == 0 {
+        return Err("the version is not allowed".to_string());
+    }
+    Ok(version)
+}
+
+fn version_read_error(err: StoreError) -> String {
+    match err {
+        StoreError::Codec => "the profile lock is not allowed".to_string(),
+        StoreError::UnknownProfile => "the profile was not found".to_string(),
+        StoreError::UnknownVersion => "the version is not in the profile".to_string(),
+        _ => "the profile was not read".to_string(),
+    }
+}
+
+fn rollback_error(store: &ProfileStore, id: &str, version: u64) -> String {
+    match store.history(id) {
+        Ok(versions) if versions.iter().any(|item| item.id() == version) => {
+            "an outside edit stops this save".to_string()
+        }
+        Ok(_) => "the version is not in the profile".to_string(),
+        Err(err) => version_read_error(err),
+    }
+}
+
+fn copy_error(err: StoreError) -> String {
+    match err {
+        StoreError::SameId => "the copy uses the same profile id".to_string(),
+        StoreError::ProfileExists => "the profile is already saved".to_string(),
+        StoreError::BadId => "the profile id is not allowed".to_string(),
+        StoreError::Codec => "the profile lock is not allowed".to_string(),
+        _ => "the profile was not copied".to_string(),
+    }
+}
+
 pub fn list_profiles(owner_dir: &Path) -> Result<String, String> {
     let store = ProfileStore::open(&owner_dir.join("profiles"))
         .map_err(|_| "the profile store did not open")?;
@@ -1113,9 +1240,10 @@ fn listen_text(err: ListenError) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        deny_profile, ensure_notes, export_saved_profile, import_saved_profile, list_notes,
-        list_profiles, list_templates, pin_saved_module, read_note, resume_profile_allowing,
-        run_profile, run_profile_allowing, save_profile, start_from_template, Demo, LoopDepthAudit,
+        copy_profile, deny_profile, diff_versions, ensure_notes, export_saved_profile,
+        import_saved_profile, list_notes, list_profiles, list_templates, list_versions,
+        pin_saved_module, read_note, resume_profile_allowing, rollback_profile, run_profile,
+        run_profile_allowing, save_profile, start_from_template, Demo, LoopDepthAudit,
         TOOL_OUTPUT_CAP,
     };
     use std::io::{Read, Write};
@@ -2119,9 +2247,102 @@ mod tests {
         let again = private_dir("meldi-pin-import");
         import_saved_profile(&again, &bundle).expect("import");
         let store = meldi_core::ProfileStore::open(&again.join("profiles")).expect("store");
-        assert_eq!(store.pins("home").expect("pins")[0].version(), "1");
+        let pins = store.pins("home").expect("pins");
+        assert_eq!(pins[0].version(), "1");
+        let expected = meldi_core::pin_module("search", "1", b"bytes").expect("digest");
+        assert_eq!(pins[0].digest(), expected.digest());
+        assert!(bundle.contains(expected.digest()));
+        std::fs::create_dir(again.join("modules")).expect("modules");
+        std::fs::write(again.join("modules").join("search"), b"bytes").expect("module");
+        meldi_core::check_pin(&pins, "search", "1", b"bytes").expect("digest check");
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&again);
+    }
+
+    #[test]
+    fn copy_keeps_the_pin_and_refuses_a_used_id() {
+        let root = private_dir("meldi-copy");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "read_note").expect("save");
+        std::fs::create_dir(root.join("modules")).expect("modules");
+        std::fs::write(root.join("modules").join("search"), b"bytes").expect("module");
+        pin_saved_module(&root, "home", "search", "1").expect("pin");
+        copy_profile(&root, "home", "home-copy").expect("copy");
+        let listed = list_profiles(&root).expect("list");
+        assert!(listed.contains("\"id\":\"home-copy\""));
+        let store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        let pins = store.pins("home-copy").expect("pins");
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0].id(), "search");
+        let same = copy_profile(&root, "home", "home").expect_err("same");
+        assert_eq!(same, "the copy uses the same profile id");
+        assert!(!same.contains("home"));
+        let exists = copy_profile(&root, "home", "home-copy").expect_err("exists");
+        assert_eq!(exists, "the profile is already saved");
+        let bad = copy_profile(&root, "home", "bad:id").expect_err("bad");
+        assert_eq!(bad, "the profile id is not allowed");
+        assert!(!bad.contains("bad:id"));
+        assert!(!list_profiles(&root)
+            .expect("list")
+            .contains("\"id\":\"bad:id\""));
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert!(audit.contains("\"action\":\"profile-copy\""));
+        assert_eq!(count_label_rows(&audit, "profile-copy", "allow"), 3);
+        assert_eq!(count_label_rows(&audit, "profile-copy", "deny"), 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_failed_copy_writes_one_allow_and_one_deny() {
+        let root = private_dir("meldi-copy-audit");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        save_profile(&root, "home-copy", "Copy", "ollama", "llama3", None, "").expect("save");
+        let exists = copy_profile(&root, "home", "home-copy").expect_err("exists");
+        assert_eq!(exists, "the profile is already saved");
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert_eq!(count_label_rows(&audit, "profile-copy", "allow"), 1);
+        assert_eq!(count_label_rows(&audit, "profile-copy", "deny"), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn versions_list_diff_and_rollback_keep_history() {
+        let root = private_dir("meldi-versions");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "read_note").expect("save");
+        let listed = list_versions(&root, "home").expect("versions");
+        assert!(listed.contains("\"version\":1"));
+        assert!(listed.contains("\"version\":2"));
+        assert!(!listed.contains("schema_version"));
+        let diff = diff_versions(&root, "home", "1", "2").expect("diff");
+        assert_eq!(diff, "read_note");
+        rollback_profile(&root, "home", "1").expect("rollback");
+        let store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        let history = store.history("home").expect("history");
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[2].profile_bytes(), history[0].profile_bytes());
+        assert_eq!(history[1].id(), 2);
+        let profile_path = root.join("profiles").join("home").join("profile.json");
+        let mut bytes = std::fs::read(&profile_path).expect("head");
+        bytes.push(b' ');
+        std::fs::write(&profile_path, bytes).expect("dirty");
+        let err = rollback_profile(&root, "home", "1").expect_err("outside");
+        assert_eq!(err, "an outside edit stops this save");
+        assert_eq!(store.history("home").expect("history").len(), 3);
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert_eq!(count_label_rows(&audit, "profile-rollback", "allow"), 2);
+        assert_eq!(count_label_rows(&audit, "profile-rollback", "deny"), 1);
+        assert!(!audit.contains("read_note"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn count_label_rows(audit: &str, label: &str, outcome: &str) -> usize {
+        audit
+            .lines()
+            .filter(|line| {
+                line.contains(&format!("\"action\":\"{label}\""))
+                    && line.contains(&format!("\"outcome\":\"{outcome}\""))
+            })
+            .count()
     }
 
     #[test]
