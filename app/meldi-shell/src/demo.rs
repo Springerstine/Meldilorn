@@ -2782,10 +2782,16 @@ mod tests {
         assert_eq!(err, meldi_core::StoreError::Codec);
         assert_eq!(save_store_error(err), "the profile lock is not allowed");
         let page = include_str!("../../meldi-ui/src/main.rs");
-        let keep_mine = page
+        let after_mine = page
             .split("id=\"keep-mine\"")
             .nth(1)
             .expect("keep mine button");
+        assert!(after_mine.contains("id=\"keep-theirs\""));
+        let keep_mine = after_mine
+            .split("id=\"keep-theirs\"")
+            .next()
+            .expect("keep mine handler");
+        assert!(!keep_mine.contains("id=\"keep-theirs\""));
         assert!(keep_mine.contains("the profile lock is not allowed"));
         assert!(keep_mine.contains("The profile lock is not allowed."));
         let _ = std::fs::remove_dir_all(&root);
