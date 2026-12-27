@@ -688,7 +688,6 @@ mod tests {
         let mut store = ProfileStore::open(&root).expect("store");
         let profile =
             Profile::new("p", "owner", "work", vec!["planner".to_string()]).expect("profile");
-        store.save(&profile, None, None).expect("save");
         let first = pin_module("search", "1", b"one").expect("first pin");
         store
             .save_with_pins(&profile, std::slice::from_ref(&first), None, None)
@@ -700,15 +699,15 @@ mod tests {
         let before = store.pins("p").expect("pins");
         assert_eq!(before.len(), 1);
         assert_eq!(before[0].id(), "notes");
-        store.rollback("p", 2, None).expect("rollback");
+        store.rollback("p", 1, None).expect("rollback");
         let restored = store.pins("p").expect("restored");
         assert_eq!(restored.len(), 1);
         assert_eq!(restored[0].id(), "search");
         assert_eq!(restored[0].version(), "1");
         assert_eq!(restored[0].digest(), first.digest());
         let history = store.history("p").expect("history");
-        assert_eq!(history.len(), 4);
-        assert_eq!(history[2].id(), 3);
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[1].id(), 2);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

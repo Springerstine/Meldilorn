@@ -2551,6 +2551,7 @@ mod tests {
         assert_eq!(same, "the copy uses the same profile id");
         let target_before =
             std::fs::read(root.join("profiles").join("other").join("profile.json")).expect("other");
+        let audit_before = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
         let used = save_profile_choice(
             &root,
             PageSave {
@@ -2571,22 +2572,23 @@ mod tests {
             target_before
         );
         let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
-        let allows = audit
+        let added = &audit[audit_before.len()..];
+        let allows = added
             .lines()
             .filter(|line| {
                 line.contains("\"action\":\"profile-save\"")
                     && line.contains("\"outcome\":\"allow\"")
             })
             .count();
-        let denies = audit
+        let denies = added
             .lines()
             .filter(|line| {
                 line.contains("\"action\":\"profile-save\"")
                     && line.contains("\"outcome\":\"deny\"")
             })
             .count();
-        assert!(allows >= 1);
-        assert!(denies >= 1);
+        assert_eq!(allows, 1);
+        assert_eq!(denies, 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 
