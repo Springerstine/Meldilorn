@@ -41,6 +41,8 @@ pub fn display_run_error(raw: &str) -> String {
         WORKFLOW_PAUSED.to_string()
     } else if raw.contains("the module pin does not match") {
         "A pinned module is missing or changed.".to_string()
+    } else if raw.contains("the profile lock is not allowed") {
+        "The profile lock is not allowed.".to_string()
     } else {
         "The model did not answer.".to_string()
     }
@@ -185,6 +187,19 @@ mod tests {
     }
 
     #[test]
+    fn a_foreign_lock_has_its_own_page_text() {
+        assert_eq!(
+            display_run_error("the profile lock is not allowed"),
+            "The profile lock is not allowed."
+        );
+        assert_ne!(
+            display_run_error("the profile lock is not allowed"),
+            "The model did not answer."
+        );
+        assert!(!display_run_error("the profile lock is not allowed").contains("lockfile"));
+    }
+
+    #[test]
     fn the_unsupported_message_stays_distinct() {
         let wrapped = format!("invoke failed: {LOOP_DEPTH_UNSUPPORTED}");
         assert_eq!(display_run_error(&wrapped), LOOP_DEPTH_UNSUPPORTED);
@@ -195,6 +210,14 @@ mod tests {
         assert_eq!(
             display_run_error("the module pin does not match"),
             "A pinned module is missing or changed."
+        );
+        assert_eq!(
+            display_run_error("the profile lock is not allowed"),
+            "The profile lock is not allowed."
+        );
+        assert_ne!(
+            display_run_error("the profile lock is not allowed"),
+            "The model did not answer."
         );
         assert!(!display_run_error("http://127.0.0.1:9/secret").contains("127.0.0.1"));
         assert!(!display_run_error("prompt-secret").contains("prompt-secret"));

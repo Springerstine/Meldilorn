@@ -673,6 +673,30 @@ mod tests {
         assert!(!text.contains("local-model.json"));
     }
 
+    #[test]
+    fn export_then_import_keeps_the_pin_digest() {
+        let local = owner_id_from_bytes(&owner());
+        let other = [9u8; 16];
+        let mut audit = Rec(Vec::new());
+        let profile = Profile::new_with_model(
+            "home",
+            &local,
+            "Home",
+            vec!["search".to_string()],
+            Some(ModelRef::new(LocalKind::Ollama, "llama3").expect("model")),
+        )
+        .expect("profile");
+        let pin = pin_module("search", "1", b"bytes").expect("pin");
+        let digest = pin.digest().to_string();
+        let exported =
+            export_profile(&profile, std::slice::from_ref(&pin), &[], &[]).expect("export");
+        let loaded = import_profile(&exported, &other, &[], &mut audit).expect("import");
+        assert_eq!(loaded.modules.len(), 1);
+        assert_eq!(loaded.modules[0].digest(), digest);
+        check_pin(&loaded.modules, "search", "1", b"bytes").expect("digest check");
+        assert!(check_pin(&loaded.modules, "search", "1", b"changed").is_err());
+    }
+
     fn json_escape(id: &str) -> String {
         let mut out = String::new();
         for ch in id.chars() {

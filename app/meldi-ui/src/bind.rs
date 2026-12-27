@@ -85,6 +85,42 @@ pub async fn pin_module(id: &str, module_id: &str, version: &str) -> Result<JsVa
     .await
 }
 
+pub async fn list_versions(id: &str) -> Result<JsValue, JsValue> {
+    invoke_args("list_versions", object(&[("id", id)])?).await
+}
+
+pub async fn diff_versions(
+    id: &str,
+    from_version: &str,
+    to_version: &str,
+) -> Result<JsValue, JsValue> {
+    invoke_args(
+        "diff_versions",
+        object(&[
+            ("id", id),
+            ("fromVersion", from_version),
+            ("toVersion", to_version),
+        ])?,
+    )
+    .await
+}
+
+pub async fn rollback_profile(id: &str, version: &str) -> Result<JsValue, JsValue> {
+    invoke_args(
+        "rollback_profile",
+        object(&[("id", id), ("version", version)])?,
+    )
+    .await
+}
+
+pub async fn copy_profile(from_id: &str, to_id: &str) -> Result<JsValue, JsValue> {
+    invoke_args(
+        "copy_profile",
+        object(&[("fromId", from_id), ("toId", to_id)])?,
+    )
+    .await
+}
+
 fn object(pairs: &[(&str, &str)]) -> Result<JsValue, JsValue> {
     let object = js_sys::Object::new();
     for (key, value) in pairs {

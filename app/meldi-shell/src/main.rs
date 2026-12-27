@@ -159,6 +159,43 @@ fn pin_module(
 }
 
 #[cfg(feature = "shell")]
+#[tauri::command]
+fn list_versions(state: tauri::State<'_, demo::Demo>, id: String) -> Result<String, String> {
+    demo::list_versions(state.owner_dir(), &id)
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn diff_versions(
+    state: tauri::State<'_, demo::Demo>,
+    id: String,
+    from_version: String,
+    to_version: String,
+) -> Result<String, String> {
+    demo::diff_versions(state.owner_dir(), &id, &from_version, &to_version)
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn rollback_profile(
+    state: tauri::State<'_, demo::Demo>,
+    id: String,
+    version: String,
+) -> Result<(), String> {
+    demo::rollback_profile(state.owner_dir(), &id, &version)
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn copy_profile(
+    state: tauri::State<'_, demo::Demo>,
+    from_id: String,
+    to_id: String,
+) -> Result<(), String> {
+    demo::copy_profile(state.owner_dir(), &from_id, &to_id)
+}
+
+#[cfg(feature = "shell")]
 fn run_shell() {
     use tauri::Manager;
 
@@ -189,7 +226,11 @@ fn run_shell() {
             deny_profile,
             export_profile,
             import_profile,
-            pin_module
+            pin_module,
+            list_versions,
+            diff_versions,
+            rollback_profile,
+            copy_profile
         ])
         .build(tauri::generate_context!())
         .expect("meldi-shell failed");
@@ -265,6 +306,11 @@ mod tests {
             "allow-deny-profile",
             "allow-export-profile",
             "allow-import-profile",
+            "allow-pin-module",
+            "allow-list-versions",
+            "allow-diff-versions",
+            "allow-rollback-profile",
+            "allow-copy-profile",
         ] {
             assert!(caps.contains(name), "{name}");
         }
@@ -278,6 +324,11 @@ mod tests {
         assert!(build.contains("\"deny_profile\""));
         assert!(build.contains("\"export_profile\""));
         assert!(build.contains("\"import_profile\""));
+        assert!(build.contains("\"pin_module\""));
+        assert!(build.contains("\"list_versions\""));
+        assert!(build.contains("\"diff_versions\""));
+        assert!(build.contains("\"rollback_profile\""));
+        assert!(build.contains("\"copy_profile\""));
         assert!(!build.contains('*'));
         assert!(!build.contains("not_allowed"));
         assert!(!caps.contains("core:default"));
@@ -362,8 +413,9 @@ mod tests {
 #[cfg(all(test, feature = "shell-test"))]
 mod runtime {
     use super::{
-        app_version, deny_profile, export_profile, import_profile, list_profiles, list_templates,
-        pin_module, run_profile, save_profile, start_from_template,
+        app_version, copy_profile, deny_profile, diff_versions, export_profile, import_profile,
+        list_profiles, list_templates, list_versions, pin_module, rollback_profile, run_profile,
+        save_profile, start_from_template,
     };
     use std::time::{Duration, Instant};
     use tauri::Manager;
@@ -439,7 +491,11 @@ mod runtime {
                 deny_profile,
                 export_profile,
                 import_profile,
-                pin_module
+                pin_module,
+                list_versions,
+                diff_versions,
+                rollback_profile,
+                copy_profile
             ])
             .build(tauri::generate_context!())
             .expect("mock app");
@@ -540,6 +596,27 @@ mod runtime {
             ),
         );
         pinned.expect("moduleId is the page key");
+        let copied = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "copy_profile",
+                url.clone(),
+                serde_json::json!({
+                    "fromId": "research",
+                    "toId": "research-copy"
+                }),
+            ),
+        );
+        copied.expect("fromId and toId are the page keys");
+        let versions = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "list_versions",
+                url.clone(),
+                serde_json::json!({ "id": "research" }),
+            ),
+        );
+        versions.expect("id is the page key for list_versions");
         let listed = crate::demo::list_profiles(&import_root).expect("list");
         assert!(listed.contains("\"id\":\"research\""));
         let _ = std::fs::remove_dir_all(&import_root);

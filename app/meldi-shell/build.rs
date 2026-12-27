@@ -18,6 +18,10 @@ fn main() {
             "export_profile",
             "import_profile",
             "pin_module",
+            "list_versions",
+            "diff_versions",
+            "rollback_profile",
+            "copy_profile",
         ]);
         let attrs = tauri_build::Attributes::new().app_manifest(manifest);
         if let Err(error) = tauri_build::try_build(attrs) {

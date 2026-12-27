@@ -79,8 +79,8 @@ fn mount() {
 #[leptos::prelude::component]
 fn App() -> impl leptos::prelude::IntoView {
     use bind::{
-        app_version, deny_profile, export_profile, import_profile, pin_module, resume_profile,
-        run_profile, save_profile,
+        app_version, copy_profile, deny_profile, diff_versions, export_profile, import_profile,
+        list_versions, pin_module, resume_profile, rollback_profile, run_profile, save_profile,
     };
     use leptos::prelude::*;
     use wasm_bindgen_futures::spawn_local;
@@ -108,6 +108,12 @@ fn App() -> impl leptos::prelude::IntoView {
     let (import_text, set_import_text) = signal(String::new());
     let (module_id, set_module_id) = signal(String::new());
     let (module_version, set_module_version) = signal(String::new());
+    let (copy_to, set_copy_to) = signal(String::new());
+    let (from_version, set_from_version) = signal(String::new());
+    let (to_version, set_to_version) = signal(String::new());
+    let (rollback_version, set_rollback_version) = signal(String::new());
+    let (version_text, set_version_text) = signal(String::new());
+    let (diff_text, set_diff_text) = signal(String::new());
     let (starters, set_starters) = signal(Vec::<loop_field::ListedStarter>::new());
     spawn_local(async move {
         let text = match app_version().await {
@@ -299,6 +305,88 @@ fn App() -> impl leptos::prelude::IntoView {
                         }
                     });
                 }>"Pin"</button>
+                <h1>"Versions"</h1>
+                <p>"This list shows the saved versions of the open profile."</p>
+                <button id="list-versions" on:click=move |_| {
+                    let id = profile_name.get();
+                    spawn_local(async move {
+                        match list_versions(&id).await {
+                            Ok(value) => {
+                                set_version_text.set(value.as_string().unwrap_or_default());
+                                set_run_error.set(String::new());
+                            }
+                            Err(_) => set_run_error.set(String::from("The versions were not listed.")),
+                        }
+                    });
+                }>"List versions"</button>
+                <p id="version-text">{move || version_text.get()}</p>
+                <label for="from-version">"From version"</label>
+                <input id="from-version" type="text" on:input=move |ev| set_from_version.set(event_target_value(&ev))/>
+                <label for="to-version">"To version"</label>
+                <input id="to-version" type="text" on:input=move |ev| set_to_version.set(event_target_value(&ev))/>
+                <button id="diff-versions" on:click=move |_| {
+                    let id = profile_name.get();
+                    let from = from_version.get();
+                    let to = to_version.get();
+                    spawn_local(async move {
+                        match diff_versions(&id, &from, &to).await {
+                            Ok(value) => {
+                                set_diff_text.set(value.as_string().unwrap_or_default());
+                                set_run_error.set(String::new());
+                            }
+                            Err(_) => set_run_error.set(String::from("The change was not shown.")),
+                        }
+                    });
+                }>"Show the change"</button>
+                <p id="diff-text">{move || diff_text.get()}</p>
+                <label for="rollback-version">"Earlier version"</label>
+                <input id="rollback-version" type="text" on:input=move |ev| set_rollback_version.set(event_target_value(&ev))/>
+                <p>"This restores an earlier version and keeps the later versions."</p>
+                <button id="rollback-profile" on:click=move |_| {
+                    let id = profile_name.get();
+                    let version = rollback_version.get();
+                    spawn_local(async move {
+                        match rollback_profile(&id, &version).await {
+                            Ok(_) => {
+                                set_saved.set(load_saved().await);
+                                set_run_error.set(String::new());
+                            }
+                            Err(err) => {
+                                let raw = err.as_string().unwrap_or_default();
+                                if raw.contains("an outside edit stops this save") {
+                                    set_run_error.set(String::from("An outside edit stops this save."));
+                                } else {
+                                    set_run_error.set(String::from("The profile was not restored."));
+                                }
+                            }
+                        }
+                    });
+                }>"Roll back"</button>
+                <label for="copy-to">"Copy to"</label>
+                <input id="copy-to" type="text" on:input=move |ev| set_copy_to.set(event_target_value(&ev))/>
+                <p>"This copies the open profile to a new name."</p>
+                <button id="copy-profile" on:click=move |_| {
+                    let from = profile_name.get();
+                    let to = copy_to.get();
+                    spawn_local(async move {
+                        match copy_profile(&from, &to).await {
+                            Ok(_) => {
+                                set_saved.set(load_saved().await);
+                                set_run_error.set(String::new());
+                            }
+                            Err(err) => {
+                                let raw = err.as_string().unwrap_or_default();
+                                if raw.contains("the profile id is not allowed") {
+                                    set_run_error.set(String::from("The profile id is not allowed."));
+                                } else if raw.contains("the profile is already saved") {
+                                    set_run_error.set(String::from("The profile is already saved."));
+                                } else {
+                                    set_run_error.set(String::from("The profile was not copied."));
+                                }
+                            }
+                        }
+                    });
+                }>"Copy"</button>
                 <label for="prompt">"Prompt"</label>
                 <input id="prompt" type="text" on:input=move |ev| set_prompt.set(event_target_value(&ev))/>
                 <button id="run-profile" on:click=move |_| {
@@ -518,6 +606,10 @@ mod tests {
             "bundle",
             "moduleId",
             "version",
+            "fromId",
+            "toId",
+            "fromVersion",
+            "toVersion",
         ] {
             assert!(bind.contains(&format!("\"{key}\"")), "{key}");
         }
@@ -543,6 +635,14 @@ mod tests {
         assert!(source.contains("export_profile"));
         assert!(source.contains("import_profile"));
         assert!(source.contains("pin_module"));
+        assert!(source.contains("list_versions"));
+        assert!(source.contains("diff_versions"));
+        assert!(source.contains("rollback_profile"));
+        assert!(source.contains("copy_profile"));
+        assert!(source.contains("\"fromId\""));
+        assert!(source.contains("\"toId\""));
+        assert!(source.contains("\"fromVersion\""));
+        assert!(source.contains("\"toVersion\""));
         assert!(source.contains("\"bundle\""));
         assert!(source.contains("\"moduleId\""));
         assert!(source.contains("save_profile"));
