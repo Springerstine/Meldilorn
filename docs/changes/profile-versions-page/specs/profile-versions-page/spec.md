@@ -13,6 +13,7 @@ WHEN the owner copies the open profile to a new id, THE SYSTEM SHALL save that i
 - WHEN the owner copies `home` to `home-copy`
 - THEN the profile list contains `home-copy`
 - AND the copy holds the pin from `home`
+- AND the copy history length is 1
 
 #### Scenario: Same id
 - WHEN the owner copies a profile onto the same id
@@ -23,6 +24,7 @@ WHEN the owner copies the open profile to a new id, THE SYSTEM SHALL save that i
 - WHEN the owner copies onto an id that is already saved
 - THEN the error is `the profile is already saved`
 - AND the stored copy target stays unchanged
+- AND the target profile bytes, lock bytes, and history length stay the same
 
 #### Scenario: Bad copy id
 - WHEN the new id fails the save id check
@@ -35,7 +37,10 @@ WHEN the owner lists versions of the open profile, THE SYSTEM SHALL return each 
 
 #### Scenario: Two saves
 - WHEN the owner saves the same profile twice
+- AND one later version has the note `kept`
 - THEN the version list contains version 1 and version 2
+- AND each row has a timestamp that is not `0`
+- AND the list contains the note `kept`
 - AND the list does not contain `schema_version`
 
 ### Requirement: Plain diff
