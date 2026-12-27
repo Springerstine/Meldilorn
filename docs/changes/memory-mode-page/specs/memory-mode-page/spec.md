@@ -93,4 +93,10 @@ WHEN Keep mine or Keep theirs fails because the profile lock is not allowed, THE
 - THEN the shell error is `the profile lock is not allowed`
 - AND the page maps that error to `The profile lock is not allowed.`
 
+#### Scenario: Keep mine and a lock that is not allowed
+- WHEN the owner chooses Keep mine
+- AND the save fails because the profile lock is not allowed
+- THEN the shell error is `the profile lock is not allowed`
+- AND the page maps that error to `The profile lock is not allowed.`
+
 ## REMOVED Requirements

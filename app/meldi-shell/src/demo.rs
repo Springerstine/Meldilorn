@@ -1371,8 +1371,9 @@ mod tests {
         copy_profile, deny_profile, diff_versions, ensure_notes, export_saved_profile,
         import_saved_profile, list_notes, list_profiles, list_templates, list_versions,
         memory_mode, pin_saved_module, read_note, resume_profile_allowing, rollback_profile,
-        run_profile, run_profile_allowing, save_profile, save_profile_choice, set_memory_mode,
-        start_from_template, Demo, LoopDepthAudit, PageSave, TOOL_OUTPUT_CAP,
+        run_profile, run_profile_allowing, save_profile, save_profile_choice, save_store_error,
+        set_memory_mode, start_from_template, Demo, LoopDepthAudit, PageSave, OWNER_ID,
+        TOOL_OUTPUT_CAP,
     };
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -2753,19 +2754,57 @@ mod tests {
     }
 
     #[test]
+    fn keep_mine_maps_a_lock_error() {
+        let root = private_dir("meldi-keep-mine-lock");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        write_outside_name(&root, "home", "Disk");
+        let pin = meldi_core::pin_module("search", "1", b"bytes").expect("pin");
+        let profile = meldi_core::Profile::new_with_model(
+            "home",
+            OWNER_ID,
+            "Home",
+            Vec::new(),
+            Some(
+                meldi_core::ModelRef::new(meldi_core::LocalKind::Ollama, "llama3").expect("model"),
+            ),
+        )
+        .expect("profile");
+        let mut store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        let err = match store.save_with_pins(
+            &profile,
+            &[pin.clone(), pin],
+            None,
+            Some(meldi_core::SaveChoice::KeepMine),
+        ) {
+            Err(err) => err,
+            Ok(_) => panic!("lock"),
+        };
+        assert_eq!(err, meldi_core::StoreError::Codec);
+        assert_eq!(save_store_error(err), "the profile lock is not allowed");
+        let page = include_str!("../../meldi-ui/src/main.rs");
+        let keep_mine = page
+            .split("id=\"keep-mine\"")
+            .nth(1)
+            .expect("keep mine button");
+        assert!(keep_mine.contains("the profile lock is not allowed"));
+        assert!(keep_mine.contains("The profile lock is not allowed."));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn the_page_saves_and_reads_a_memory_mode() {
         let root = private_dir("meldi-memory-mode");
         save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
         assert_eq!(memory_mode(&root, "home").expect("missing"), "");
         set_memory_mode(&root, "home", "session").expect("session");
         assert_eq!(memory_mode(&root, "home").expect("session"), "session");
+        let unknown = set_memory_mode(&root, "home", "forever").expect_err("unknown");
+        assert_eq!(unknown, "the memory mode is not allowed");
+        assert_eq!(memory_mode(&root, "home").expect("kept"), "session");
         set_memory_mode(&root, "home", "long-term").expect("long-term");
         assert_eq!(memory_mode(&root, "home").expect("long-term"), "long-term");
         set_memory_mode(&root, "home", "none").expect("none");
         assert_eq!(memory_mode(&root, "home").expect("none"), "none");
-        let unknown = set_memory_mode(&root, "home", "forever").expect_err("unknown");
-        assert_eq!(unknown, "the memory mode is not allowed");
-        assert_eq!(memory_mode(&root, "home").expect("kept"), "none");
         let missing = set_memory_mode(&root, "absent", "session").expect_err("missing");
         assert_eq!(missing, "the profile was not found");
         let page = include_str!("../../meldi-ui/src/main.rs");
