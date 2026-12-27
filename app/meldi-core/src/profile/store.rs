@@ -75,6 +75,13 @@ impl ProfileStore {
         if self.outside_edit(profile.id())? {
             return self.resolve_outside_edit(profile, pins, note, choice);
         }
+        if let Some(choice) = choice {
+            let recover = matches!(choice, SaveChoice::KeepMine)
+                && self.latest_lock_is_foreign(profile.id())?;
+            if !recover {
+                return Err(StoreError::ChoiceNeedsEdit);
+            }
+        }
         let bytes = self
             .codec
             .encode_profile(profile)
@@ -322,6 +329,15 @@ impl ProfileStore {
             .last()
             .copied()
             .ok_or(StoreError::UnknownProfile)
+    }
+
+    fn latest_lock_is_foreign(&self, id: &str) -> Result<bool, StoreError> {
+        match self.pins(id) {
+            Ok(_) => Ok(false),
+            Err(StoreError::Codec) => Ok(true),
+            Err(StoreError::UnknownProfile) => Ok(false),
+            Err(err) => Err(err),
+        }
     }
 
     fn require_id(&self, id: &str) -> Result<(), StoreError> {

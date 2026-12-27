@@ -277,6 +277,50 @@ fn keep_theirs_writes_the_outside_bytes() {
 }
 
 #[test]
+fn a_save_choice_without_an_outside_edit_is_refused() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    let caller = sample("p", &["caller"]);
+    for choice in [
+        SaveChoice::KeepMine,
+        SaveChoice::KeepTheirs,
+        SaveChoice::SaveAsCopy { new_id: "q" },
+    ] {
+        let err = err_only(scratch.store.save(&caller, None, Some(choice)), "choice");
+        assert_eq!(err, StoreError::ChoiceNeedsEdit);
+        assert_eq!(scratch.store.history("p").expect("history").len(), 1);
+    }
+    assert!(scratch.store.history("q").is_err());
+}
+
+#[test]
+fn save_as_copy_keeps_the_pins_of_the_source_profile() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    let pin = crate::profile::pin_module("search", "1", b"bytes").expect("pin");
+    scratch
+        .store
+        .save_with_pins(&profile, std::slice::from_ref(&pin), None, None)
+        .expect("pin");
+    let lock = std::fs::read_to_string(scratch.root.join("p/profile.lock.json")).expect("lock");
+    write_outside(&scratch.root, "p", &profile_json("p", "theirs"), &lock);
+    let caller = sample("p", &["copy-tool"]);
+    scratch
+        .store
+        .save(&caller, None, Some(SaveChoice::SaveAsCopy { new_id: "q" }))
+        .expect("copy");
+    let copied = scratch.store.pins("q").expect("copy pins");
+    assert_eq!(copied.len(), 1);
+    assert_eq!(copied[0].id(), "search");
+    assert_eq!(copied[0].version(), "1");
+    assert_eq!(copied[0].digest(), pin.digest());
+    let source = scratch.store.pins("p").expect("source pins");
+    assert_eq!(source.len(), 1);
+    assert_eq!(source[0].id(), "search");
+}
+
+#[test]
 fn save_as_copy_leaves_the_original_profile() {
     let mut scratch = Scratch::new();
     let profile = sample("p", &["planner"]);
@@ -910,6 +954,33 @@ fn keep_mine_recovers_a_committed_foreign_lock() {
         scratch.store.profile_at("p", 2).expect("new").tools(),
         &["kept-mine".to_string()]
     );
+}
+
+#[test]
+fn keep_theirs_and_save_as_copy_need_an_outside_edit_on_a_foreign_lock() {
+    let mut scratch = Scratch::new();
+    let profile = sample("p", &["planner"]);
+    scratch.store.save(&profile, None, None).expect("save");
+    let foreign = r#"{"kept":true}"#;
+    std::fs::write(scratch.root.join("p/profile.lock.json"), foreign).expect("head");
+    std::fs::write(scratch.root.join("p/versions/1/profile.lock.json"), foreign).expect("version");
+    let caller = sample("p", &["caller"]);
+    let theirs = err_only(
+        scratch
+            .store
+            .save(&caller, None, Some(SaveChoice::KeepTheirs)),
+        "theirs",
+    );
+    assert_eq!(theirs, StoreError::Codec);
+    let copy = err_only(
+        scratch
+            .store
+            .save(&caller, None, Some(SaveChoice::SaveAsCopy { new_id: "q" })),
+        "copy",
+    );
+    assert_eq!(copy, StoreError::Codec);
+    assert_eq!(scratch.store.history("p").expect("history").len(), 1);
+    assert!(scratch.store.history("q").is_err());
 }
 
 #[test]

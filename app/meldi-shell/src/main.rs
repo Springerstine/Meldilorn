@@ -215,6 +215,22 @@ fn copy_profile(
 }
 
 #[cfg(feature = "shell")]
+#[tauri::command]
+fn memory_mode(state: tauri::State<'_, demo::Demo>, id: String) -> Result<String, String> {
+    demo::memory_mode(state.owner_dir(), &id)
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn set_memory_mode(
+    state: tauri::State<'_, demo::Demo>,
+    id: String,
+    mode: String,
+) -> Result<(), String> {
+    demo::set_memory_mode(state.owner_dir(), &id, &mode)
+}
+
+#[cfg(feature = "shell")]
 fn run_shell() {
     use tauri::Manager;
 
@@ -249,7 +265,9 @@ fn run_shell() {
             list_versions,
             diff_versions,
             rollback_profile,
-            copy_profile
+            copy_profile,
+            memory_mode,
+            set_memory_mode
         ])
         .build(tauri::generate_context!())
         .expect("meldi-shell failed");
@@ -330,6 +348,8 @@ mod tests {
             "allow-diff-versions",
             "allow-rollback-profile",
             "allow-copy-profile",
+            "allow-memory-mode",
+            "allow-set-memory-mode",
         ] {
             assert!(caps.contains(name), "{name}");
         }
@@ -348,6 +368,8 @@ mod tests {
         assert!(build.contains("\"diff_versions\""));
         assert!(build.contains("\"rollback_profile\""));
         assert!(build.contains("\"copy_profile\""));
+        assert!(build.contains("\"memory_mode\""));
+        assert!(build.contains("\"set_memory_mode\""));
         assert!(!build.contains('*'));
         assert!(!build.contains("not_allowed"));
         assert!(!caps.contains("core:default"));
@@ -433,8 +455,8 @@ mod tests {
 mod runtime {
     use super::{
         app_version, copy_profile, deny_profile, diff_versions, export_profile, import_profile,
-        list_profiles, list_templates, list_versions, pin_module, rollback_profile, run_profile,
-        save_profile, start_from_template,
+        list_profiles, list_templates, list_versions, memory_mode, pin_module, rollback_profile,
+        run_profile, save_profile, set_memory_mode, start_from_template,
     };
     use std::time::{Duration, Instant};
     use tauri::Manager;
@@ -514,7 +536,9 @@ mod runtime {
                 list_versions,
                 diff_versions,
                 rollback_profile,
-                copy_profile
+                copy_profile,
+                memory_mode,
+                set_memory_mode
             ])
             .build(tauri::generate_context!())
             .expect("mock app");
@@ -685,6 +709,29 @@ mod runtime {
             ),
         );
         rolled.expect("version is the page key for rollback_profile");
+        let mode_set = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "set_memory_mode",
+                url.clone(),
+                serde_json::json!({
+                    "id": "research",
+                    "mode": "long-term"
+                }),
+            ),
+        );
+        mode_set.expect("id and mode are the page keys");
+        let mode_got = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "memory_mode",
+                url.clone(),
+                serde_json::json!({ "id": "research" }),
+            ),
+        );
+        let mode_got = mode_got.expect("id is the page key for memory_mode");
+        let mode_text = mode_got.deserialize::<String>().expect("mode text");
+        assert_eq!(mode_text, "long-term");
         let after = tauri::test::get_ipc_response(
             &webview,
             invoke_args(

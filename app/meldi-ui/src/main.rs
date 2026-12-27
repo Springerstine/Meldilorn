@@ -81,6 +81,7 @@ fn App() -> impl leptos::prelude::IntoView {
     use bind::{
         app_version, copy_profile, deny_profile, diff_versions, export_profile, import_profile,
         list_versions, pin_module, resume_profile, rollback_profile, run_profile, save_profile,
+        set_memory_mode,
     };
     use leptos::prelude::*;
     use wasm_bindgen_futures::spawn_local;
@@ -133,7 +134,7 @@ fn App() -> impl leptos::prelude::IntoView {
     let name = screen.values.name.clone();
     let model = screen.values.model_name.clone();
     let (tools, set_tools) = signal(screen.values.tools.clone());
-    let memory = screen.values.memory_mode.clone();
+    let (memory_mode_value, set_memory_mode_value) = signal(screen.values.memory_mode.clone());
     let offline = screen.values.offline_only;
     view! {
         <main>
@@ -208,6 +209,10 @@ fn App() -> impl leptos::prelude::IntoView {
                                         <button type="button" on:click=move |_| {
                                             set_profile_name.set(id.clone());
                                             set_loop_depth.set(loop_field::depth_for_selected_row(depth));
+                                            let load_id = id.clone();
+                                            spawn_local(async move {
+                                                set_memory_mode_value.set(load_memory_mode(&load_id).await);
+                                            });
                                         }>{label}</button>
                                     </li>
                                 }
@@ -276,7 +281,16 @@ fn App() -> impl leptos::prelude::IntoView {
                                     set_saved.set(load_saved().await);
                                     set_run_error.set(String::new());
                                 }
-                                Err(_) => set_run_error.set(String::from("The profile was not saved.")),
+                                Err(err) => {
+                                    let raw = err.as_string().unwrap_or_default();
+                                    if raw.contains("the profile lock is not allowed") {
+                                        set_run_error.set(String::from("The profile lock is not allowed."));
+                                    } else if raw.contains("a save choice needs an outside edit") {
+                                        set_run_error.set(String::from("A save choice needs an outside edit."));
+                                    } else {
+                                        set_run_error.set(String::from("The profile was not saved."));
+                                    }
+                                }
                             }
                         });
                     }>"Keep mine"</button>
@@ -295,7 +309,16 @@ fn App() -> impl leptos::prelude::IntoView {
                                     set_saved.set(load_saved().await);
                                     set_run_error.set(String::new());
                                 }
-                                Err(_) => set_run_error.set(String::from("The profile was not saved.")),
+                                Err(err) => {
+                                    let raw = err.as_string().unwrap_or_default();
+                                    if raw.contains("the profile lock is not allowed") {
+                                        set_run_error.set(String::from("The profile lock is not allowed."));
+                                    } else if raw.contains("a save choice needs an outside edit") {
+                                        set_run_error.set(String::from("A save choice needs an outside edit."));
+                                    } else {
+                                        set_run_error.set(String::from("The profile was not saved."));
+                                    }
+                                }
                             }
                         });
                     }>"Keep theirs"</button>
@@ -576,8 +599,31 @@ fn App() -> impl leptos::prelude::IntoView {
                 <input id="tools" type="text" prop:value=move || tools.get() on:input=move |ev| set_tools.set(event_target_value(&ev))/>
                 <p>{screen.controls[2].help}</p>
                 <label for="memory">{screen.controls[3].label}</label>
-                <input id="memory" type="text" prop:value=memory/>
+                <select id="memory" prop:value=move || memory_mode_value.get() on:change=move |ev| set_memory_mode_value.set(event_target_value(&ev))>
+                    <option value="none">"None"</option>
+                    <option value="session">"Session"</option>
+                    <option value="long-term">"Long-term"</option>
+                </select>
                 <p>{screen.controls[3].help}</p>
+                <button id="save-memory" on:click=move |_| {
+                    let id = profile_name.get();
+                    let mode = memory_mode_value.get();
+                    spawn_local(async move {
+                        match set_memory_mode(&id, &mode).await {
+                            Ok(_) => set_run_error.set(String::new()),
+                            Err(err) => {
+                                let raw = err.as_string().unwrap_or_default();
+                                if raw.contains("the memory mode is not allowed") {
+                                    set_run_error.set(String::from("The memory mode is not allowed."));
+                                } else if raw.contains("the profile was not found") {
+                                    set_run_error.set(String::from("The profile was not found."));
+                                } else {
+                                    set_run_error.set(String::from("The memory mode was not saved."));
+                                }
+                            }
+                        }
+                    });
+                }>"Save memory"</button>
                 <label for="stay">{screen.controls[4].label}</label>
                 <input id="stay" type="checkbox" prop:checked=offline/>
                 <p>{screen.controls[4].help}</p>
@@ -623,6 +669,21 @@ async fn load_starters() -> Vec<loop_field::ListedStarter> {
         return Vec::new();
     };
     loop_field::starters_from_list(&text)
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn load_memory_mode(id: &str) -> String {
+    let Ok(value) = bind::memory_mode(id).await else {
+        return String::from("session");
+    };
+    let Some(text) = value.as_string() else {
+        return String::from("session");
+    };
+    if text.is_empty() {
+        String::from("session")
+    } else {
+        text
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -693,6 +754,7 @@ mod tests {
             "toVersion",
             "saveChoice",
             "copyId",
+            "mode",
         ] {
             assert!(bind.contains(&format!("\"{key}\"")), "{key}");
         }
@@ -707,6 +769,12 @@ mod tests {
         assert!(page.contains("Keep theirs"));
         assert!(page.contains("Save as copy"));
         assert!(page.contains("An outside edit stops this save."));
+        assert!(page.contains("None"));
+        assert!(page.contains("Session"));
+        assert!(page.contains("Long-term"));
+        assert!(page.contains("This chooses what the profile remembers."));
+        assert!(page.contains("The profile lock is not allowed."));
+        assert!(page.contains("the profile lock is not allowed"));
     }
 
     #[test]
@@ -726,6 +794,11 @@ mod tests {
         assert!(source.contains("diff_versions"));
         assert!(source.contains("rollback_profile"));
         assert!(source.contains("copy_profile"));
+        assert!(source.contains("memory_mode"));
+        assert!(source.contains("set_memory_mode"));
+        assert!(source.contains("\"id\""));
+        assert!(source.contains("\"mode\""));
+        assert!(!source.contains("memoryMode"));
         assert!(source.contains("\"fromId\""));
         assert!(source.contains("\"toId\""));
         assert!(source.contains("\"fromVersion\""));

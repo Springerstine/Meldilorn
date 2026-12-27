@@ -138,6 +138,7 @@ pub enum StoreError {
     ProfileExists,
     IdsExhausted,
     BadModel,
+    ChoiceNeedsEdit,
 }
 
 impl fmt::Display for StoreError {
@@ -153,6 +154,7 @@ impl fmt::Display for StoreError {
             Self::ProfileExists => "the profile id is already in the store",
             Self::IdsExhausted => "the version counter cannot advance",
             Self::BadModel => "the model name is not allowed",
+            Self::ChoiceNeedsEdit => "a save choice needs an outside edit",
         };
         formatter.write_str(text)
     }

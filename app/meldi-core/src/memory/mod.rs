@@ -125,6 +125,11 @@ impl MemoryStore {
         self.durable.set_mode(profile_id, mode)
     }
 
+    pub fn mode(&self, profile_id: &str) -> Result<Option<MemoryMode>, MemoryError> {
+        require_profile(profile_id)?;
+        self.durable.mode(profile_id)
+    }
+
     pub fn put(&mut self, profile_id: &str, bytes: &[u8]) -> Result<(), MemoryError> {
         require_profile(profile_id)?;
         let mode = self
