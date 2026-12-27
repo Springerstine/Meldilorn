@@ -81,6 +81,7 @@ fn start_from_template(
 
 #[cfg(feature = "shell")]
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn save_profile(
     state: tauri::State<'_, demo::Demo>,
     id: String,
@@ -89,17 +90,35 @@ fn save_profile(
     model_name: String,
     loop_depth: String,
     tools: String,
+    save_choice: String,
+    copy_id: String,
 ) -> Result<(), String> {
     let depth = meldi_core::LoopDepth::parse_field(&loop_depth).map_err(|err| err.to_string())?;
-    demo::save_profile(
-        state.owner_dir(),
-        &id,
-        &name,
-        &kind,
-        &model_name,
-        depth,
-        &tools,
-    )
+    if save_choice.is_empty() {
+        demo::save_profile(
+            state.owner_dir(),
+            &id,
+            &name,
+            &kind,
+            &model_name,
+            depth,
+            &tools,
+        )
+    } else {
+        demo::save_profile_choice(
+            state.owner_dir(),
+            demo::PageSave {
+                id: &id,
+                name: &name,
+                kind: &kind,
+                model_name: &model_name,
+                loop_depth: depth,
+                tools: &tools,
+                save_choice: &save_choice,
+                copy_id: &copy_id,
+            },
+        )
+    }
 }
 
 #[cfg(feature = "shell")]
@@ -530,7 +549,9 @@ mod runtime {
                     "kind": "ollama",
                     "modelName": "llama3",
                     "loopDepth": "",
-                    "tools": ""
+                    "tools": "",
+                    "saveChoice": "",
+                    "copyId": ""
                 }),
             ),
         );
@@ -616,7 +637,65 @@ mod runtime {
                 serde_json::json!({ "id": "research" }),
             ),
         );
-        versions.expect("id is the page key for list_versions");
+        let versions = versions.expect("id is the page key for list_versions");
+        let version_text = versions.deserialize::<String>().expect("version text");
+        assert!(version_text.contains("\"version\":"));
+        let saved_again = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "save_profile",
+                url.clone(),
+                serde_json::json!({
+                    "id": "research",
+                    "name": "Research",
+                    "kind": "ollama",
+                    "modelName": "llama3",
+                    "loopDepth": "",
+                    "tools": "read_note",
+                    "saveChoice": "",
+                    "copyId": ""
+                }),
+            ),
+        );
+        saved_again.expect("saveChoice and copyId are the page keys");
+        let diffed = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "diff_versions",
+                url.clone(),
+                serde_json::json!({
+                    "id": "research",
+                    "fromVersion": "1",
+                    "toVersion": "4"
+                }),
+            ),
+        );
+        let diffed = diffed.expect("fromVersion and toVersion are the page keys");
+        let diff_text = diffed.deserialize::<String>().expect("diff text");
+        assert_eq!(diff_text, "read_note");
+        let rolled = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "rollback_profile",
+                url.clone(),
+                serde_json::json!({
+                    "id": "research",
+                    "version": "1"
+                }),
+            ),
+        );
+        rolled.expect("version is the page key for rollback_profile");
+        let after = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "list_versions",
+                url.clone(),
+                serde_json::json!({ "id": "research" }),
+            ),
+        );
+        let after = after.expect("version list after rollback");
+        let after_text = after.deserialize::<String>().expect("version text");
+        assert!(after_text.contains("\"version\":"));
         let listed = crate::demo::list_profiles(&import_root).expect("list");
         assert!(listed.contains("\"id\":\"research\""));
         let _ = std::fs::remove_dir_all(&import_root);

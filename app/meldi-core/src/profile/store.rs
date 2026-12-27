@@ -666,3 +666,48 @@ fn pins_have_duplicate_ids(pins: &[ModulePin]) -> bool {
         .enumerate()
         .any(|(index, pin)| pins[..index].iter().any(|other| other.id() == pin.id()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::ProfileStore;
+    use crate::pin_module;
+    use crate::profile::Profile;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn rollback_restores_the_pins_of_the_earlier_version() {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("meldi-rollback-pins-{nanos}-{n}"));
+        std::fs::create_dir_all(&root).expect("root");
+        let mut store = ProfileStore::open(&root).expect("store");
+        let profile =
+            Profile::new("p", "owner", "work", vec!["planner".to_string()]).expect("profile");
+        let first = pin_module("search", "1", b"one").expect("first pin");
+        store
+            .save_with_pins(&profile, std::slice::from_ref(&first), None, None)
+            .expect("pin search");
+        let second = pin_module("notes", "1", b"two").expect("second pin");
+        store
+            .save_with_pins(&profile, std::slice::from_ref(&second), None, None)
+            .expect("pin notes");
+        let before = store.pins("p").expect("pins");
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].id(), "notes");
+        store.rollback("p", 1, None).expect("rollback");
+        let restored = store.pins("p").expect("restored");
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].id(), "search");
+        assert_eq!(restored[0].version(), "1");
+        assert_eq!(restored[0].digest(), first.digest());
+        let history = store.history("p").expect("history");
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[1].id(), 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
