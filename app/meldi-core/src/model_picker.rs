@@ -4,8 +4,6 @@
 //! This module does not open a socket. It does not store a secret.
 //! The later merge re-exports these items from `lib.rs`.
 
-#![allow(dead_code)]
-
 use crate::model::{LocalKind, LoopDepth, ModelRef};
 use crate::offline::{allow_model_call, url_is_loopback};
 use crate::profile::Profile;

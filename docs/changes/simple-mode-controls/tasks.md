@@ -9,5 +9,5 @@
 - [x] 7. Declare Wave 1 modules. Do not build the three surfaces.
 - [x] 8. Write ADR-0023 as PROPOSED. Add no hosted crate (covers R-MDL-2, R-OFF-3, R-OFF-5, R-SAFE-5).
 - [x] 9. Tests for each Wave 0 EARS criterion.
-- [ ] 10. Wave 1 builds the three surfaces.
+- [x] 10. Wave 1 builds the three surfaces.
 - [ ] 11. Update docs; archive delta into specs/.

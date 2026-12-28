@@ -43,7 +43,6 @@ pub struct ToolsPanel {
 
 /// Build the panel from the frozen `UiPort` read methods.
 /// Saves stay shell commands.
-#[allow(dead_code)]
 pub fn tools_panel(port: &impl UiPort) -> ToolsPanel {
     ToolsPanel {
         catalog_label: "Tools",
@@ -64,7 +63,6 @@ pub fn tools_panel(port: &impl UiPort) -> ToolsPanel {
 }
 
 /// The tools text that a later save sends to the shell.
-#[allow(dead_code)]
 pub fn tools_text(rows: &[CatalogControl]) -> String {
     rows.iter()
         .filter(|row| row.enabled)
@@ -75,14 +73,12 @@ pub fn tools_text(rows: &[CatalogControl]) -> String {
 
 /// Accept only `allow`, `ask`, or `deny`.
 /// A missing rule never becomes Allow.
-#[allow(dead_code)]
 pub fn parse_rule_choice(text: &str) -> Result<Rule, &'static str> {
     Rule::parse(text).ok_or("the policy rule is not allowed")
 }
 
 /// Effective rule for the page.
 /// A stored rule wins. Else a declared tool is Ask. Any other tool is Deny.
-#[allow(dead_code)]
 pub fn shown_rule(stored: Option<Rule>, declared: bool) -> Rule {
     if let Some(rule) = stored {
         return rule;

@@ -33,14 +33,12 @@ pub enum CatalogError {
 
 /// Catalog rows for `read_note` and `list_notes`.
 /// Each row says that the tool stays on this computer.
-#[allow(dead_code)]
 pub fn catalog_rows(profile: &Profile) -> Vec<ToolCatalogRow> {
     catalog_rows_for(profile)
 }
 
 /// Permission text for one tool name.
 /// A catalog tool stays on this computer. Any other name needs the network.
-#[allow(dead_code)]
 pub fn permission_text(name: &str) -> &'static str {
     if tool_is_local(name) {
         STAYS_ON_THIS_COMPUTER
@@ -50,14 +48,12 @@ pub fn permission_text(name: &str) -> &'static str {
 }
 
 /// True when the name is one of the two catalog tools.
-#[allow(dead_code)]
 pub fn is_catalog_tool(name: &str) -> bool {
     CATALOG_TOOLS.contains(&name)
 }
 
 /// Policy rows for the catalog tools, the declared tools, and any stored rule.
 /// `rule` is absent when the owner has not stored a rule.
-#[allow(dead_code)]
 pub fn policy_rows_for(profile: &Profile) -> Vec<PolicyRow> {
     let mut names: Vec<String> = CATALOG_TOOLS
         .iter()
@@ -85,7 +81,6 @@ pub fn policy_rows_for(profile: &Profile) -> Vec<PolicyRow> {
 /// The loop rule for one tool.
 /// A stored rule wins. Else a declared tool is Ask. Any other tool is Deny.
 /// A missing rule never becomes Allow.
-#[allow(dead_code)]
 pub fn effective_rule(profile: &Profile, tool: &str) -> Rule {
     profile.loop_rule(tool)
 }
@@ -93,7 +88,6 @@ pub fn effective_rule(profile: &Profile, tool: &str) -> Rule {
 /// Return the profile with one catalog tool added or removed.
 /// The prompt, persona, policy, model, and offline-only flag stay.
 /// A missing rule never becomes Allow.
-#[allow(dead_code)]
 pub fn with_tool_enabled(
     profile: &Profile,
     name: &str,
@@ -116,7 +110,6 @@ pub fn with_tool_enabled(
 /// Return the profile with one stored rule.
 /// The text must be `allow`, `ask`, or `deny`.
 /// A missing rule never becomes Allow.
-#[allow(dead_code)]
 pub fn with_stored_rule(
     profile: &Profile,
     tool: &str,

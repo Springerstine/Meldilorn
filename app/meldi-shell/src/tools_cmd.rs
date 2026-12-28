@@ -18,7 +18,6 @@ const CATALOG_TOOLS: [&str; 2] = ["read_note", "list_notes"];
 
 /// Catalog JSON for one saved profile.
 /// Each built-in row says that the tool stays on this computer.
-#[allow(dead_code)]
 pub fn list_tool_catalog(owner_dir: &Path, id: &str) -> Result<String, String> {
     let profile = load_profile(owner_dir, id)?;
     Ok(encode_catalog(&catalog_rows_for(&profile)))
@@ -26,7 +25,6 @@ pub fn list_tool_catalog(owner_dir: &Path, id: &str) -> Result<String, String> {
 
 /// Policy JSON for one saved profile.
 /// `rule` is null when the owner has not stored a rule.
-#[allow(dead_code)]
 pub fn list_policy_rules(owner_dir: &Path, id: &str) -> Result<String, String> {
     let profile = load_profile(owner_dir, id)?;
     Ok(encode_policy(&policy_rows_for(&profile), &profile))
@@ -34,7 +32,6 @@ pub fn list_policy_rules(owner_dir: &Path, id: &str) -> Result<String, String> {
 
 /// Add or remove one catalog tool. Keep the saved controls.
 /// A missing rule never becomes Allow.
-#[allow(dead_code)]
 pub fn save_tool_enabled(
     owner_dir: &Path,
     id: &str,
@@ -59,7 +56,6 @@ pub fn save_tool_enabled(
 
 /// Store one policy rule. The text must be `allow`, `ask`, or `deny`.
 /// A missing rule never becomes Allow.
-#[allow(dead_code)]
 pub fn save_policy_rule(
     owner_dir: &Path,
     id: &str,

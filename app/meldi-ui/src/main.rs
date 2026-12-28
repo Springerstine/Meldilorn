@@ -31,6 +31,18 @@ fn main() {
         let typed = loop_field::offline_view_for_name("", &[], None);
         let hand_cleared = loop_field::clear_hand_flag();
         let unsaved = loop_field::unsaved_readiness();
+        let tools = tools_panel::tools_panel(&PageProfiles);
+        let persona = persona_panel::persona_screen(&PageProfiles);
+        let picker = model_picker::picker_panel(&PageProfiles);
+        let _rule = tools_panel::parse_rule_choice("ask");
+        let _kind = model_picker::parse_local_kind("ollama");
+        let tools_line = tools_panel::tools_text(&tools.catalog);
+        let shown_rule = tools_panel::shown_rule(None, true);
+        let kinds = model_picker::local_kinds();
+        let picker_controls = model_picker::picker_controls();
+        let picker_depth = model_picker::parse_loop_field("");
+        let picker_depth_text = model_picker::depth_text(picker.values.loop_depth);
+        let save_command = persona_panel::SAVE_COMMAND;
         let graph = advanced::page_graph();
         let rows = advanced::large_diff_fixture();
         let advanced = advanced::advanced_screen(&graph, &rows, 0, 24);
@@ -76,6 +88,41 @@ fn main() {
             typed.1.len(),
             hand_cleared.is_none() as usize,
             unsaved.len(),
+            tools.catalog.len(),
+            tools.policy.len(),
+            tools.catalog_label.len() + tools.catalog_help.len(),
+            tools.policy_label.len() + tools.policy_help.len(),
+            tools
+                .catalog
+                .first()
+                .map(|row| {
+                    row.permission_text.len()
+                        + row.enable_label.len()
+                        + row.enable_help.len()
+                        + row.stays_on_this_computer as usize
+                })
+                .unwrap_or(0),
+            tools
+                .policy
+                .first()
+                .map(|row| row.rule_label.len() + row.rule_help.len() + row.stored_text.len())
+                .unwrap_or(0),
+            persona.label.len() + persona.help.len(),
+            persona.prompt.label.len() + persona.prompt.help.len(),
+            persona.persona.label.len() + persona.persona.help.len(),
+            persona.save_label.len() + persona.save_help.len(),
+            persona.values.prompt.len() + persona.values.persona.len(),
+            picker.label.len() + picker.help.len() + picker.controls.len() + picker.kinds.len(),
+            picker.controls[0].label.len() + picker.controls[0].help.len(),
+            picker.values.kind.len() + picker.values.name.len() + picker.values.endpoint_url.len(),
+            persona.save_command.len(),
+            tools_line.len(),
+            shown_rule.as_str().len(),
+            kinds.len(),
+            picker_controls.len(),
+            picker_depth.is_ok() as usize,
+            picker_depth_text.len(),
+            save_command.len(),
         );
         println!("meldi-ui: build this crate for wasm32-unknown-unknown.");
     }
@@ -98,6 +145,14 @@ fn App() -> impl leptos::prelude::IntoView {
     use wasm_bindgen_futures::spawn_local;
 
     let screen = screen::simple_screen(&PageProfiles);
+    let tools_view = tools_panel::tools_panel(&PageProfiles);
+    let persona_view = persona_panel::persona_screen(&PageProfiles);
+    let picker_view = model_picker::picker_panel(&PageProfiles);
+    let _tools_line = tools_panel::tools_text(&tools_view.catalog);
+    let _shown = tools_panel::shown_rule(None, true);
+    let _kinds = model_picker::local_kinds();
+    let _depth_text = model_picker::depth_text(picker_view.values.loop_depth);
+    let _save_command = persona_view.save_command;
     let graph = advanced::page_graph();
     let diff_rows = advanced::large_diff_fixture();
     let advanced = advanced::advanced_screen(&graph, &diff_rows, 0, 24);
@@ -155,6 +210,12 @@ fn App() -> impl leptos::prelude::IntoView {
     let (offline_only, set_offline_only) = signal(screen.values.offline_only);
     let (hand_flag, set_hand_flag) = signal(None::<bool>);
     let (readiness, set_readiness) = signal(loop_field::unsaved_readiness());
+    let (saved_prompt, set_saved_prompt) = signal(persona_view.values.prompt.clone());
+    let (saved_persona, set_saved_persona) = signal(persona_view.values.persona.clone());
+    let (catalog_rows, set_catalog_rows) = signal(tools_view.catalog.clone());
+    let (policy_rows, set_policy_rows) = signal(tools_view.policy.clone());
+    let (endpoint_url, set_endpoint_url) = signal(picker_view.values.endpoint_url.clone());
+    let (policy_choice, set_policy_choice) = signal(String::from("ask"));
     view! {
         <main>
             <button id="mode" on:click=move |_| set_advanced.update(|on| *on = !*on)>
@@ -237,6 +298,18 @@ fn App() -> impl leptos::prelude::IntoView {
                                             spawn_local(async move {
                                                 set_memory_mode_value.set(load_memory_mode(&load_id).await);
                                                 set_share_state.set(load_share_state(&load_id).await);
+                                                load_controls(
+                                                    &load_id,
+                                                    set_catalog_rows,
+                                                    set_policy_rows,
+                                                    set_saved_prompt,
+                                                    set_saved_persona,
+                                                    set_model_kind,
+                                                    set_model_name,
+                                                    set_loop_depth,
+                                                    set_endpoint_url,
+                                                )
+                                                .await;
                                             });
                                         }>{label}</button>
                                     </li>
@@ -548,7 +621,177 @@ fn App() -> impl leptos::prelude::IntoView {
                 }>"Copy"</button>
                 <h1>"Network needs"</h1>
                 <p id="offline-readiness">{move || readiness.get()}</p>
+                <section id="tools-panel">
+                    <h1>{tools_view.catalog_label}</h1>
+                    <p>{tools_view.catalog_help}</p>
+                    <ul id="tool-catalog">
+                        {move || {
+                            catalog_rows
+                                .get()
+                                .into_iter()
+                                .map(|row| {
+                                    let name = row.name.clone();
+                                    let enabled = row.enabled;
+                                    let next = if enabled { "false" } else { "true" };
+                                    view! {
+                                        <li>
+                                            <p>{row.name.clone()}</p>
+                                            <p>{row.permission_text.clone()}</p>
+                                            <p>{row.enable_help}</p>
+                                            <button type="button" on:click=move |_| {
+                                                let id = profile_name.get();
+                                                let tool = name.clone();
+                                                spawn_local(async move {
+                                                    match bind::save_tool_enabled(&id, &tool, next).await {
+                                                        Ok(_) => {
+                                                            load_controls(
+                                                                &id,
+                                                                set_catalog_rows,
+                                                                set_policy_rows,
+                                                                set_saved_prompt,
+                                                                set_saved_persona,
+                                                                set_model_kind,
+                                                                set_model_name,
+                                                                set_loop_depth,
+                                                                set_endpoint_url,
+                                                            )
+                                                            .await;
+                                                            set_run_error.set(String::new());
+                                                        }
+                                                        Err(_) => set_run_error.set(String::from("The tool was not saved.")),
+                                                    }
+                                                });
+                                            }>{if enabled { "Disable" } else { row.enable_label }}</button>
+                                        </li>
+                                    }
+                                })
+                                .collect_view()
+                        }}
+                    </ul>
+                    <h1>{tools_view.policy_label}</h1>
+                    <p>{tools_view.policy_help}</p>
+                    <label for="policy-rule">"Rule"</label>
+                    <select id="policy-rule" on:change=move |ev| set_policy_choice.set(event_target_value(&ev))>
+                        <option value="allow">"allow"</option>
+                        <option value="ask">"ask"</option>
+                        <option value="deny">"deny"</option>
+                    </select>
+                    <ul id="policy-rules">
+                        {move || {
+                            policy_rows
+                                .get()
+                                .into_iter()
+                                .map(|row| {
+                                    let tool = row.tool.clone();
+                                    view! {
+                                        <li>
+                                            <p>{row.tool.clone()}</p>
+                                            <p>{row.rule_help}</p>
+                                            <p>{if row.stored_text.is_empty() { String::from("No stored rule.") } else { row.stored_text.clone() }}</p>
+                                            <button type="button" on:click=move |_| {
+                                                let id = profile_name.get();
+                                                let name = tool.clone();
+                                                let rule = policy_choice.get();
+                                                spawn_local(async move {
+                                                    if tools_panel::parse_rule_choice(&rule).is_err() {
+                                                        set_run_error.set(String::from("The policy rule is not allowed."));
+                                                        return;
+                                                    }
+                                                    match bind::save_policy_rule(&id, &name, &rule).await {
+                                                        Ok(_) => {
+                                                            load_controls(
+                                                                &id,
+                                                                set_catalog_rows,
+                                                                set_policy_rows,
+                                                                set_saved_prompt,
+                                                                set_saved_persona,
+                                                                set_model_kind,
+                                                                set_model_name,
+                                                                set_loop_depth,
+                                                                set_endpoint_url,
+                                                            )
+                                                            .await;
+                                                            set_run_error.set(String::new());
+                                                        }
+                                                        Err(_) => set_run_error.set(String::from("The policy rule was not saved.")),
+                                                    }
+                                                });
+                                            }>"Save rule"</button>
+                                        </li>
+                                    }
+                                })
+                                .collect_view()
+                        }}
+                    </ul>
+                </section>
+                <section id="persona-panel">
+                    <h1>{persona_view.label}</h1>
+                    <p>{persona_view.help}</p>
+                    <label for="saved-prompt">{persona_view.prompt.label}</label>
+                    <p>{persona_view.prompt.help}</p>
+                    <input id="saved-prompt" type="text" prop:value=move || saved_prompt.get() on:input=move |ev| set_saved_prompt.set(event_target_value(&ev))/>
+                    <label for="saved-persona">{persona_view.persona.label}</label>
+                    <p>{persona_view.persona.help}</p>
+                    <input id="saved-persona" type="text" prop:value=move || saved_persona.get() on:input=move |ev| set_saved_persona.set(event_target_value(&ev))/>
+                    <p>{persona_view.save_help}</p>
+                    <button id="save-persona" on:click=move |_| {
+                        let id = profile_name.get();
+                        let prompt_text = saved_prompt.get();
+                        let persona_text = saved_persona.get();
+                        spawn_local(async move {
+                            match bind::save_persona(&id, &prompt_text, &persona_text).await {
+                                Ok(_) => set_run_error.set(String::new()),
+                                Err(_) => set_run_error.set(String::from("The prompt and persona were not saved.")),
+                            }
+                        });
+                    }>{persona_view.save_label}</button>
+                </section>
+                <section id="model-picker">
+                    <h1>{picker_view.label}</h1>
+                    <p>{picker_view.help}</p>
+                    <label for="picker-kind">{picker_view.controls[0].label}</label>
+                    <p>{picker_view.controls[0].help}</p>
+                    <select id="picker-kind" on:change=move |ev| set_model_kind.set(event_target_value(&ev))>
+                        {picker_view.kinds.iter().copied().map(|kind| view! { <option value=kind>{kind}</option> }).collect_view()}
+                    </select>
+                    <label for="picker-name">{picker_view.controls[1].label}</label>
+                    <p>{picker_view.controls[1].help}</p>
+                    <input id="picker-name" type="text" prop:value=move || model_name.get() on:input=move |ev| set_model_name.set(event_target_value(&ev))/>
+                    <label for="picker-depth">{picker_view.controls[2].label}</label>
+                    <p>{picker_view.controls[2].help}</p>
+                    <input id="picker-depth" type="text" prop:value=move || loop_depth.get() on:input=move |ev| set_loop_depth.set(event_target_value(&ev))/>
+                    <label for="picker-endpoint">{picker_view.controls[3].label}</label>
+                    <p>{picker_view.controls[3].help}</p>
+                    <input id="picker-endpoint" type="text" prop:value=move || endpoint_url.get() on:input=move |ev| set_endpoint_url.set(event_target_value(&ev))/>
+                    <button id="save-model-picker" on:click=move |_| {
+                        let id = profile_name.get();
+                        let kind = model_kind.get();
+                        let name = model_name.get();
+                        let depth = loop_depth.get();
+                        let endpoint = endpoint_url.get();
+                        spawn_local(async move {
+                            if model_picker::parse_local_kind(&kind).is_err() {
+                                set_run_error.set(String::from("The model kind is not known."));
+                                return;
+                            }
+                            if model_picker::parse_loop_field(&depth).is_err() {
+                                set_run_error.set(String::from("The loop depth is not allowed."));
+                                return;
+                            }
+                            match bind::save_model_picker(&id, &kind, &name, &depth, &endpoint).await {
+                                Ok(_) => {
+                                    let rows = load_saved().await;
+                                    apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
+                                    set_saved.set(rows);
+                                    set_run_error.set(String::new());
+                                }
+                                Err(_) => set_run_error.set(String::from("The model was not saved.")),
+                            }
+                        });
+                    }>"Save model"</button>
+                </section>
                 <label for="prompt">"Prompt"</label>
+                <p>"This is the prompt for this run. It is not the saved profile prompt."</p>
                 <input id="prompt" type="text" on:input=move |ev| set_prompt.set(event_target_value(&ev))/>
                 <button id="run-profile" on:click=move |_| {
                     let id = profile_name.get();
@@ -908,6 +1151,169 @@ async fn load_memory_mode(id: &str) -> String {
 }
 
 #[cfg(target_arch = "wasm32")]
+#[allow(clippy::too_many_arguments)]
+async fn load_controls(
+    id: &str,
+    set_catalog_rows: leptos::prelude::WriteSignal<Vec<tools_panel::CatalogControl>>,
+    set_policy_rows: leptos::prelude::WriteSignal<Vec<tools_panel::PolicyControl>>,
+    set_saved_prompt: leptos::prelude::WriteSignal<String>,
+    set_saved_persona: leptos::prelude::WriteSignal<String>,
+    set_model_kind: leptos::prelude::WriteSignal<String>,
+    set_model_name: leptos::prelude::WriteSignal<String>,
+    set_loop_depth: leptos::prelude::WriteSignal<String>,
+    set_endpoint_url: leptos::prelude::WriteSignal<String>,
+) {
+    use leptos::prelude::Set;
+    if let Ok(value) = bind::list_tool_catalog(id).await {
+        if let Some(text) = value.as_string() {
+            set_catalog_rows.set(catalog_from_json(&text));
+        }
+    }
+    if let Ok(value) = bind::list_policy_rules(id).await {
+        if let Some(text) = value.as_string() {
+            set_policy_rows.set(policy_from_json(&text));
+        }
+    }
+    if let Ok(value) = bind::load_view(id).await {
+        if let Some(text) = value.as_string() {
+            let (prompt, persona) = persona_from_json(&text);
+            set_saved_prompt.set(prompt);
+            set_saved_persona.set(persona);
+        }
+    }
+    if let Ok(value) = bind::read_model_picker(id).await {
+        if let Some(text) = value.as_string() {
+            let (kind, name, depth, endpoint) = picker_from_json(&text);
+            if !kind.is_empty() {
+                set_model_kind.set(kind);
+            }
+            set_model_name.set(name);
+            set_loop_depth.set(depth);
+            set_endpoint_url.set(endpoint);
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn catalog_from_json(text: &str) -> Vec<tools_panel::CatalogControl> {
+    json_objects(text)
+        .into_iter()
+        .filter_map(|object| {
+            let name = json_string(&object, "name")?;
+            let enabled = object.contains("\"enabled\":true");
+            let permission = json_string(&object, "permission_text")
+                .unwrap_or_else(|| tools_panel::STAYS_ON_THIS_COMPUTER.to_string());
+            Some(tools_panel::CatalogControl {
+                name,
+                enabled,
+                stays_on_this_computer: object.contains("\"stays_on_this_computer\":true"),
+                permission_text: permission,
+                enable_label: "Enable",
+                enable_help: "This adds the tool to the profile. Read the permission first.",
+            })
+        })
+        .collect()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn policy_from_json(text: &str) -> Vec<tools_panel::PolicyControl> {
+    json_objects(text)
+        .into_iter()
+        .filter_map(|object| {
+            let tool = json_string(&object, "tool")?;
+            let stored = json_string(&object, "rule");
+            let stored_rule = stored.as_deref().and_then(meldi_core::Rule::parse);
+            Some(tools_panel::PolicyControl {
+                tool,
+                stored_rule,
+                stored_text: stored.unwrap_or_default(),
+                rule_label: "Rule",
+                rule_help: "Choose allow, ask, or deny. An empty stored rule is not allow.",
+            })
+        })
+        .collect()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn persona_from_json(text: &str) -> (String, String) {
+    (
+        json_string(text, "prompt").unwrap_or_default(),
+        json_string(text, "persona").unwrap_or_default(),
+    )
+}
+
+#[cfg(target_arch = "wasm32")]
+fn picker_from_json(text: &str) -> (String, String, String, String) {
+    let depth = if text.contains("\"loop_depth\":null") {
+        String::new()
+    } else {
+        json_number(text, "loop_depth").unwrap_or_default()
+    };
+    (
+        json_string(text, "kind").unwrap_or_default(),
+        json_string(text, "name").unwrap_or_default(),
+        depth,
+        json_string(text, "endpoint_url").unwrap_or_default(),
+    )
+}
+
+#[cfg(target_arch = "wasm32")]
+fn json_objects(text: &str) -> Vec<String> {
+    let mut rows = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('{') {
+        let slice = &rest[start..];
+        let Some(end) = slice.find('}') else {
+            break;
+        };
+        rows.push(slice[..=end].to_string());
+        rest = &slice[end + 1..];
+    }
+    rows
+}
+
+#[cfg(target_arch = "wasm32")]
+fn json_string(text: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\":");
+    let start = text.find(&needle)? + needle.len();
+    let rest = text[start..].trim_start();
+    if rest.starts_with("null") {
+        return None;
+    }
+    let rest = rest.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                other => out.push(other),
+            },
+            other => out.push(other),
+        }
+    }
+    None
+}
+
+#[cfg(target_arch = "wasm32")]
+fn json_number(text: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\":");
+    let start = text.find(&needle)? + needle.len();
+    let rest = text[start..].trim_start();
+    let digits: String = rest.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        None
+    } else {
+        Some(digits)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 async fn load_saved() -> Vec<loop_field::ListedProfile> {
     use bind::list_profiles;
     let Ok(value) = list_profiles().await else {
@@ -961,28 +1367,33 @@ impl meldi_core::UiPort for PageProfiles {
     }
 
     fn tool_catalog(&self) -> Vec<meldi_core::ToolCatalogRow> {
-        Vec::new()
+        meldi_core::catalog_rows_for(&fixture_profile())
     }
 
     fn policy_rules(&self) -> Vec<meldi_core::PolicyRow> {
-        Vec::new()
+        meldi_core::policy_rows_for(&fixture_profile())
     }
 
     fn persona_view(&self) -> meldi_core::PersonaView {
-        meldi_core::PersonaView {
-            prompt: String::new(),
-            persona: String::new(),
-        }
+        meldi_core::persona_view_for(&fixture_profile())
     }
 
     fn model_picker(&self) -> meldi_core::ModelPickerView {
-        meldi_core::ModelPickerView {
-            kind: String::new(),
-            name: String::new(),
-            loop_depth: None,
-            endpoint_url: String::new(),
-        }
+        meldi_core::model_picker_view(&fixture_profile(), meldi_core::DEFAULT_OLLAMA_URL)
     }
+}
+
+fn fixture_profile() -> meldi_core::Profile {
+    let model = meldi_core::ModelRef::new(meldi_core::LocalKind::Ollama, "local").expect("model");
+    meldi_core::Profile::new_with_model(
+        "home",
+        "local-owner",
+        "Home",
+        vec!["read_note".to_string(), "list_notes".to_string()],
+        Some(model),
+    )
+    .expect("fixture profile")
+    .with_offline_only(true)
 }
 
 #[cfg(test)]
@@ -1016,6 +1427,7 @@ mod tests {
             "saveChoice",
             "copyId",
             "offlineOnly",
+            "endpointUrl",
             "mode",
             "receiverId",
             "scope",
@@ -1094,6 +1506,17 @@ mod tests {
         assert!(source.contains("list_memory"));
         assert!(source.contains("export_memory"));
         assert!(source.contains("delete_memory"));
+        assert!(source.contains("list_tool_catalog"));
+        assert!(source.contains("list_policy_rules"));
+        assert!(source.contains("save_tool_enabled"));
+        assert!(source.contains("save_policy_rule"));
+        assert!(source.contains("load_view"));
+        assert!(source.contains("save_persona"));
+        assert!(source.contains("read_model_picker"));
+        assert!(source.contains("save_model_picker"));
+        assert!(source.contains("\"endpointUrl\""));
+        assert!(!source.contains("\"endpoint_url\""));
+        assert!(!source.contains("\"loop_depth\""));
         assert!(source.contains("\"id\""));
         assert!(source.contains("\"mode\""));
         assert!(source.contains("\"receiverId\""));

@@ -5,8 +5,6 @@
 //! This module does not store or log a secret.
 //! The later merge calls these commands from `main.rs`.
 
-#![allow(dead_code)]
-
 use std::path::Path;
 
 use meldi_core::{
@@ -15,6 +13,7 @@ use meldi_core::{
 };
 use meldi_store::{FileAudit, LocalEndpointConfig, DEFAULT_PORTS};
 
+#[cfg_attr(not(test), allow(dead_code))]
 const OWNER_ID: &str = "local-owner";
 
 /// Read the local picker view for one saved profile.

@@ -8,18 +8,15 @@
 use meldi_core::{PersonaView, UiPort};
 
 /// Shell command that saves the prompt and persona.
-#[allow(dead_code)]
 pub const SAVE_COMMAND: &str = "save_persona";
 
 /// One labeled control and its one-sentence help.
-#[allow(dead_code)]
 pub struct Control {
     pub label: &'static str,
     pub help: &'static str,
 }
 
 /// The prompt and persona screen.
-#[allow(dead_code)]
 pub struct PersonaScreen {
     pub label: &'static str,
     pub help: &'static str,
@@ -32,7 +29,6 @@ pub struct PersonaScreen {
 }
 
 /// Build the screen from the frozen `UiPort` read.
-#[allow(dead_code)]
 pub fn persona_screen(port: &impl UiPort) -> PersonaScreen {
     PersonaScreen {
         label: "Prompt and persona",

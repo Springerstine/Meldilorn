@@ -40,6 +40,23 @@ fn composition_root() {
     let _share = share_store as fn(&std::path::Path, &[u8]) -> std::io::Result<()>;
     let _stage =
         meldi_store::init_staging as fn(&std::path::Path) -> Result<(), meldi_core::StageError>;
+    let _catalog =
+        tools_cmd::list_tool_catalog as fn(&std::path::Path, &str) -> Result<String, String>;
+    let _policy =
+        tools_cmd::list_policy_rules as fn(&std::path::Path, &str) -> Result<String, String>;
+    let _enable = tools_cmd::save_tool_enabled
+        as fn(&std::path::Path, &str, &str, bool) -> Result<(), String>;
+    let _rule =
+        tools_cmd::save_policy_rule as fn(&std::path::Path, &str, &str, &str) -> Result<(), String>;
+    let _persona = persona_cmd::load_view
+        as fn(&std::path::Path, &str) -> Result<meldi_core::PersonaView, String>;
+    let _save_persona =
+        persona_cmd::save_persona as fn(&std::path::Path, &str, &str, &str) -> Result<(), String>;
+    let _picker = model_cmd::read_model_picker
+        as fn(&std::path::Path, &str) -> Result<meldi_core::ModelPickerView, String>;
+    let _save_picker = model_cmd::save_model_picker
+        as fn(&std::path::Path, &str, &str, &str, &str, &str) -> Result<(), String>;
+    let _save_command = persona_cmd::SAVE_COMMAND;
 }
 
 fn model_client() -> meldi_local::LocalClient {
@@ -162,6 +179,140 @@ fn run_view(run: &demo::ProfileRun) -> String {
 fn resume_profile(state: tauri::State<'_, demo::Demo>, id: String) -> Result<String, String> {
     let run = demo::resume_profile(state.owner_dir(), &id)?;
     Ok(run_view(&run))
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn list_tool_catalog(state: tauri::State<'_, demo::Demo>, id: String) -> Result<String, String> {
+    tools_cmd::list_tool_catalog(state.owner_dir(), &id)
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn list_policy_rules(state: tauri::State<'_, demo::Demo>, id: String) -> Result<String, String> {
+    tools_cmd::list_policy_rules(state.owner_dir(), &id)
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn save_tool_enabled(
+    state: tauri::State<'_, demo::Demo>,
+    id: String,
+    name: String,
+    enabled: String,
+) -> Result<(), String> {
+    let on = parse_enabled(&enabled)?;
+    tools_cmd::save_tool_enabled(state.owner_dir(), &id, &name, on)
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn save_policy_rule(
+    state: tauri::State<'_, demo::Demo>,
+    id: String,
+    tool: String,
+    rule: String,
+) -> Result<(), String> {
+    tools_cmd::save_policy_rule(state.owner_dir(), &id, &tool, &rule)
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn load_view(state: tauri::State<'_, demo::Demo>, id: String) -> Result<String, String> {
+    let view = persona_cmd::load_view(state.owner_dir(), &id)?;
+    Ok(encode_persona(&view))
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn save_persona(
+    state: tauri::State<'_, demo::Demo>,
+    id: String,
+    prompt: String,
+    persona: String,
+) -> Result<(), String> {
+    persona_cmd::save_persona(state.owner_dir(), &id, &prompt, &persona)
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn read_model_picker(state: tauri::State<'_, demo::Demo>, id: String) -> Result<String, String> {
+    let view = model_cmd::read_model_picker(state.owner_dir(), &id)?;
+    Ok(encode_picker(&view))
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn save_model_picker(
+    state: tauri::State<'_, demo::Demo>,
+    id: String,
+    kind: String,
+    name: String,
+    loop_depth: String,
+    endpoint_url: String,
+) -> Result<(), String> {
+    model_cmd::save_model_picker(
+        state.owner_dir(),
+        &id,
+        &kind,
+        &name,
+        &loop_depth,
+        &endpoint_url,
+    )
+}
+
+#[cfg(feature = "shell")]
+fn parse_enabled(text: &str) -> Result<bool, String> {
+    match text {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err("the tool setting is not allowed".to_string()),
+    }
+}
+
+#[cfg(feature = "shell")]
+fn encode_persona(view: &meldi_core::PersonaView) -> String {
+    let mut out = String::from("{\"prompt\":");
+    push_json(&mut out, &view.prompt);
+    out.push_str(",\"persona\":");
+    push_json(&mut out, &view.persona);
+    out.push('}');
+    out
+}
+
+#[cfg(feature = "shell")]
+fn encode_picker(view: &meldi_core::ModelPickerView) -> String {
+    let mut out = String::from("{\"kind\":");
+    push_json(&mut out, &view.kind);
+    out.push_str(",\"name\":");
+    push_json(&mut out, &view.name);
+    out.push_str(",\"loop_depth\":");
+    match view.loop_depth {
+        Some(depth) => out.push_str(&depth.to_string()),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"endpoint_url\":");
+    push_json(&mut out, &view.endpoint_url);
+    out.push('}');
+    out
+}
+
+#[cfg(feature = "shell")]
+fn push_json(out: &mut String, text: &str) {
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
 }
 
 #[cfg(feature = "shell")]
@@ -342,7 +493,15 @@ fn run_shell() {
             choose_share,
             list_memory,
             export_memory,
-            delete_memory
+            delete_memory,
+            list_tool_catalog,
+            list_policy_rules,
+            save_tool_enabled,
+            save_policy_rule,
+            load_view,
+            save_persona,
+            read_model_picker,
+            save_model_picker
         ])
         .build(tauri::generate_context!())
         .expect("meldi-shell failed");

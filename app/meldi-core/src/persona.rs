@@ -9,14 +9,12 @@ use crate::profile::Profile;
 use crate::ui::PersonaView;
 
 /// Missing prompt or persona text is empty.
-#[allow(dead_code)]
 pub fn text_or_empty(text: Option<&str>) -> &str {
     text.unwrap_or("")
 }
 
 /// Build the editor view from a loaded profile.
 /// An old file with no prompt or persona already loads as empty text.
-#[allow(dead_code)]
 pub fn view_for(profile: &Profile) -> PersonaView {
     PersonaView {
         prompt: profile.prompt().to_string(),
@@ -26,7 +24,6 @@ pub fn view_for(profile: &Profile) -> PersonaView {
 
 /// Return the same profile with the prompt and persona text set.
 /// Other fields stay. Empty text is allowed.
-#[allow(dead_code)]
 pub fn with_text(profile: Profile, prompt: &str, persona: &str) -> Profile {
     profile.with_prompt(prompt).with_persona(persona)
 }

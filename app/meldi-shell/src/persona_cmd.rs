@@ -14,12 +14,10 @@ use meldi_core::{
 use meldi_store::FileAudit;
 
 /// Shell command that saves the prompt and persona.
-#[allow(dead_code)]
 pub const SAVE_COMMAND: &str = "save_persona";
 
 /// Read the prompt and persona for one saved profile.
 /// A missing field is empty text.
-#[allow(dead_code)]
 pub fn load_view(owner_dir: &Path, id: &str) -> Result<PersonaView, String> {
     if !read_profile_id_ok(id) {
         return Err("the profile id is not allowed".to_string());
@@ -33,7 +31,6 @@ pub fn load_view(owner_dir: &Path, id: &str) -> Result<PersonaView, String> {
 
 /// Save the prompt and persona. The save writes a new profile version.
 /// Other saved fields stay.
-#[allow(dead_code)]
 pub fn save_persona(owner_dir: &Path, id: &str, prompt: &str, persona: &str) -> Result<(), String> {
     if !saved_profile_id_ok(id) {
         return Err("the profile id is not allowed".to_string());

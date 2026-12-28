@@ -178,6 +178,67 @@ pub async fn delete_memory(id: &str) -> Result<JsValue, JsValue> {
     invoke_args("delete_memory", object(&[("id", id)])?).await
 }
 
+pub async fn list_tool_catalog(id: &str) -> Result<JsValue, JsValue> {
+    invoke_args("list_tool_catalog", object(&[("id", id)])?).await
+}
+
+pub async fn list_policy_rules(id: &str) -> Result<JsValue, JsValue> {
+    invoke_args("list_policy_rules", object(&[("id", id)])?).await
+}
+
+pub async fn save_tool_enabled(id: &str, name: &str, enabled: &str) -> Result<JsValue, JsValue> {
+    invoke_args(
+        "save_tool_enabled",
+        object(&[("id", id), ("name", name), ("enabled", enabled)])?,
+    )
+    .await
+}
+
+pub async fn save_policy_rule(id: &str, tool: &str, rule: &str) -> Result<JsValue, JsValue> {
+    invoke_args(
+        "save_policy_rule",
+        object(&[("id", id), ("tool", tool), ("rule", rule)])?,
+    )
+    .await
+}
+
+pub async fn load_view(id: &str) -> Result<JsValue, JsValue> {
+    invoke_args("load_view", object(&[("id", id)])?).await
+}
+
+pub async fn save_persona(id: &str, prompt: &str, persona: &str) -> Result<JsValue, JsValue> {
+    invoke_args(
+        "save_persona",
+        object(&[("id", id), ("prompt", prompt), ("persona", persona)])?,
+    )
+    .await
+}
+
+pub async fn read_model_picker(id: &str) -> Result<JsValue, JsValue> {
+    invoke_args("read_model_picker", object(&[("id", id)])?).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn save_model_picker(
+    id: &str,
+    kind: &str,
+    name: &str,
+    loop_depth: &str,
+    endpoint_url: &str,
+) -> Result<JsValue, JsValue> {
+    invoke_args(
+        "save_model_picker",
+        object(&[
+            ("id", id),
+            ("kind", kind),
+            ("name", name),
+            ("loopDepth", loop_depth),
+            ("endpointUrl", endpoint_url),
+        ])?,
+    )
+    .await
+}
+
 fn object(pairs: &[(&str, &str)]) -> Result<JsValue, JsValue> {
     let object = js_sys::Object::new();
     for (key, value) in pairs {

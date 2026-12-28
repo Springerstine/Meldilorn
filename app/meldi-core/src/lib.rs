@@ -68,9 +68,14 @@ pub use model::{
     decode_run_view, encode_run_view, ClientError, LocalAnswer, LocalKind, LocalModelPort,
     LocalTarget, LoopDepth, LoopDepthStatus, ModelRef,
 };
+pub use model_picker::{
+    endpoint_allowed, parse_local_model, profile_with_model, view_for as model_picker_view,
+    DEFAULT_LLAMA_URL, DEFAULT_OLLAMA_URL, LOCAL_KINDS,
+};
 pub use offline::{
     allow_model_call, allow_profile_run, modules_that_need_network, tool_is_local, url_is_loopback,
 };
+pub use persona::{text_or_empty, view_for as persona_view_for, with_text};
 pub use profile::{
     chat_stream_chunk, check_imported_profile, check_pin, export_profile, import_profile,
     instantiate, llama_assistant_text, pin_module, profile_list_rows, read_profile_id_ok,
@@ -90,6 +95,11 @@ pub use share::{
 pub use stage::{
     init_staging, init_with, owner_data_dir, stage_checked_fd, stage_with_port, staged_mount_plan,
     staging_dir, startup_sweep, sweep_with_port, NodeKind, StageError, StageFs, StagedCopy,
+};
+pub use tool_catalog::{
+    catalog_rows, effective_rule, is_catalog_tool, permission_text, policy_rows_for,
+    with_stored_rule, with_tool_enabled, CatalogError, CATALOG_TOOLS, NEEDS_NETWORK,
+    STAYS_ON_THIS_COMPUTER,
 };
 pub use trust::{
     parse_envelope, parse_keyset, parse_revocation_ids, signed_message, EnvelopeKind,

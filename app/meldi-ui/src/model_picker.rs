@@ -4,8 +4,6 @@
 //! Hosted rows stay out until ADR-0023 is ACCEPTED. This panel asks for no secret.
 //! The later merge mounts this panel from `main.rs`.
 
-#![allow(dead_code)]
-
 use meldi_core::{LocalKind, LoopDepth, ModelPickerView, UiPort};
 
 /// One labelled control on the picker.
