@@ -25,6 +25,8 @@ mod contract;
 mod grant;
 mod hold;
 mod host_file;
+pub mod hosted;
+pub mod keystore;
 mod memory;
 mod model;
 mod model_picker;

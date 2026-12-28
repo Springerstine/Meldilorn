@@ -7,6 +7,7 @@
 
 mod audit_file;
 mod host_fs;
+mod hosted;
 mod local_endpoint;
 mod owner_id;
 mod private_file;

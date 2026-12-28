@@ -2462,6 +2462,13 @@ name = "meldi-core"
 version = "0.0.0"
 
 [[package]]
+name = "meldi-keystore"
+version = "0.0.0"
+dependencies = [
+ "meldi-core",
+]
+
+[[package]]
 name = "meldi-local"
 version = "0.0.0"
 dependencies = [

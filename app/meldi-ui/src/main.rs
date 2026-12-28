@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod advanced;
+mod hosted_panel;
 mod loop_field;
 mod model_picker;
 mod persona_panel;

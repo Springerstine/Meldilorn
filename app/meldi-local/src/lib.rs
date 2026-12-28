@@ -11,6 +11,7 @@
 //! The trust adapter signs with Ed25519 and ML-DSA-65. The model client does not sign.
 
 mod answer;
+mod hosted;
 mod listen;
 mod sse;
 mod tls;

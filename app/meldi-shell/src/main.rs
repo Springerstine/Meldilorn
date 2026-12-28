@@ -4,6 +4,7 @@
 
 #[cfg(any(test, feature = "shell"))]
 mod demo;
+mod hosted_cmd;
 mod model_cmd;
 mod persona_cmd;
 mod tools_cmd;
