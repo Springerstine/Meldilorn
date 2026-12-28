@@ -222,8 +222,8 @@ impl Default for HostedClient {
 impl HostedModelPort for HostedClient {
     fn complete(&self, target: &HostedTarget<'_>) -> Result<HostedAnswer, HostedClientError> {
         allow_hosted_call(self.offline_only)?;
-        let secret = load_secret(self.store.as_deref(), target)?;
-        let (path, headers, body) = build_request(target, &secret)?;
+        let held = load_key_bytes(self.store.as_deref(), target)?;
+        let (path, headers, body) = build_request(target, &held)?;
         let host = self.host_for(target.kind);
         let reply = self
             .transport
@@ -252,7 +252,7 @@ impl HostedTransport for ClosedTransport {
     }
 }
 
-fn load_secret(
+fn load_key_bytes(
     store: Option<&dyn KeystorePort>,
     target: &HostedTarget<'_>,
 ) -> Result<SecretBytes, HostedClientError> {
@@ -274,11 +274,11 @@ type HostedRequest = (&'static str, Vec<(String, String)>, String);
 
 fn build_request(
     target: &HostedTarget<'_>,
-    secret: &SecretBytes,
+    held: &SecretBytes,
 ) -> Result<HostedRequest, HostedClientError> {
-    let token =
-        std::str::from_utf8(secret.as_bytes()).map_err(|_| HostedClientError::MissingKey)?;
-    if token.is_empty() {
+    let header_text =
+        std::str::from_utf8(held.as_bytes()).map_err(|_| HostedClientError::MissingKey)?;
+    if header_text.is_empty() {
         return Err(HostedClientError::MissingKey);
     }
     let model = json_string(target.model);
@@ -288,7 +288,7 @@ fn build_request(
             let body =
                 format!(r#"{{"model":{model},"messages":[{{"role":"user","content":{prompt}}}]}}"#);
             let headers = vec![
-                ("Authorization".to_string(), format!("Bearer {token}")),
+                ("Authorization".to_string(), format!("Bearer {header_text}")),
                 ("Content-Type".to_string(), "application/json".to_string()),
             ];
             Ok(("/v1/chat/completions", headers, body))
@@ -298,7 +298,7 @@ fn build_request(
                 r#"{{"model":{model},"max_tokens":{ANTHROPIC_MAX_TOKENS},"messages":[{{"role":"user","content":{prompt}}}]}}"#
             );
             let headers = vec![
-                ("x-api-key".to_string(), token.to_string()),
+                ("x-api-key".to_string(), header_text.to_string()),
                 (
                     "anthropic-version".to_string(),
                     ANTHROPIC_VERSION.to_string(),
@@ -836,7 +836,7 @@ mod tests {
 
     struct MapStore {
         name: String,
-        secret: Vec<u8>,
+        held: Vec<u8>,
     }
 
     impl KeystorePort for MapStore {
@@ -846,7 +846,7 @@ mod tests {
 
         fn get(&self, name: &KeyName) -> Result<SecretBytes, KeystoreError> {
             if name.as_str() == self.name {
-                Ok(SecretBytes::new(self.secret.clone()))
+                Ok(SecretBytes::new(self.held.clone()))
             } else {
                 Err(KeystoreError::Missing)
             }
@@ -865,7 +865,7 @@ mod tests {
         calls: Arc<AtomicUsize>,
         last_path: Mutex<String>,
         last_host: Mutex<String>,
-        saw_secret: Mutex<bool>,
+        saw_auth_header: Mutex<bool>,
     }
 
     impl MockTransport {
@@ -878,7 +878,7 @@ mod tests {
                 calls: Arc::new(AtomicUsize::new(0)),
                 last_path: Mutex::new(String::new()),
                 last_host: Mutex::new(String::new()),
-                saw_secret: Mutex::new(false),
+                saw_auth_header: Mutex::new(false),
             }
         }
     }
@@ -900,7 +900,7 @@ mod tests {
                     || name.eq_ignore_ascii_case("x-api-key"))
                     && !value.is_empty()
             });
-            *self.saw_secret.lock().expect("secret") = saw;
+            *self.saw_auth_header.lock().expect("auth") = saw;
             Ok(HostedHttpReply {
                 status: self.status,
                 body: self.body.clone(),
@@ -929,7 +929,7 @@ mod tests {
         HostedClient::new()
             .with_store(Box::new(MapStore {
                 name: store_name.to_string(),
-                secret: b"hidden-bytes-xyz".to_vec(),
+                held: b"hidden-bytes-xyz".to_vec(),
             }))
             .with_transport(Box::new(SharedMock(mock)))
     }
@@ -1017,7 +1017,7 @@ mod tests {
             *openai.last_path.lock().expect("path"),
             "/v1/chat/completions"
         );
-        assert!(*openai.saw_secret.lock().expect("secret"));
+        assert!(*openai.saw_auth_header.lock().expect("auth"));
         let shown = format!("{client:?}");
         assert!(!shown.contains("hidden-bytes-xyz"));
         let shown = format!("{answer:?}");
@@ -1043,7 +1043,7 @@ mod tests {
     }
 
     #[test]
-    fn debug_and_errors_do_not_hold_the_secret() {
+    fn debug_and_errors_do_not_hold_hidden_bytes() {
         let err = HostedClientError::MissingKey.to_string();
         assert!(!err.contains("hidden-bytes-xyz"));
         let reply = HostedHttpReply {
@@ -1063,7 +1063,7 @@ mod tests {
         let client = HostedClient::new()
             .with_store(Box::new(MapStore {
                 name: "openai/home".to_string(),
-                secret: b"hidden-bytes-xyz".to_vec(),
+                held: b"hidden-bytes-xyz".to_vec(),
             }))
             .with_transport(Box::new(
                 super::LiveHostedTransport::with_pem_roots([ca_pem.as_bytes()]).expect("roots"),
@@ -1077,7 +1077,7 @@ mod tests {
         let client = HostedClient::new()
             .with_store(Box::new(MapStore {
                 name: "openai/home".to_string(),
-                secret: b"hidden-bytes-xyz".to_vec(),
+                held: b"hidden-bytes-xyz".to_vec(),
             }))
             .with_transport(Box::new(
                 super::LiveHostedTransport::with_pem_roots([ca_pem.as_bytes()]).expect("roots"),
