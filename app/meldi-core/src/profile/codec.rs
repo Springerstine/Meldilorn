@@ -2,6 +2,7 @@
 
 //! Strict JSON codec for profile files.
 //! RFC 8259 allows one syntax. This codec rejects duplicate keys.
+//! Wave 2-C writes hosted model fields. The live codec still accepts local kinds only.
 
 use std::collections::BTreeMap;
 

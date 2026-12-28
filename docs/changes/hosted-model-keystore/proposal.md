@@ -6,7 +6,7 @@ ADR-0023 is ACCEPTED. The first hosted slice needs a frozen contract for the OS 
 
 ## What changes
 
-The workspace gains the stub crate `meldi-keystore`. The core gains a key-store port and a hosted model port. The profile contract stores a hosted kind and a key name. The hosted client refuses a call when the profile is offline only, and when TLS is not TLS 1.3 with `X25519MLKEM768`.
+The workspace gains the stub crate `meldi-keystore`. The core gains a key-store port, a hosted profile module, and a hosted client port. The profile contract stores a hosted kind and a key name. The hosted client refuses a call when the profile is offline only, and when TLS is not TLS 1.3 with `X25519MLKEM768`.
 
 ## Capabilities
 

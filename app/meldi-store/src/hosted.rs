@@ -2,11 +2,11 @@
 
 #![allow(dead_code)]
 
-//! Hosted profile store stub. Wave 2-B fills this module.
+//! Hosted profile store stub. Wave 2-C fills this module.
 //! The store may keep a key name. It must not keep a key value.
 //! This module does not open a password store.
 
-use meldi_core::hosted::{HostedKind, HostedModelRef};
+use meldi_core::hosted_profile::{HostedKind, HostedModelRef};
 use meldi_core::keystore::KeyName;
 
 /// True when the text is a frozen hosted kind.
@@ -19,7 +19,7 @@ pub fn key_name_ok(name: &str) -> bool {
     KeyName::parse(name).is_ok()
 }
 
-/// Wave 0 stub. Wave 2-B writes the hosted model on the profile.
+/// Wave 0 stub. Wave 2-C writes the hosted model on the profile.
 pub fn save_hosted_model(_model: &HostedModelRef) -> Result<(), &'static str> {
     Err("the hosted profile store is not filled")
 }
@@ -27,7 +27,7 @@ pub fn save_hosted_model(_model: &HostedModelRef) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::{hosted_kind_ok, key_name_ok, save_hosted_model};
-    use meldi_core::hosted::{HostedKind, HostedModelRef};
+    use meldi_core::hosted_profile::{HostedKind, HostedModelRef};
 
     #[test]
     fn store_accepts_hosted_kinds_and_key_names_only() {

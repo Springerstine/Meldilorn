@@ -2,6 +2,7 @@
 
 //! Profile save, diff, rollback, and copy.
 //! The codec sits behind a port. Callers do not parse JSON.
+//! Wave 2-C stores hosted model fields. The live profile still holds a local `ModelRef`.
 
 mod bundle;
 mod codec;

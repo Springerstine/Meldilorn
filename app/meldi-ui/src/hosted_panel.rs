@@ -2,7 +2,8 @@
 
 #![allow(dead_code)]
 
-//! Hosted model panel stub. The later merge mounts this module.
+//! Hosted model panel stub. Wave 2-C fills this module.
+//! The later merge mounts this module.
 //! This stub asks for no API key.
 
 /// Permission text for a hosted row. The page stores the key name only.

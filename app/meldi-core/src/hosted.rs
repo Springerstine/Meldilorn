@@ -1,31 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Hosted model kind and client port.
-//! `LocalKind` stays `ollama` and `llama_cpp`.
-//! Bedrock stays later. This module does not open a socket.
+//! Hosted model client port.
+//! This module does not open a socket.
+//! Wave 2-B fills the client, the fail-closed TLS check, and the offline gate.
 //! The later merge re-exports these items from `lib.rs`.
-//! Wave 2-B fills the profile codec. Wave 2-C fills the client.
 
-use crate::keystore::KeyName;
-use crate::model::model_name_ok;
+use crate::hosted_profile::HostedKind;
 
 /// IANA name of the required key exchange. RFC 10024.
 pub const REQUIRED_KX_GROUP: &str = "X25519MLKEM768";
-
-/// Hosted kinds for the first slice. Bedrock is absent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HostedKind {
-    OpenAi,
-    Anthropic,
-}
-
-/// One hosted model on a profile. The key name is stored. The key is not.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HostedModelRef {
-    pub kind: HostedKind,
-    pub name: String,
-    pub key_name: KeyName,
-}
 
 /// One hosted call. Debug output redacts the model name and the prompt.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -56,40 +39,6 @@ pub enum HostedClientError {
 /// The hosted model adapter implements this port.
 pub trait HostedModelPort {
     fn complete(&self, target: &HostedTarget<'_>) -> Result<HostedAnswer, HostedClientError>;
-}
-
-impl HostedKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::OpenAi => "openai",
-            Self::Anthropic => "anthropic",
-        }
-    }
-
-    pub fn parse(text: &str) -> Option<Self> {
-        match text {
-            "openai" => Some(Self::OpenAi),
-            "anthropic" => Some(Self::Anthropic),
-            _ => None,
-        }
-    }
-}
-
-impl HostedModelRef {
-    pub fn new(kind: HostedKind, name: &str, key_name: &str) -> Option<Self> {
-        if !model_name_ok(name) {
-            return None;
-        }
-        let key_name = KeyName::parse(key_name).ok()?;
-        if key_name.provider() != kind.as_str() {
-            return None;
-        }
-        Some(Self {
-            kind,
-            name: name.to_string(),
-            key_name,
-        })
-    }
 }
 
 impl std::fmt::Debug for HostedTarget<'_> {
@@ -147,15 +96,7 @@ pub fn require_hosted_tls(tls13: bool, group: Option<&str>) -> Result<(), Hosted
     }
 }
 
-/// Frozen profile JSON keys for a hosted model object.
-pub const HOSTED_MODEL_KEYS: [&str; 3] = ["kind", "name", "key_name"];
-
-/// Wave 0 stub. Wave 2-B writes this object on the profile.
-pub fn hosted_model_value(_model: &HostedModelRef) -> Option<()> {
-    None
-}
-
-/// Wave 0 stub client. Wave 2-C fills `meldi-local`.
+/// Wave 0 stub client. Wave 2-B fills `meldi-local`.
 pub struct StubHostedClient;
 
 impl HostedModelPort for StubHostedClient {
@@ -167,31 +108,10 @@ impl HostedModelPort for StubHostedClient {
 #[cfg(test)]
 mod tests {
     use super::{
-        allow_hosted_call, require_hosted_tls, HostedAnswer, HostedClientError, HostedKind,
-        HostedModelPort, HostedModelRef, HostedTarget, StubHostedClient, HOSTED_MODEL_KEYS,
-        REQUIRED_KX_GROUP,
+        allow_hosted_call, require_hosted_tls, HostedAnswer, HostedClientError, HostedModelPort,
+        HostedTarget, StubHostedClient, REQUIRED_KX_GROUP,
     };
-    use crate::model::LocalKind;
-
-    #[test]
-    fn local_kind_stays_the_two_local_names() {
-        assert_eq!(LocalKind::Ollama.as_str(), "ollama");
-        assert_eq!(LocalKind::LlamaCpp.as_str(), "llama_cpp");
-        assert!(LocalKind::parse("openai").is_none());
-        assert!(HostedKind::parse("openai").is_some());
-        assert!(HostedKind::parse("anthropic").is_some());
-        assert!(HostedKind::parse("bedrock").is_none());
-        assert!(HostedKind::parse("ollama").is_none());
-    }
-
-    #[test]
-    fn hosted_model_stores_the_key_name_only() {
-        let model =
-            HostedModelRef::new(HostedKind::OpenAi, "gpt-test", "openai/home").expect("model");
-        assert_eq!(model.key_name.as_str(), "openai/home");
-        assert!(HostedModelRef::new(HostedKind::OpenAi, "gpt-test", "anthropic/home").is_none());
-        assert_eq!(HOSTED_MODEL_KEYS, ["kind", "name", "key_name"]);
-    }
+    use crate::hosted_profile::HostedKind;
 
     #[test]
     fn offline_only_blocks_a_hosted_call() {

@@ -2,7 +2,8 @@
 
 #![allow(dead_code)]
 
-//! Hosted shell commands stub. The later merge wires these commands.
+//! Hosted shell commands stub. Wave 2-C fills these commands.
+//! The later merge wires these commands.
 //! This module does not open a socket. It does not store a secret.
 
 /// Wave 0 stub. The later merge calls the key store and the hosted client.

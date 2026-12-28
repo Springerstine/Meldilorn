@@ -8,7 +8,7 @@
 
 ### 4.2 Components and responsibilities
 
-Wave 0 freezes the contracts. Wave 2-A fills `meldi-keystore`. Wave 2-B fills the hosted model kind on the profile. Wave 2-C fills the hosted client.
+Wave 0 freezes the contracts. Wave 2-A fills `meldi-keystore`. Wave 2-B fills the hosted client, the fail-closed TLS check, and the `offline_only` gate. Wave 2-C fills the hosted model kind on the profile, the shell, and the UI controls, plus DA-P51-10.
 
 `meldi-core` owns the ports and the DTOs. `meldi-keystore` owns the OS backends. `meldi-local` owns the hosted client. `meldi-store` owns the hosted profile store stub. The shell is the later composition root. The page does not link the password store.
 
@@ -30,7 +30,7 @@ Wave 0 freezes the contracts. Wave 2-A fills `meldi-keystore`. Wave 2-B fills th
 
 ### 4.4 Data and state
 
-Frozen hosted model JSON keys: `kind`, `name`, `key_name`. Example: `{"kind":"openai","name":"gpt-test","key_name":"openai/home"}`. `schema_version` stays 0. Wave 2-B writes the codec. The profile file holds the key name only.
+Frozen hosted model JSON keys: `kind`, `name`, `key_name`. Example: `{"kind":"openai","name":"gpt-test","key_name":"openai/home"}`. `schema_version` stays 0. Wave 2-C writes the codec. The profile file holds the key name only.
 
 ### 4.5 Error handling
 

@@ -2,7 +2,7 @@
 
 #![allow(dead_code)]
 
-//! Hosted model client stub. Wave 2-C fills this module.
+//! Hosted model client stub. Wave 2-B fills this module.
 //! TLS 1.3 only. The only accepted group is X25519MLKEM768.
 //! A missing group fails closed. There is no classical fallback.
 //! This stub does not open a socket.
@@ -12,7 +12,7 @@ use meldi_core::hosted::{
     HostedTarget,
 };
 
-/// Wave 0 hosted client. It refuses every call until Wave 2-C fills it.
+/// Wave 0 hosted client. It refuses every call until Wave 2-B fills it.
 pub struct HostedClient;
 
 impl HostedClient {
@@ -49,7 +49,8 @@ impl HostedModelPort for HostedClient {
 #[cfg(test)]
 mod tests {
     use super::HostedClient;
-    use meldi_core::hosted::{HostedClientError, HostedKind, HostedTarget, REQUIRED_KX_GROUP};
+    use meldi_core::hosted::{HostedClientError, HostedTarget, REQUIRED_KX_GROUP};
+    use meldi_core::hosted_profile::HostedKind;
 
     fn target() -> HostedTarget<'static> {
         HostedTarget {

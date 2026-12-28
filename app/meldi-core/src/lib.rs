@@ -26,6 +26,7 @@ mod grant;
 mod hold;
 mod host_file;
 pub mod hosted;
+pub mod hosted_profile;
 pub mod keystore;
 mod memory;
 mod model;
