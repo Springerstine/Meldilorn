@@ -8,8 +8,8 @@
 use std::path::Path;
 
 use meldi_core::{
-    read_profile_id_ok, saved_profile_id_ok, AuditPort, AuditRow, Outcome, PersonaView, Profile,
-    ProfileStore, StoreError,
+    read_profile_id_ok, saved_profile_id_ok, text_ok, AuditPort, AuditRow, Outcome, PersonaView,
+    Profile, ProfileStore, StoreError,
 };
 use meldi_store::FileAudit;
 
@@ -35,6 +35,9 @@ pub fn save_persona(owner_dir: &Path, id: &str, prompt: &str, persona: &str) -> 
     if !saved_profile_id_ok(id) {
         return Err("the profile id is not allowed".to_string());
     }
+    if !text_ok(prompt) || !text_ok(persona) {
+        return Err("the prompt or persona text is not allowed".to_string());
+    }
     let current = load_profile(owner_dir, id)?;
     let next = current.with_prompt(prompt).with_persona(persona);
     let allow = save_row(&next, Outcome::Allow);
@@ -52,7 +55,17 @@ pub fn save_persona(owner_dir: &Path, id: &str, prompt: &str, persona: &str) -> 
         append_audit(owner_dir, deny)?;
         return Err(err);
     }
+    clear_held(owner_dir, id);
     Ok(())
+}
+
+fn clear_held(owner_dir: &Path, id: &str) {
+    #[cfg(any(test, feature = "shell"))]
+    crate::demo::clear_pending_for(owner_dir, id);
+    #[cfg(not(any(test, feature = "shell")))]
+    {
+        let _ = (owner_dir, id);
+    }
 }
 
 fn load_profile(owner_dir: &Path, id: &str) -> Result<Profile, String> {
@@ -230,6 +243,18 @@ mod tests {
         seed(&root);
         assert!(save_persona(&root, "../home", "Ask first.", "Careful.").is_err());
         assert!(load_view(&root, "../home").is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_nul_or_control_in_prompt_or_persona_is_refused() {
+        let root = private_dir("meldi-persona-text");
+        seed(&root);
+        assert!(save_persona(&root, "home", "bad\0text", "Careful.").is_err());
+        assert!(save_persona(&root, "home", "Ask first.", "bad\u{0008}text").is_err());
+        let after = latest(&root, "home");
+        assert_eq!(after.prompt(), "");
+        assert_eq!(after.persona(), "");
         let _ = fs::remove_dir_all(&root);
     }
 }

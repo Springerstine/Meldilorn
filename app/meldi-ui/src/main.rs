@@ -263,7 +263,7 @@ fn App() -> impl leptos::prelude::IntoView {
                                 let id = row.id.clone();
                                 view! {
                                     <li>
-                                        <button type="button" on:click=move |_| start_starter(id.clone(), set_saved, set_profile_name, set_offline_only, set_readiness, set_run_error)>{row.name.clone()}</button>
+                                        <button type="button" on:click=move |_| start_starter(id.clone(), set_saved, set_profile_name, set_offline_only, set_readiness, set_run_error, set_catalog_rows, set_policy_rows, set_saved_prompt, set_saved_persona, set_model_kind, set_model_name, set_loop_depth, set_endpoint_url, set_tools)>{row.name.clone()}</button>
                                         <p>{row.help.clone()}</p>
                                     </li>
                                 }
@@ -308,6 +308,8 @@ fn App() -> impl leptos::prelude::IntoView {
                                                     set_model_name,
                                                     set_loop_depth,
                                                     set_endpoint_url,
+                                                    set_tools,
+                                                    set_run_error,
                                                 )
                                                 .await;
                                             });
@@ -421,7 +423,20 @@ fn App() -> impl leptos::prelude::IntoView {
                                     let rows = load_saved().await;
                                     apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
                                     set_saved.set(rows);
-                                    set_run_error.set(String::new());
+                                    load_controls(
+                                        &id,
+                                        set_catalog_rows,
+                                        set_policy_rows,
+                                        set_saved_prompt,
+                                        set_saved_persona,
+                                        set_model_kind,
+                                        set_model_name,
+                                        set_loop_depth,
+                                        set_endpoint_url,
+                                        set_tools,
+                                        set_run_error,
+                                    )
+                                    .await;
                                 }
                                 Err(err) => {
                                     let raw = err.as_string().unwrap_or_default();
@@ -575,6 +590,20 @@ fn App() -> impl leptos::prelude::IntoView {
                                 let rows = load_saved().await;
                                 apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
                                 set_saved.set(rows);
+                                load_controls(
+                                    &id,
+                                    set_catalog_rows,
+                                    set_policy_rows,
+                                    set_saved_prompt,
+                                    set_saved_persona,
+                                    set_model_kind,
+                                    set_model_name,
+                                    set_loop_depth,
+                                    set_endpoint_url,
+                                    set_tools,
+                                    set_run_error,
+                                )
+                                .await;
                                 if value.as_bool() == Some(true) {
                                     set_run_error.set(String::from("Offline only stayed on."));
                                 } else {
@@ -654,6 +683,8 @@ fn App() -> impl leptos::prelude::IntoView {
                                                                 set_model_name,
                                                                 set_loop_depth,
                                                                 set_endpoint_url,
+                                                                set_tools,
+                                                                set_run_error,
                                                             )
                                                             .await;
                                                             set_run_error.set(String::new());
@@ -709,6 +740,8 @@ fn App() -> impl leptos::prelude::IntoView {
                                                                 set_model_name,
                                                                 set_loop_depth,
                                                                 set_endpoint_url,
+                                                                set_tools,
+                                                                set_run_error,
                                                             )
                                                             .await;
                                                             set_run_error.set(String::new());
@@ -1019,6 +1052,7 @@ fn App() -> impl leptos::prelude::IntoView {
 }
 
 #[cfg(target_arch = "wasm32")]
+#[allow(clippy::too_many_arguments)]
 fn start_starter(
     template_id: String,
     set_saved: leptos::prelude::WriteSignal<Vec<loop_field::ListedProfile>>,
@@ -1026,6 +1060,15 @@ fn start_starter(
     set_offline_only: leptos::prelude::WriteSignal<bool>,
     set_readiness: leptos::prelude::WriteSignal<String>,
     set_run_error: leptos::prelude::WriteSignal<String>,
+    set_catalog_rows: leptos::prelude::WriteSignal<Vec<tools_panel::CatalogControl>>,
+    set_policy_rows: leptos::prelude::WriteSignal<Vec<tools_panel::PolicyControl>>,
+    set_saved_prompt: leptos::prelude::WriteSignal<String>,
+    set_saved_persona: leptos::prelude::WriteSignal<String>,
+    set_model_kind: leptos::prelude::WriteSignal<String>,
+    set_model_name: leptos::prelude::WriteSignal<String>,
+    set_loop_depth: leptos::prelude::WriteSignal<String>,
+    set_endpoint_url: leptos::prelude::WriteSignal<String>,
+    set_tools: leptos::prelude::WriteSignal<String>,
 ) {
     use leptos::prelude::*;
     wasm_bindgen_futures::spawn_local(async move {
@@ -1035,6 +1078,20 @@ fn start_starter(
                 let rows = load_saved().await;
                 apply_saved_offline(&template_id, &rows, set_offline_only, set_readiness);
                 set_saved.set(rows);
+                load_controls(
+                    &template_id,
+                    set_catalog_rows,
+                    set_policy_rows,
+                    set_saved_prompt,
+                    set_saved_persona,
+                    set_model_kind,
+                    set_model_name,
+                    set_loop_depth,
+                    set_endpoint_url,
+                    set_tools,
+                    set_run_error,
+                )
+                .await;
                 set_run_error.set(String::from("Add a model and save."));
             }
             Err(err) => {
@@ -1162,51 +1219,87 @@ async fn load_controls(
     set_model_name: leptos::prelude::WriteSignal<String>,
     set_loop_depth: leptos::prelude::WriteSignal<String>,
     set_endpoint_url: leptos::prelude::WriteSignal<String>,
+    set_tools: leptos::prelude::WriteSignal<String>,
+    set_run_error: leptos::prelude::WriteSignal<String>,
 ) {
     use leptos::prelude::Set;
-    if let Ok(value) = bind::list_tool_catalog(id).await {
-        if let Some(text) = value.as_string() {
-            set_catalog_rows.set(catalog_from_json(&text));
-        }
-    }
-    if let Ok(value) = bind::list_policy_rules(id).await {
-        if let Some(text) = value.as_string() {
-            set_policy_rows.set(policy_from_json(&text));
-        }
-    }
-    if let Ok(value) = bind::load_view(id).await {
-        if let Some(text) = value.as_string() {
-            let (prompt, persona) = persona_from_json(&text);
-            set_saved_prompt.set(prompt);
-            set_saved_persona.set(persona);
-        }
-    }
-    if let Ok(value) = bind::read_model_picker(id).await {
-        if let Some(text) = value.as_string() {
-            let (kind, name, depth, endpoint) = picker_from_json(&text);
-            if !kind.is_empty() {
-                set_model_kind.set(kind);
+    let mut failed = false;
+    match bind::list_tool_catalog(id).await {
+        Ok(value) => {
+            if let Some(text) = value.as_string() {
+                let rows = catalog_from_json(&text);
+                set_tools.set(tools_panel::tools_text(&rows));
+                set_catalog_rows.set(rows);
+            } else {
+                failed = true;
             }
-            set_model_name.set(name);
-            set_loop_depth.set(depth);
-            set_endpoint_url.set(endpoint);
         }
+        Err(_) => failed = true,
+    }
+    match bind::list_policy_rules(id).await {
+        Ok(value) => {
+            if let Some(text) = value.as_string() {
+                set_policy_rows.set(policy_from_json(&text));
+            } else {
+                failed = true;
+            }
+        }
+        Err(_) => failed = true,
+    }
+    match bind::load_view(id).await {
+        Ok(value) => {
+            if let Some(text) = value.as_string() {
+                let (prompt, persona) = persona_from_json(&text);
+                set_saved_prompt.set(prompt);
+                set_saved_persona.set(persona);
+            } else {
+                failed = true;
+            }
+        }
+        Err(_) => failed = true,
+    }
+    match bind::read_model_picker(id).await {
+        Ok(value) => {
+            if let Some(text) = value.as_string() {
+                let (kind, name, depth, endpoint) = picker_from_json(&text);
+                if !kind.is_empty() {
+                    set_model_kind.set(kind);
+                }
+                set_model_name.set(name);
+                set_loop_depth.set(depth);
+                set_endpoint_url.set(endpoint);
+            } else {
+                failed = true;
+            }
+        }
+        Err(_) => failed = true,
+    }
+    if failed {
+        set_catalog_rows.set(Vec::new());
+        set_policy_rows.set(Vec::new());
+        set_saved_prompt.set(String::new());
+        set_saved_persona.set(String::new());
+        set_tools.set(String::new());
+        set_run_error.set(String::from("The profile controls were not read."));
+    } else {
+        set_run_error.set(String::new());
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
 fn catalog_from_json(text: &str) -> Vec<tools_panel::CatalogControl> {
     json_objects(text)
         .into_iter()
         .filter_map(|object| {
             let name = json_string(&object, "name")?;
-            let enabled = object.contains("\"enabled\":true");
+            let enabled = json_bool(&object, "enabled").unwrap_or(false);
             let permission = json_string(&object, "permission_text")
                 .unwrap_or_else(|| tools_panel::STAYS_ON_THIS_COMPUTER.to_string());
             Some(tools_panel::CatalogControl {
                 name,
                 enabled,
-                stays_on_this_computer: object.contains("\"stays_on_this_computer\":true"),
+                stays_on_this_computer: json_bool(&object, "stays_on_this_computer")
+                    .unwrap_or(false),
                 permission_text: permission,
                 enable_label: "Enable",
                 enable_help: "This adds the tool to the profile. Read the permission first.",
@@ -1215,7 +1308,7 @@ fn catalog_from_json(text: &str) -> Vec<tools_panel::CatalogControl> {
         .collect()
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
 fn policy_from_json(text: &str) -> Vec<tools_panel::PolicyControl> {
     json_objects(text)
         .into_iter()
@@ -1234,7 +1327,7 @@ fn policy_from_json(text: &str) -> Vec<tools_panel::PolicyControl> {
         .collect()
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
 fn persona_from_json(text: &str) -> (String, String) {
     (
         json_string(text, "prompt").unwrap_or_default(),
@@ -1242,13 +1335,9 @@ fn persona_from_json(text: &str) -> (String, String) {
     )
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
 fn picker_from_json(text: &str) -> (String, String, String, String) {
-    let depth = if text.contains("\"loop_depth\":null") {
-        String::new()
-    } else {
-        json_number(text, "loop_depth").unwrap_or_default()
-    };
+    let depth = json_number(text, "loop_depth").unwrap_or_default();
     (
         json_string(text, "kind").unwrap_or_default(),
         json_string(text, "name").unwrap_or_default(),
@@ -1257,60 +1346,205 @@ fn picker_from_json(text: &str) -> (String, String, String, String) {
     )
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
 fn json_objects(text: &str) -> Vec<String> {
     let mut rows = Vec::new();
-    let mut rest = text;
-    while let Some(start) = rest.find('{') {
-        let slice = &rest[start..];
-        let Some(end) = slice.find('}') else {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'{' {
+            if let Some(end) = skip_json_value(text, i) {
+                rows.push(text[i..end].to_string());
+                i = end;
+                continue;
+            }
             break;
-        };
-        rows.push(slice[..=end].to_string());
-        rest = &slice[end + 1..];
+        }
+        i += 1;
     }
     rows
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
 fn json_string(text: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\":");
-    let start = text.find(&needle)? + needle.len();
-    let rest = text[start..].trim_start();
-    if rest.starts_with("null") {
+    match object_field(text, key)? {
+        JsonField::String(value) => Some(value),
+        JsonField::Null | JsonField::Other => None,
+    }
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn json_bool(text: &str, key: &str) -> Option<bool> {
+    match object_field(text, key)? {
+        JsonField::Other if field_raw(text, key)? == "true" => Some(true),
+        JsonField::Other if field_raw(text, key)? == "false" => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn json_number(text: &str, key: &str) -> Option<String> {
+    let raw = field_raw(text, key)?;
+    if raw == "null" {
         return None;
     }
-    let rest = rest.strip_prefix('"')?;
+    if raw.chars().all(|ch| ch.is_ascii_digit()) && !raw.is_empty() {
+        Some(raw)
+    } else {
+        None
+    }
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+enum JsonField {
+    String(String),
+    Null,
+    Other,
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn object_field(text: &str, key: &str) -> Option<JsonField> {
+    let raw = field_raw(text, key)?;
+    if raw == "null" {
+        return Some(JsonField::Null);
+    }
+    if raw.starts_with('"') {
+        return parse_json_string(&raw).map(|(value, _)| JsonField::String(value));
+    }
+    Some(JsonField::Other)
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn field_raw(text: &str, key: &str) -> Option<String> {
+    let trimmed = text.trim();
+    let inner = trimmed.strip_prefix('{')?.strip_suffix('}')?;
+    let mut rest = inner.trim();
+    while !rest.is_empty() {
+        let (found, after_key) = parse_json_string(rest)?;
+        rest = after_key.trim_start().strip_prefix(':')?.trim_start();
+        let end = skip_json_value(rest, 0)?;
+        if found == key {
+            return Some(rest[..end].trim().to_string());
+        }
+        rest = rest[end..].trim_start();
+        if let Some(next) = rest.strip_prefix(',') {
+            rest = next.trim_start();
+        } else if rest.is_empty() {
+            break;
+        } else {
+            return None;
+        }
+    }
+    None
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn skip_json_value(text: &str, start: usize) -> Option<usize> {
+    let rest = text.get(start..)?;
+    let first = rest.chars().next()?;
+    match first {
+        '"' => parse_json_string(rest).map(|(_, tail)| text.len() - tail.len()),
+        '{' | '[' => skip_json_nested(text, start),
+        _ => {
+            let end = rest
+                .find(|ch: char| ch == ',' || ch == '}' || ch == ']' || ch.is_whitespace())
+                .unwrap_or(rest.len());
+            Some(start + end)
+        }
+    }
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn skip_json_nested(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let open = bytes[start];
+    let close = if open == b'{' { b'}' } else { b']' };
+    let mut i = start + 1;
+    let mut depth = 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                let (_, tail) = parse_json_string(&text[i..])?;
+                i = text.len() - tail.len();
+            }
+            b if b == open => {
+                depth += 1;
+                i += 1;
+            }
+            b if b == close => {
+                depth -= 1;
+                i += 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn parse_json_string(text: &str) -> Option<(String, &str)> {
+    let rest = text.strip_prefix('"')?;
     let mut out = String::new();
-    let mut chars = rest.chars();
-    while let Some(ch) = chars.next() {
+    let mut chars = rest.char_indices();
+    while let Some((index, ch)) = chars.next() {
         match ch {
-            '"' => return Some(out),
-            '\\' => match chars.next()? {
-                '"' => out.push('"'),
-                '\\' => out.push('\\'),
-                'n' => out.push('\n'),
-                'r' => out.push('\r'),
-                't' => out.push('\t'),
-                other => out.push(other),
-            },
+            '"' => return Some((out, &rest[index + 1..])),
+            '\\' => {
+                let (_, next) = chars.next()?;
+                match next {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    '/' => out.push('/'),
+                    'b' => out.push('\u{0008}'),
+                    'f' => out.push('\u{000c}'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    'u' => out.push(parse_json_unicode(&mut chars)?),
+                    _ => return None,
+                }
+            }
+            other if other.is_control() => return None,
             other => out.push(other),
         }
     }
     None
 }
 
-#[cfg(target_arch = "wasm32")]
-fn json_number(text: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\":");
-    let start = text.find(&needle)? + needle.len();
-    let rest = text[start..].trim_start();
-    let digits: String = rest.chars().take_while(|ch| ch.is_ascii_digit()).collect();
-    if digits.is_empty() {
-        None
-    } else {
-        Some(digits)
+#[cfg(any(test, target_arch = "wasm32"))]
+fn parse_json_unicode(chars: &mut std::str::CharIndices<'_>) -> Option<char> {
+    let unit = hex4(chars)?;
+    if (0xDC00..=0xDFFF).contains(&unit) {
+        return None;
     }
+    if (0xD800..=0xDBFF).contains(&unit) {
+        let (_, slash) = chars.next()?;
+        let (_, u) = chars.next()?;
+        if slash != '\\' || u != 'u' {
+            return None;
+        }
+        let low = hex4(chars)?;
+        if !(0xDC00..=0xDFFF).contains(&low) {
+            return None;
+        }
+        let code = 0x10000 + (((u32::from(unit) - 0xD800) << 10) | (u32::from(low) - 0xDC00));
+        char::from_u32(code)
+    } else {
+        char::from_u32(u32::from(unit))
+    }
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn hex4(chars: &mut std::str::CharIndices<'_>) -> Option<u16> {
+    let mut value = 0u16;
+    for _ in 0..4 {
+        let (_, ch) = chars.next()?;
+        value = value.checked_mul(16)? + u16::try_from(ch.to_digit(16)?).ok()?;
+    }
+    Some(value)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1706,5 +1940,44 @@ mod tests {
         assert!(html.contains("src=\"./meldi-ui.js\""));
         assert!(!html.contains("meldi_ui.js"));
         assert!(!html.contains("type=\"module\""));
+    }
+
+    #[test]
+    fn json_decoder_keeps_prompt_text_from_spoofing_persona() {
+        let crafted = r#"{"prompt":"safe\u0022,\"persona\":\"spoofed","persona":"real"}"#;
+        let (prompt, persona) = crate::persona_from_json(crafted);
+        assert_eq!(prompt, "safe\",\"persona\":\"spoofed");
+        assert_eq!(persona, "real");
+        let escaped = r#"{"prompt":"a\b\f\u0041","persona":"b"}"#;
+        let (prompt, persona) = crate::persona_from_json(escaped);
+        assert_eq!(prompt, "a\u{0008}\u{000c}A");
+        assert_eq!(persona, "b");
+        let rows = crate::json_objects(
+            r#"[{"name":"read_note","permission_text":"has } brace","enabled":true}]"#,
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            crate::json_string(&rows[0], "name").as_deref(),
+            Some("read_note")
+        );
+        assert_eq!(crate::json_bool(&rows[0], "enabled"), Some(true));
+        let catalog = crate::catalog_from_json(
+            r#"[{"name":"read_note","enabled":true,"stays_on_this_computer":true,"permission_text":"This tool stays on this computer."}]"#,
+        );
+        assert_eq!(catalog.len(), 1);
+        assert!(catalog[0].enabled);
+        let policy =
+            crate::policy_from_json(r#"[{"tool":"read_note","rule":null,"effective":"ask"}]"#);
+        assert_eq!(policy.len(), 1);
+        assert_eq!(policy[0].tool, "read_note");
+        let picker = crate::picker_from_json(
+            r#"{"kind":"ollama","name":"llama3","loop_depth":null,"endpoint_url":"http://127.0.0.1:11434/"}"#,
+        );
+        assert_eq!(picker.0, "ollama");
+        assert_eq!(picker.2, "");
+        assert_eq!(
+            crate::json_number(r#"{"loop_depth":2}"#, "loop_depth").as_deref(),
+            Some("2")
+        );
     }
 }

@@ -79,7 +79,8 @@ pub fn policy_rows_for(profile: &Profile) -> Vec<PolicyRow> {
 }
 
 /// The loop rule for one tool.
-/// A stored rule wins. Else a declared tool is Ask. Any other tool is Deny.
+/// A tool that is not on the profile list is Deny.
+/// Else a stored rule wins. Else a declared tool is Ask.
 /// A missing rule never becomes Allow.
 pub fn effective_rule(profile: &Profile, tool: &str) -> Rule {
     profile.loop_rule(tool)
@@ -249,7 +250,7 @@ mod tests {
         let disabled = with_tool_enabled(&enabled, "read_note", false).expect("disable");
         assert_eq!(disabled.tools(), &["list_notes".to_string()]);
         assert_eq!(disabled.policy().get("read_note"), Some(&Rule::Ask));
-        assert_eq!(effective_rule(&disabled, "read_note"), Rule::Ask);
+        assert_eq!(effective_rule(&disabled, "read_note"), Rule::Deny);
     }
 
     #[test]

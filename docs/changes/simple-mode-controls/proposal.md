@@ -14,7 +14,7 @@ The tool catalog lists `read_note` and `list_notes`. Each row says the tool stay
 
 The local model picker writes `ModelRef` on the profile. It may rewrite `config/local-model.json`. The store rule stays `http://127.0.0.1` and ports 11434 and 8080.
 
-Hosted models stay design only. ADR-0023 is PROPOSED. This wave adds no key-store crate and no hosted client.
+Hosted models stay design only. ADR-0023 is ACCEPTED. This wave adds no key-store crate and no hosted client.
 
 ## Capabilities
 

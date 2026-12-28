@@ -1264,6 +1264,32 @@ fn a_declared_tool_without_a_stored_rule_stays_ask() {
 }
 
 #[test]
+fn loop_rule_denies_a_tool_that_is_not_on_the_list() {
+    let mut policy = std::collections::BTreeMap::new();
+    policy.insert("list_notes".to_string(), crate::safety::Rule::Allow);
+    let profile = sample("p", &["read_note"]).with_policy(policy);
+    assert_eq!(profile.loop_rule("list_notes"), crate::safety::Rule::Deny);
+    assert_eq!(profile.loop_rule("read_note"), crate::safety::Rule::Ask);
+}
+
+#[test]
+fn decode_strips_an_undeclared_allow_and_rejects_bad_prompt_text() {
+    let codec = StrictJson;
+    let raw = br#"{"schema_version":0,"profile_id":"p","owner_id":"o","name":"n","modules":{"tools":["read_note"]},"policy":{"list_notes":"allow","read_note":"ask"}}"#;
+    let loaded = codec.decode_profile(raw).expect("decode");
+    assert_eq!(loaded.policy().get("list_notes"), None);
+    assert_eq!(
+        loaded.policy().get("read_note"),
+        Some(&crate::safety::Rule::Ask)
+    );
+    assert_eq!(loaded.loop_rule("list_notes"), crate::safety::Rule::Deny);
+    let nul = b"{\"schema_version\":0,\"profile_id\":\"p\",\"owner_id\":\"o\",\"name\":\"n\",\"modules\":{\"tools\":[]},\"prompt\":\"bad\\u0000text\"}";
+    assert!(codec.decode_profile(nul).is_err());
+    let control = b"{\"schema_version\":0,\"profile_id\":\"p\",\"owner_id\":\"o\",\"name\":\"n\",\"modules\":{\"tools\":[]},\"persona\":\"bad\\btext\"}";
+    assert!(codec.decode_profile(control).is_err());
+}
+
+#[test]
 fn copy_and_save_keep_prompt_persona_and_policy() {
     let mut scratch = Scratch::new();
     let mut policy = std::collections::BTreeMap::new();

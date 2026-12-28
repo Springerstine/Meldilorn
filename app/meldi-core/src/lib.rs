@@ -75,7 +75,7 @@ pub use model_picker::{
 pub use offline::{
     allow_model_call, allow_profile_run, modules_that_need_network, tool_is_local, url_is_loopback,
 };
-pub use persona::{text_or_empty, view_for as persona_view_for, with_text};
+pub use persona::{text_ok, text_or_empty, view_for as persona_view_for, with_text, TEXT_CAP};
 pub use profile::{
     chat_stream_chunk, check_imported_profile, check_pin, export_profile, import_profile,
     instantiate, llama_assistant_text, pin_module, profile_list_rows, read_profile_id_ok,

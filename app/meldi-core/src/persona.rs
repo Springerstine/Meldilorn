@@ -8,9 +8,22 @@
 use crate::profile::Profile;
 use crate::ui::PersonaView;
 
+/// Saved prompt and persona text is at most 64 KiB.
+pub const TEXT_CAP: usize = 64 * 1024;
+
 /// Missing prompt or persona text is empty.
 pub fn text_or_empty(text: Option<&str>) -> &str {
     text.unwrap_or("")
+}
+
+/// Accept text within the byte cap. Reject NUL and other disallowed controls.
+/// Tab, line feed, and carriage return stay allowed.
+pub fn text_ok(text: &str) -> bool {
+    if text.len() > TEXT_CAP {
+        return false;
+    }
+    text.chars()
+        .all(|ch| ch != '\0' && (ch == '\n' || ch == '\t' || ch == '\r' || !ch.is_control()))
 }
 
 /// Build the editor view from a loaded profile.
@@ -24,6 +37,7 @@ pub fn view_for(profile: &Profile) -> PersonaView {
 
 /// Return the same profile with the prompt and persona text set.
 /// Other fields stay. Empty text is allowed.
+/// The caller checks `text_ok` before this write.
 pub fn with_text(profile: Profile, prompt: &str, persona: &str) -> Profile {
     profile.with_prompt(prompt).with_persona(persona)
 }
@@ -132,5 +146,15 @@ mod tests {
         assert_eq!(old_loaded.profile.prompt(), "");
         assert_eq!(old_loaded.profile.persona(), "");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn text_ok_rejects_nul_controls_and_a_long_value() {
+        assert!(super::text_ok("Ask first.\nCareful."));
+        assert!(!super::text_ok("bad\0text"));
+        assert!(!super::text_ok("bad\u{0008}text"));
+        let long = "x".repeat(super::TEXT_CAP + 1);
+        assert!(!super::text_ok(&long));
+        assert!(super::text_ok(&"x".repeat(super::TEXT_CAP)));
     }
 }

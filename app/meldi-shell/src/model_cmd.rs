@@ -45,12 +45,34 @@ pub fn save_model_picker(
     let model = parse_local_model(kind, name, loop_depth)?;
     let rewrite_url = checked_rewrite_url(endpoint_url, saved.offline_only())?;
     let profile = profile_with_model(&saved, model)?;
-    write_profile(owner_dir, &profile)?;
-    if let Some(url) = rewrite_url {
-        LocalEndpointConfig::rewrite(owner_dir, &url)
+    let previous = if rewrite_url.is_some() {
+        LocalEndpointConfig::open(owner_dir)
+            .ok()
+            .map(|endpoint| endpoint.url().to_string())
+    } else {
+        None
+    };
+    if let Some(url) = rewrite_url.as_deref() {
+        LocalEndpointConfig::rewrite(owner_dir, url)
             .map_err(|_| "the local model endpoint is not allowed".to_string())?;
     }
+    if let Err(err) = write_profile(owner_dir, &profile) {
+        if let Some(url) = previous.as_deref() {
+            let _ = LocalEndpointConfig::rewrite(owner_dir, url);
+        }
+        return Err(err);
+    }
+    clear_held(owner_dir, id);
     Ok(())
+}
+
+fn clear_held(owner_dir: &Path, id: &str) {
+    #[cfg(any(test, feature = "shell"))]
+    crate::demo::clear_pending_for(owner_dir, id);
+    #[cfg(not(any(test, feature = "shell")))]
+    {
+        let _ = (owner_dir, id);
+    }
 }
 
 fn load_profile(owner_dir: &Path, id: &str) -> Result<Profile, String> {

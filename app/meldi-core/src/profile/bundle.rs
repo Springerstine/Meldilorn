@@ -195,7 +195,13 @@ pub fn check_imported_profile(
     let offline_only = read_bundle_offline_only(fields)?;
     let prompt = read_bundle_text(fields, "prompt")?;
     let persona = read_bundle_text(fields, "persona")?;
-    let policy = read_bundle_policy(fields)?;
+    if !crate::persona::text_ok(&prompt) || !crate::persona::text_ok(&persona) {
+        return Err(BundleError::Codec);
+    }
+    let mut policy = read_bundle_policy(fields)?;
+    policy.retain(|tool, rule| {
+        *rule != crate::safety::Rule::Allow || tools.iter().any(|name| name == tool)
+    });
     let profile = Profile::new_with_model(profile_id, &local, name, tools, model)
         .map_err(|_| BundleError::BadName)?
         .with_offline_only(offline_only)
@@ -882,6 +888,22 @@ mod tests {
         assert_eq!(
             loaded.profile.policy().get("search"),
             Some(&crate::safety::Rule::Deny)
+        );
+    }
+
+    #[test]
+    fn import_strips_an_undeclared_allow_key() {
+        let other = [9u8; 16];
+        let raw = br#"{"schema_version":0,"profile_id":"home","owner_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Home","tools":["read_note"],"secret_names":[],"modules":[],"policy":{"list_notes":"allow","read_note":"deny"}}"#;
+        let loaded = check_imported_profile(raw, &other, &[]).expect("import");
+        assert_eq!(loaded.profile.policy().get("list_notes"), None);
+        assert_eq!(
+            loaded.profile.policy().get("read_note"),
+            Some(&crate::safety::Rule::Deny)
+        );
+        assert_eq!(
+            loaded.profile.loop_rule("list_notes"),
+            crate::safety::Rule::Deny
         );
     }
 }

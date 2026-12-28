@@ -2,7 +2,7 @@
 
 - Status: Draft. This file is the change design. It is not a new ADR.
 - Date: 2026-12-28.
-- Related: R-TOOL-1, R-SAFE-1, R-PRM-1, R-MDL-1, R-MDL-4, R-UI-4, R-OFF-5. ADR-0002. ADR-0012. ADR-0022. ADR-0023 is PROPOSED.
+- Related: R-TOOL-1, R-SAFE-1, R-PRM-1, R-MDL-1, R-MDL-4, R-UI-4, R-OFF-5. ADR-0002. ADR-0012. ADR-0022. ADR-0023 is ACCEPTED.
 
 ## 4. Proposed design
 
@@ -16,7 +16,7 @@ The UI crate has no `lib.rs`. `app/meldi-ui/src/main.rs` declares the page modul
 
 `Profile` holds `prompt`, `persona`, and `policy`. `policy` is a map from tool name to `allow`, `ask`, or `deny`.
 
-`Profile::loop_rule` returns a stored rule when one exists. Else a declared tool is Ask. Any other tool is Deny.
+`Profile::loop_rule` returns Deny when the tool is not on the profile list. Else a stored rule wins. Else a declared tool is Ask.
 
 `UiPort` adds:
 

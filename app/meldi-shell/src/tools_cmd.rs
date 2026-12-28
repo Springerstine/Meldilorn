@@ -2,7 +2,6 @@
 
 //! Tool catalog and policy commands.
 //! Reads return JSON. Saves write the profile store.
-//! The later merge registers these commands on the shell handler.
 //! This module does not open a socket. It does not store a secret.
 
 use std::collections::BTreeMap;
@@ -133,7 +132,17 @@ fn save_profile(owner_dir: &Path, profile: &Profile) -> Result<(), String> {
         append_audit(owner_dir, deny)?;
         return Err(err);
     }
+    clear_held(owner_dir, profile.id());
     Ok(())
+}
+
+fn clear_held(owner_dir: &Path, id: &str) {
+    #[cfg(any(test, feature = "shell"))]
+    crate::demo::clear_pending_for(owner_dir, id);
+    #[cfg(not(any(test, feature = "shell")))]
+    {
+        let _ = (owner_dir, id);
+    }
 }
 
 fn save_store_error(err: StoreError) -> String {
@@ -333,6 +342,22 @@ mod tests {
         assert_eq!(err, "the policy rule is not allowed");
         let err = save_tool_enabled(&root, "home", "fetch_page", true).expect_err("tool");
         assert_eq!(err, "the tool name is not allowed");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_disabled_tool_never_reports_effective_allow() {
+        let root = scratch_dir("meldi-tools-deny");
+        let mut policy = BTreeMap::new();
+        policy.insert("list_notes".to_string(), Rule::Allow);
+        write_profile(&root, &["read_note"], policy);
+        let json = list_policy_rules(&root, "home").expect("policy");
+        assert!(json.contains("\"tool\":\"list_notes\""));
+        assert!(json.contains("\"effective\":\"deny\""));
+        assert!(!json.contains("\"effective\":\"allow\""));
+        let loaded = load(&root);
+        assert_eq!(loaded.loop_rule("list_notes"), Rule::Deny);
+        assert_eq!(loaded.policy().get("list_notes"), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

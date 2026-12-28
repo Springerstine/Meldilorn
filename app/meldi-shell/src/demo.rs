@@ -12,12 +12,12 @@ use std::time::Duration;
 use meldi_core::{
     allow_model_call, allow_profile_run, check_imported_profile, check_pin, export_profile,
     owner_id_from_bytes, parse_scope_name, pin_module, read_profile_id_ok, resume_tool_loop,
-    run_tool_loop, saved_profile_id_ok, tool_is_local, url_is_loopback, AskDeclared, AuditPort,
-    AuditRow, ClientError, LocalKind, LocalTarget, LoopDepthAudit, LoopError, LoopResult,
-    MemoryMode, ModelRef, ModelRunNote, Outcome, PauseToken, Profile, ProfileStore, SafetyProfile,
-    SaveChoice, ShareChoice, ShareGate, ShareParts, StoreError, ToolDeny, ToolHost, WorkflowGraph,
-    DECIDE_LATER, END_WITH_NO_COPY, GIVE_A_COPY, LIST_NOTES_CAP, PAYLOAD_CAP, TOOL_OUTPUT_CAP,
-    TURN_SHARING_BACK_ON,
+    run_tool_loop, saved_profile_id_ok, tool_is_local, url_is_loopback, AuditPort, AuditRow,
+    ClientError, LocalKind, LocalTarget, LoopDepthAudit, LoopError, LoopResult, MemoryMode,
+    ModelRef, ModelRunNote, Outcome, PauseToken, PolicyPort, Profile, ProfileStore, Rule,
+    SafetyProfile, SaveChoice, ShareChoice, ShareGate, ShareParts, StoreError, ToolDeny, ToolHost,
+    WorkflowGraph, DECIDE_LATER, END_WITH_NO_COPY, GIVE_A_COPY, LIST_NOTES_CAP, PAYLOAD_CAP,
+    TOOL_OUTPUT_CAP, TURN_SHARING_BACK_ON,
 };
 #[cfg(test)]
 use meldi_local::health_is_pq;
@@ -623,12 +623,17 @@ pub fn save_profile_choice(owner_dir: &Path, request: PageSave<'_>) -> Result<()
         Profile::new_with_model(request.id, OWNER_ID, request.name, tools, Some(model))
             .map_err(|_| "the profile was not accepted")?
             .with_offline_only(request.offline_only);
-    if let Ok(store) = ProfileStore::open(&owner_dir.join("profiles")) {
-        if let Ok(latest) = store.latest(request.id) {
-            if let Ok(saved) = store.profile_at(request.id, latest.id()) {
-                profile = profile.with_saved_controls(&saved);
-            }
+    let store = ProfileStore::open(&owner_dir.join("profiles"))
+        .map_err(|_| "the profile store did not open".to_string())?;
+    match store.latest(request.id) {
+        Ok(latest) => {
+            let saved = store
+                .profile_at(request.id, latest.id())
+                .map_err(|_| "the profile was not read".to_string())?;
+            profile = profile.with_saved_controls(&saved);
         }
+        Err(StoreError::UnknownProfile) => {}
+        Err(_) => return Err("the profile was not read".to_string()),
     }
     let saved = profile.model().ok_or("the profile has no model")?;
     let row = AuditRow::profile_save(profile.owner_id(), profile.id(), saved.kind, &saved.name);
@@ -1151,7 +1156,7 @@ fn run_loaded(
             graph: &mut graph,
             target,
         },
-        &AskDeclared,
+        &ProfilePolicy(&profile),
     ) {
         Ok(LoopResult::Answer { text, status }) => match Ok::<String, ()>(text) {
             Ok(text) => {
@@ -1197,6 +1202,8 @@ fn run_loaded(
                 token,
                 graph,
                 safety,
+                tools: profile.tools().to_vec(),
+                policy: profile.policy().clone(),
             });
             Ok(shown)
         }
@@ -1369,7 +1376,7 @@ fn resume_held(
             target,
         },
         &mut held.token,
-        &AskDeclared,
+        &ProfilePolicy(&profile),
     ) {
         Ok(LoopResult::Answer { text, status }) => {
             audit_model(
@@ -1425,6 +1432,16 @@ struct Pending {
     token: PauseToken,
     graph: WorkflowGraph,
     safety: SafetyProfile,
+    tools: Vec<String>,
+    policy: std::collections::BTreeMap<String, Rule>,
+}
+
+struct ProfilePolicy<'a>(&'a Profile);
+
+impl PolicyPort for ProfilePolicy<'_> {
+    fn rule(&self, action: &str) -> Option<Rule> {
+        Some(self.0.loop_rule(action))
+    }
 }
 
 fn pending() -> &'static Mutex<Option<Pending>> {
@@ -1432,7 +1449,7 @@ fn pending() -> &'static Mutex<Option<Pending>> {
     &PENDING
 }
 
-fn clear_pending_for(owner_dir: &Path, id: &str) {
+pub(crate) fn clear_pending_for(owner_dir: &Path, id: &str) {
     if let Ok(mut slot) = pending().lock() {
         if slot
             .as_ref()
@@ -1449,6 +1466,12 @@ fn held_matches_latest(held: &Pending, profile: &Profile) -> bool {
         return false;
     }
     if !profile.tools().iter().any(|name| name == tool) {
+        return false;
+    }
+    if profile.loop_rule(tool) == Rule::Deny {
+        return false;
+    }
+    if held.tools != profile.tools() || held.policy != *profile.policy() {
         return false;
     }
     let latest: std::collections::BTreeSet<&str> =

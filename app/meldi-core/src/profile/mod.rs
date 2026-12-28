@@ -165,17 +165,17 @@ impl Profile {
             .with_policy(from.policy().clone())
     }
 
-    /// A stored rule wins. Else a declared tool is Ask. Any other tool is Deny.
+    /// A tool that is not on the profile list is Deny.
+    /// Else a stored rule wins. Else a declared tool is Ask.
     /// A missing rule never becomes Allow.
     pub fn loop_rule(&self, tool: &str) -> Rule {
+        if !self.tools.iter().any(|name| name == tool) {
+            return Rule::Deny;
+        }
         if let Some(rule) = self.policy.get(tool) {
             return *rule;
         }
-        if self.tools.iter().any(|name| name == tool) {
-            Rule::Ask
-        } else {
-            Rule::Deny
-        }
+        Rule::Ask
     }
 }
 

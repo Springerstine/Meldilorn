@@ -146,14 +146,26 @@ fn profile_from_value(value: &JsonValue) -> Result<Profile, CodecError> {
     for tool in tools_value {
         tools.push(tool.string()?.to_string());
     }
+    if !crate::persona::text_ok(&extra.prompt) || !crate::persona::text_ok(&extra.persona) {
+        return Err(CodecError::Rejected);
+    }
+    let policy = strip_undeclared_allow(&tools, extra.policy);
     Profile::from_parts(id, owner_id, name, tools, model, extra.offline_only)
         .map(|profile| {
             profile
                 .with_prompt(&extra.prompt)
                 .with_persona(&extra.persona)
-                .with_policy(extra.policy)
+                .with_policy(policy)
         })
         .map_err(|_| CodecError::Rejected)
+}
+
+fn strip_undeclared_allow(
+    tools: &[String],
+    mut policy: BTreeMap<String, Rule>,
+) -> BTreeMap<String, Rule> {
+    policy.retain(|tool, rule| *rule != Rule::Allow || tools.iter().any(|name| name == tool));
+    policy
 }
 
 struct OptionalFields {
