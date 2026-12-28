@@ -34,6 +34,7 @@ pub struct Profile {
     name: String,
     tools: Vec<String>,
     model: Option<ModelRef>,
+    offline_only: bool,
 }
 
 impl Profile {
@@ -53,7 +54,7 @@ impl Profile {
         tools: Vec<String>,
         model: Option<ModelRef>,
     ) -> Result<Self, StoreError> {
-        Self::from_parts(id, owner_id, name, tools, model)
+        Self::from_parts(id, owner_id, name, tools, model, false)
     }
 
     pub(crate) fn from_parts(
@@ -62,6 +63,7 @@ impl Profile {
         name: &str,
         tools: Vec<String>,
         model: Option<ModelRef>,
+        offline_only: bool,
     ) -> Result<Self, StoreError> {
         if !valid_profile_id(id) {
             return Err(StoreError::BadId);
@@ -84,7 +86,14 @@ impl Profile {
             name: name.to_string(),
             tools,
             model,
+            offline_only,
         })
+    }
+
+    /// Return the same profile with the offline-only flag set.
+    pub fn with_offline_only(mut self, offline_only: bool) -> Self {
+        self.offline_only = offline_only;
+        self
     }
 
     pub fn id(&self) -> &str {
@@ -105,6 +114,10 @@ impl Profile {
 
     pub fn model(&self) -> Option<&ModelRef> {
         self.model.as_ref()
+    }
+
+    pub fn offline_only(&self) -> bool {
+        self.offline_only
     }
 }
 
@@ -166,6 +179,8 @@ pub struct ProfileListRow {
     pub id: String,
     pub name: String,
     pub loop_depth: Option<u8>,
+    pub offline_only: bool,
+    pub needs_network: Vec<String>,
 }
 
 /// The assistant text inside a llama.cpp chat completion. An empty content is absent.
@@ -321,6 +336,8 @@ pub fn profile_list_rows(text: &str) -> Vec<ProfileListRow> {
             id,
             name,
             loop_depth: object_depth(fields),
+            offline_only: object_bool(fields, "offline_only").unwrap_or(false),
+            needs_network: object_string_list(fields, "needs_network"),
         });
     }
     rows
@@ -357,6 +374,26 @@ fn object_string(fields: &[(String, codec::JsonValue)], key: &str) -> Option<Str
         .string()
         .ok()
         .map(str::to_string)
+}
+
+fn object_bool(fields: &[(String, codec::JsonValue)], key: &str) -> Option<bool> {
+    match &fields.iter().find(|(name, _)| name == key)?.1 {
+        codec::JsonValue::Bool(value) => Some(*value),
+        _ => None,
+    }
+}
+
+fn object_string_list(fields: &[(String, codec::JsonValue)], key: &str) -> Vec<String> {
+    let Some((_, value)) = fields.iter().find(|(name, _)| name == key) else {
+        return Vec::new();
+    };
+    let Ok(items) = value.array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| item.string().ok().map(str::to_string))
+        .collect()
 }
 
 fn object_depth(fields: &[(String, codec::JsonValue)]) -> Option<u8> {

@@ -699,6 +699,8 @@ fn the_store_lists_the_latest_profile() {
     assert_eq!(listed[0].name, "Home");
     assert_eq!(listed[0].model.as_ref(), Some(&model));
     assert_eq!(listed[0].version, 1);
+    assert!(!listed[0].offline_only);
+    assert!(listed[0].needs_network.is_empty());
     let latest = scratch.store.latest("home").expect("latest");
     assert_eq!(latest.id(), 1);
 }
@@ -723,7 +725,7 @@ fn codec_round_trips_a_profile() {
     assert!(back.model().is_none());
     assert_eq!(
         bytes,
-        br#"{"schema_version":0,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["planner"]}}"#
+        br#"{"schema_version":0,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["planner"]},"offline_only":false}"#
     );
     assert_eq!(codec.encode_lock(), b"{}");
     let reordered = br#"{"name":"work","modules":{"tools":["planner"]},"owner_id":"owner","profile_id":"p","schema_version":0}"#;
@@ -1021,4 +1023,201 @@ fn save_with_pins_rejects_duplicate_module_ids() {
     assert_eq!(err, StoreError::Codec);
     assert_eq!(scratch.store.history("p").expect("history").len(), 1);
     assert!(scratch.store.pins("p").expect("pins").is_empty());
+}
+
+#[test]
+fn a_missing_offline_only_field_loads_as_false() {
+    let codec = StrictJson;
+    let old = br#"{"schema_version":0,"profile_id":"p","owner_id":"o","name":"n","modules":{"tools":[]}}"#;
+    let loaded = codec.decode_profile(old).expect("old");
+    assert!(!loaded.offline_only());
+}
+
+#[test]
+fn offline_only_round_trips_and_rejects_a_bad_type() {
+    let codec = StrictJson;
+    let profile = sample("p", &["planner"]).with_offline_only(true);
+    let bytes = codec.encode_profile(&profile).expect("encode");
+    let text = std::str::from_utf8(&bytes).expect("utf8");
+    assert!(text.contains("\"offline_only\":true"));
+    assert!(codec.decode_profile(&bytes).expect("round").offline_only());
+    let bad = br#"{"schema_version":0,"profile_id":"p","owner_id":"o","name":"n","modules":{"tools":[]},"offline_only":"true"}"#;
+    assert!(codec.decode_profile(bad).is_err());
+}
+
+#[test]
+fn offline_only_survives_history_rollback_copy_and_save_choices() {
+    let mut scratch = Scratch::new();
+    let first = sample("p", &["planner"]).with_offline_only(true);
+    scratch.store.save(&first, None, None).expect("first");
+    let second = sample("p", &["planner", "calendar"]).with_offline_only(true);
+    scratch.store.save(&second, None, None).expect("second");
+    assert!(scratch.store.profile_at("p", 1).expect("v1").offline_only());
+    scratch.store.rollback("p", 1, None).expect("rollback");
+    assert!(scratch
+        .store
+        .profile_at("p", 3)
+        .expect("rolled")
+        .offline_only());
+    scratch.store.copy("p", "q").expect("copy");
+    assert!(scratch
+        .store
+        .profile_at("q", 1)
+        .expect("copy")
+        .offline_only());
+
+    write_outside(
+        &scratch.root,
+        "p",
+        r#"{"schema_version":0,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["theirs"]},"offline_only":true}"#,
+        "{}",
+    );
+    let mine = sample("p", &["mine"]).with_offline_only(true);
+    scratch
+        .store
+        .save(&mine, None, Some(SaveChoice::KeepMine))
+        .expect("keep mine");
+    assert!(scratch
+        .store
+        .profile_at("p", scratch.store.latest("p").expect("latest").id())
+        .expect("mine")
+        .offline_only());
+
+    write_outside(
+        &scratch.root,
+        "p",
+        r#"{"schema_version":0,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["theirs"]},"offline_only":true}"#,
+        "{}",
+    );
+    let caller = sample("p", &["caller"]).with_offline_only(false);
+    scratch
+        .store
+        .save(&caller, None, Some(SaveChoice::KeepTheirs))
+        .expect("keep theirs");
+    assert!(scratch
+        .store
+        .profile_at("p", scratch.store.latest("p").expect("latest").id())
+        .expect("theirs")
+        .offline_only());
+
+    write_outside(
+        &scratch.root,
+        "p",
+        r#"{"schema_version":0,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["disk"]},"offline_only":true}"#,
+        "{}",
+    );
+    let copy_src = sample("p", &["copy"]).with_offline_only(true);
+    scratch
+        .store
+        .save(
+            &copy_src,
+            None,
+            Some(SaveChoice::SaveAsCopy { new_id: "r" }),
+        )
+        .expect("save as copy");
+    assert!(scratch
+        .store
+        .profile_at("r", 1)
+        .expect("copied")
+        .offline_only());
+}
+
+#[test]
+fn rollback_keeps_offline_only_on_when_the_old_flag_is_false() {
+    let mut scratch = Scratch::new();
+    let first = sample("p", &["planner"]).with_offline_only(false);
+    scratch.store.save(&first, None, None).expect("first");
+    let second = sample("p", &["calendar"]).with_offline_only(true);
+    scratch.store.save(&second, None, None).expect("second");
+    scratch.store.rollback("p", 1, None).expect("rollback");
+    let rolled = scratch.store.profile_at("p", 3).expect("rolled");
+    assert!(rolled.offline_only());
+    assert_eq!(rolled.tools(), &["planner".to_string()]);
+    let history = scratch.store.history("p").expect("history");
+    assert_ne!(history[2].profile_bytes(), history[0].profile_bytes());
+    assert_eq!(history[2].lock_bytes(), history[0].lock_bytes());
+}
+
+#[test]
+fn rollback_keeps_offline_only_on_when_the_old_file_has_no_field() {
+    let mut scratch = Scratch::new();
+    let first = sample("p", &["planner"]);
+    scratch.store.save(&first, None, None).expect("first");
+    let old = scratch.root.join("p/versions/1/profile.json");
+    let missing = br#"{"schema_version":0,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["planner"]}}"#;
+    std::fs::write(&old, missing).expect("old");
+    std::fs::write(scratch.root.join("p/profile.json"), missing).expect("head");
+    let second = sample("p", &["calendar"]).with_offline_only(true);
+    scratch.store.save(&second, None, None).expect("second");
+    scratch.store.rollback("p", 1, None).expect("rollback");
+    let rolled = scratch.store.profile_at("p", 3).expect("rolled");
+    assert!(rolled.offline_only());
+    assert_eq!(rolled.tools(), &["planner".to_string()]);
+}
+
+#[test]
+fn rollback_from_false_to_an_old_true_restores_true() {
+    let mut scratch = Scratch::new();
+    let first = sample("p", &["planner"]).with_offline_only(true);
+    scratch.store.save(&first, None, None).expect("first");
+    let second = sample("p", &["calendar"]).with_offline_only(false);
+    scratch.store.save(&second, None, None).expect("second");
+    scratch.store.rollback("p", 1, None).expect("rollback");
+    let history = scratch.store.history("p").expect("history");
+    assert_eq!(history[2].profile_bytes(), history[0].profile_bytes());
+    assert!(scratch
+        .store
+        .profile_at("p", 3)
+        .expect("rolled")
+        .offline_only());
+}
+
+#[test]
+fn rollback_from_false_to_false_keeps_the_exact_bytes() {
+    let mut scratch = Scratch::new();
+    let first = sample("p", &["planner"]).with_offline_only(false);
+    scratch.store.save(&first, None, None).expect("first");
+    let second = sample("p", &["calendar"]).with_offline_only(false);
+    scratch.store.save(&second, None, None).expect("second");
+    scratch.store.rollback("p", 1, None).expect("rollback");
+    let history = scratch.store.history("p").expect("history");
+    assert_eq!(history[2].profile_bytes(), history[0].profile_bytes());
+    assert_eq!(history[2].lock_bytes(), history[0].lock_bytes());
+}
+
+#[test]
+fn rollback_that_keeps_offline_only_on_keeps_the_old_pins() {
+    let mut scratch = Scratch::new();
+    let first = sample("p", &["planner"]).with_offline_only(false);
+    let pin = crate::profile::pin_module("search", "1", b"bytes").expect("pin");
+    scratch
+        .store
+        .save_with_pins(&first, std::slice::from_ref(&pin), None, None)
+        .expect("first");
+    let second = sample("p", &["calendar"]).with_offline_only(true);
+    scratch.store.save(&second, None, None).expect("second");
+    scratch.store.rollback("p", 1, None).expect("rollback");
+    let pins = scratch.store.pins("p").expect("pins");
+    assert_eq!(pins.len(), 1);
+    assert_eq!(pins[0].id(), "search");
+    assert!(scratch
+        .store
+        .profile_at("p", 3)
+        .expect("rolled")
+        .offline_only());
+}
+
+#[test]
+fn rollback_stops_when_the_current_flag_cannot_be_read() {
+    let mut scratch = Scratch::new();
+    let first = sample("p", &["planner"]).with_offline_only(false);
+    scratch.store.save(&first, None, None).expect("first");
+    let second = sample("p", &["calendar"]).with_offline_only(true);
+    scratch.store.save(&second, None, None).expect("second");
+    let bad = b"not-json";
+    std::fs::write(scratch.root.join("p/profile.json"), bad).expect("head");
+    std::fs::write(scratch.root.join("p/versions/2/profile.json"), bad).expect("latest");
+    let err = err_only(scratch.store.rollback("p", 1, None), "rollback");
+    assert_eq!(err, StoreError::Codec);
+    assert_eq!(scratch.store.history("p").expect("history").len(), 2);
 }

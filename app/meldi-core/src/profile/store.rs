@@ -113,7 +113,23 @@ impl ProfileStore {
             return Err(StoreError::OutsideEdit);
         }
         self.require_version(id, version)?;
+        let latest = self.latest_id(id)?;
+        let current = self.profile_at(id, latest)?;
         let (profile_bytes, lock_bytes) = self.version_files(id, version)?;
+        if current.offline_only() {
+            let old = self
+                .codec
+                .decode_profile(&profile_bytes)
+                .map_err(|_| StoreError::Codec)?;
+            if !old.offline_only() {
+                let kept = old.with_offline_only(true);
+                let bytes = self
+                    .codec
+                    .encode_profile(&kept)
+                    .map_err(|_| StoreError::Codec)?;
+                return self.commit_bytes(id, &bytes, &lock_bytes, note);
+            }
+        }
         self.commit_bytes(id, &profile_bytes, &lock_bytes, note)
     }
 
@@ -159,6 +175,8 @@ impl ProfileStore {
                 name: profile.name().to_string(),
                 model: profile.model().cloned(),
                 version,
+                offline_only: profile.offline_only(),
+                needs_network: crate::offline::modules_that_need_network(&profile),
             });
         }
         Ok(rows)
@@ -259,6 +277,7 @@ impl ProfileStore {
             profile.name(),
             profile.tools().to_vec(),
             profile.model().cloned(),
+            profile.offline_only(),
         )
         .map_err(|_| StoreError::BadId)?;
         let bytes = self

@@ -43,8 +43,50 @@ pub fn display_run_error(raw: &str) -> String {
         "A pinned module is missing or changed.".to_string()
     } else if raw.contains("the profile lock is not allowed") {
         "The profile lock is not allowed.".to_string()
+    } else if raw.contains("this profile stays on this computer") {
+        "This profile stays on this computer.".to_string()
     } else {
         "The model did not answer.".to_string()
+    }
+}
+
+/// Flag and readiness for a typed name.
+/// A saved row returns that row's flag and readiness.
+/// A new name shows the hand-set value when the owner set one, else off.
+/// Passing through a saved name does not clear the hand-set value.
+/// The readiness list for a new name appears after a save.
+pub fn offline_view_for_name(
+    name: &str,
+    rows: &[ListedProfile],
+    hand: Option<bool>,
+) -> (bool, String) {
+    if let Some(row) = rows.iter().find(|row| row.id == name) {
+        (row.offline_only, readiness_text(&row.needs_network))
+    } else {
+        (hand.unwrap_or(false), unsaved_readiness())
+    }
+}
+
+/// Opening a profile from the list clears the hand-set value.
+pub fn clear_hand_flag() -> Option<bool> {
+    None
+}
+
+/// Readiness text before the profile is saved.
+pub fn unsaved_readiness() -> String {
+    "The network list appears after a save.".to_string()
+}
+
+/// Plain readiness text. An empty list means no module needs the network.
+pub fn readiness_text(needs_network: &[String]) -> String {
+    if needs_network.is_empty() {
+        "No module in this profile needs the network.".to_string()
+    } else {
+        needs_network
+            .iter()
+            .map(|name| format!("{name} needs the network."))
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 }
 
@@ -71,6 +113,8 @@ pub struct ListedProfile {
     pub id: String,
     pub label: String,
     pub loop_depth: Option<u8>,
+    pub offline_only: bool,
+    pub needs_network: Vec<String>,
 }
 
 /// Parse the shell profile list with the core JSON parser.
@@ -84,6 +128,8 @@ pub fn listed_profiles(json: &str) -> Vec<ListedProfile> {
                 .loop_depth
                 .and_then(LoopDepth::new)
                 .map(|depth| depth.get()),
+            offline_only: row.offline_only,
+            needs_network: row.needs_network,
         })
         .collect()
 }
@@ -151,9 +197,10 @@ pub fn rows_from_list(json: &str) -> Vec<ListedProfile> {
 #[cfg(test)]
 mod tests {
     use super::{
-        depth_after_save_or_switch, depth_for_selected_row, depth_text, display_run_error,
-        labels_from_profile_list, listed_profiles, parse_loop_field, rows_from_list,
-        starters_from_list, status_label, LOOP_DEPTH_UNSUPPORTED,
+        clear_hand_flag, depth_after_save_or_switch, depth_for_selected_row, depth_text,
+        display_run_error, labels_from_profile_list, listed_profiles, offline_view_for_name,
+        parse_loop_field, readiness_text, rows_from_list, starters_from_list, status_label,
+        unsaved_readiness, LOOP_DEPTH_UNSUPPORTED,
     };
     use meldi_core::{decode_run_view, encode_run_view, LoopDepth};
 
@@ -288,5 +335,93 @@ mod tests {
             depth_for_selected_row(rows[0].loop_depth),
             depth_after_save_or_switch()
         );
+    }
+
+    #[test]
+    fn readiness_names_each_module_that_needs_the_network() {
+        assert_eq!(
+            readiness_text(&[]),
+            "No module in this profile needs the network."
+        );
+        assert_eq!(
+            readiness_text(&["fetch_page".to_string()]),
+            "fetch_page needs the network."
+        );
+        let list = r#"[{"id":"home","name":"Home","kind":"ollama","model":"llama3","version":1,"loop_depth":null,"offline_only":true,"needs_network":["fetch_page"]}]"#;
+        let rows = rows_from_list(list);
+        assert!(rows[0].offline_only);
+        assert_eq!(rows[0].needs_network, vec!["fetch_page".to_string()]);
+        assert_eq!(
+            display_run_error("this profile stays on this computer"),
+            "This profile stays on this computer."
+        );
+    }
+
+    #[test]
+    fn a_typed_saved_name_shows_that_row_and_a_new_name_starts_off() {
+        let list = r#"[{"id":"home","name":"Home","kind":"ollama","model":"llama3","version":1,"loop_depth":null,"offline_only":true,"needs_network":["fetch_page"]}]"#;
+        let rows = rows_from_list(list);
+        let (flag, text) = offline_view_for_name("home", &rows, None);
+        assert!(flag);
+        assert_eq!(text, "fetch_page needs the network.");
+        let (kept, kept_text) = offline_view_for_name("away", &rows, Some(true));
+        assert!(kept);
+        assert_eq!(kept_text, "The network list appears after a save.");
+        let (off, off_text) = offline_view_for_name("away", &rows, None);
+        assert!(!off);
+        assert_eq!(off_text, "The network list appears after a save.");
+    }
+
+    #[test]
+    fn a_hand_tick_survives_typing_through_a_saved_name() {
+        let list = r#"[{"id":"home","name":"Home","kind":"ollama","model":"llama3","version":1,"loop_depth":null,"offline_only":false,"needs_network":[]}]"#;
+        let rows = rows_from_list(list);
+        let hand = Some(true);
+        let mut shown = false;
+        for name in ["h", "ho", "hom", "home", "home2"] {
+            let (flag, _) = offline_view_for_name(name, &rows, hand);
+            shown = flag;
+            if name == "home" {
+                assert!(!flag);
+            }
+        }
+        assert!(shown);
+    }
+
+    #[test]
+    fn typing_after_opening_an_offline_profile_ends_off() {
+        let list = r#"[{"id":"home","name":"Home","kind":"ollama","model":"llama3","version":1,"loop_depth":null,"offline_only":true,"needs_network":[]}]"#;
+        let rows = rows_from_list(list);
+        let hand = clear_hand_flag();
+        let mut shown = true;
+        for name in ["h", "ho", "hom", "home", "home2"] {
+            let (flag, _) = offline_view_for_name(name, &rows, hand);
+            shown = flag;
+            if name == "home" {
+                assert!(flag);
+            }
+        }
+        assert!(!shown);
+    }
+
+    #[test]
+    fn opening_a_profile_clears_a_hand_tick() {
+        let hand = Some(true);
+        assert_eq!(hand, Some(true));
+        assert_eq!(clear_hand_flag(), None);
+        let (flag, text) = offline_view_for_name("home2", &[], clear_hand_flag());
+        assert!(!flag);
+        assert_eq!(text, unsaved_readiness());
+    }
+
+    #[test]
+    fn a_restored_row_replaces_the_shown_flag() {
+        let before = r#"[{"id":"home","name":"Home","kind":"ollama","model":"llama3","version":2,"loop_depth":null,"offline_only":true,"needs_network":[]}]"#;
+        let after = r#"[{"id":"home","name":"Home","kind":"ollama","model":"llama3","version":3,"loop_depth":null,"offline_only":false,"needs_network":[]}]"#;
+        let (shown, _) = offline_view_for_name("home", &rows_from_list(before), None);
+        assert!(shown);
+        let (restored, text) = offline_view_for_name("home", &rows_from_list(after), None);
+        assert!(!restored);
+        assert_eq!(text, "No module in this profile needs the network.");
     }
 }

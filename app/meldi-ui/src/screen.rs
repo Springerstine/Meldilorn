@@ -40,7 +40,7 @@ pub fn editor_controls() -> &'static [Control] {
         },
         Control {
             label: "Stay on this computer",
-            help: "This keeps the profile on this computer.",
+            help: "This blocks network access by the modules in this profile.",
         },
     ]
 }
@@ -80,12 +80,16 @@ mod tests {
                     name: "Home".to_string(),
                     model: None,
                     version: 0,
+                    offline_only: false,
+                    needs_network: Vec::new(),
                 },
                 ProfileSummary {
                     id: "notes".to_string(),
                     name: "Notes".to_string(),
                     model: None,
                     version: 0,
+                    offline_only: false,
+                    needs_network: Vec::new(),
                 },
             ]
         }

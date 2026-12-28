@@ -88,6 +88,10 @@ fn profile_value(profile: &Profile) -> JsonValue {
             JsonValue::String(profile.name().to_string()),
         ),
         ("modules".to_string(), JsonValue::Object(modules)),
+        (
+            "offline_only".to_string(),
+            JsonValue::Bool(profile.offline_only()),
+        ),
     ])
 }
 
@@ -108,16 +112,7 @@ pub(crate) fn model_value(model: &ModelRef) -> JsonValue {
 
 fn profile_from_value(value: &JsonValue) -> Result<Profile, CodecError> {
     let fields = value.object()?;
-    exact_keys(
-        fields,
-        &[
-            "schema_version",
-            "profile_id",
-            "owner_id",
-            "name",
-            "modules",
-        ],
-    )?;
+    let offline_only = read_offline_only(fields)?;
     if field(fields, "schema_version")?.canonical_u64()? != 0 {
         return Err(CodecError::Rejected);
     }
@@ -131,7 +126,26 @@ fn profile_from_value(value: &JsonValue) -> Result<Profile, CodecError> {
     for tool in tools_value {
         tools.push(tool.string()?.to_string());
     }
-    Profile::from_parts(id, owner_id, name, tools, model).map_err(|_| CodecError::Rejected)
+    Profile::from_parts(id, owner_id, name, tools, model, offline_only)
+        .map_err(|_| CodecError::Rejected)
+}
+
+/// A missing field is false. A present field must be a JSON boolean.
+fn read_offline_only(fields: &[(String, JsonValue)]) -> Result<bool, CodecError> {
+    let base = [
+        "schema_version",
+        "profile_id",
+        "owner_id",
+        "name",
+        "modules",
+    ];
+    if exact_keys(fields, &base).is_ok() {
+        return Ok(false);
+    }
+    let mut with_flag = base.to_vec();
+    with_flag.push("offline_only");
+    exact_keys(fields, &with_flag)?;
+    field(fields, "offline_only")?.boolean()
 }
 
 fn read_model(modules: &[(String, JsonValue)]) -> Result<Option<ModelRef>, CodecError> {
@@ -238,6 +252,13 @@ impl JsonValue {
     pub(crate) fn string(&self) -> Result<&str, CodecError> {
         match self {
             Self::String(text) => Ok(text),
+            _ => Err(CodecError::Rejected),
+        }
+    }
+
+    pub(crate) fn boolean(&self) -> Result<bool, CodecError> {
+        match self {
+            Self::Bool(value) => Ok(*value),
             _ => Err(CodecError::Rejected),
         }
     }

@@ -45,6 +45,7 @@ pub async fn save_profile(
     tools: &str,
     save_choice: &str,
     copy_id: &str,
+    offline_only: &str,
 ) -> Result<JsValue, JsValue> {
     invoke_args(
         "save_profile",
@@ -57,6 +58,7 @@ pub async fn save_profile(
             ("tools", tools),
             ("saveChoice", save_choice),
             ("copyId", copy_id),
+            ("offlineOnly", offline_only),
         ])?,
     )
     .await

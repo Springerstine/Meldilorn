@@ -240,6 +240,12 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 - This slice does not add MCP. Phase 3 Q13 stays.
 - Exit test: the rows in `../changes/memory-notes-page/specs/memory-notes-page/spec.md`.
 
+### P3-10j. Offline only and readiness on the page
+
+- Scope: the page saves `offline_only` and shows which modules need the network before a run. A run or a resume refuses a non-loopback call and a tool that is not a note tool while the flag is true. `check_network_grant` is a hook for a later module network grant. A loopback local model still runs. A rollback keeps offline only on when the current flag is true and the old flag is false or missing. The change folder is `../changes/offline-only-page/`.
+- This slice does not add MCP. Phase 3 Q13 stays.
+- Exit test: the rows in `../changes/offline-only-page/specs/offline-only-page/spec.md`.
+
 ### P3-11. Other P1 product work
 
 

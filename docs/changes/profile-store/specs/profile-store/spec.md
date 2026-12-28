@@ -32,7 +32,7 @@ THE SYSTEM SHALL show the difference between two versions in plain words. WHEN t
 
 ### Requirement: Rollback keeps history
 
-WHEN the owner rolls back to an earlier version, THE SYSTEM SHALL restore that version as a new version AND SHALL keep the later version. WHEN an outside edit is present, THE SYSTEM SHALL stop the rollback AND SHALL NOT write a version.
+WHEN the owner rolls back to an earlier version, THE SYSTEM SHALL restore that version as a new version AND SHALL keep the later version. WHEN an outside edit is present, THE SYSTEM SHALL stop the rollback AND SHALL NOT write a version. WHEN the current profile is offline only AND the chosen version has `offline_only` false or no `offline_only` field, THE SYSTEM SHALL write `offline_only` true AND SHALL keep every other restored field AND SHALL keep the lock bytes exact. In every other case the restored tree SHALL stay byte-equal to the chosen version. WHEN the current flag cannot be read, THE SYSTEM SHALL stop the rollback.
 
 #### Scenario: Rollback
 

@@ -10,13 +10,14 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use meldi_core::{
-    check_imported_profile, check_pin, export_profile, owner_id_from_bytes, parse_scope_name,
-    pin_module, read_profile_id_ok, resume_tool_loop, run_tool_loop, saved_profile_id_ok,
-    AskDeclared, AuditPort, AuditRow, ClientError, LocalKind, LocalTarget, LoopDepthAudit,
-    LoopError, LoopResult, MemoryMode, ModelRef, ModelRunNote, Outcome, PauseToken, Profile,
-    ProfileStore, SafetyProfile, SaveChoice, ShareChoice, ShareGate, ShareParts, StoreError,
-    ToolDeny, ToolHost, WorkflowGraph, DECIDE_LATER, END_WITH_NO_COPY, GIVE_A_COPY, LIST_NOTES_CAP,
-    PAYLOAD_CAP, TOOL_OUTPUT_CAP, TURN_SHARING_BACK_ON,
+    allow_model_call, allow_profile_run, check_imported_profile, check_pin, export_profile,
+    owner_id_from_bytes, parse_scope_name, pin_module, read_profile_id_ok, resume_tool_loop,
+    run_tool_loop, saved_profile_id_ok, tool_is_local, url_is_loopback, AskDeclared, AuditPort,
+    AuditRow, ClientError, LocalKind, LocalTarget, LoopDepthAudit, LoopError, LoopResult,
+    MemoryMode, ModelRef, ModelRunNote, Outcome, PauseToken, Profile, ProfileStore, SafetyProfile,
+    SaveChoice, ShareChoice, ShareGate, ShareParts, StoreError, ToolDeny, ToolHost, WorkflowGraph,
+    DECIDE_LATER, END_WITH_NO_COPY, GIVE_A_COPY, LIST_NOTES_CAP, PAYLOAD_CAP, TOOL_OUTPUT_CAP,
+    TURN_SHARING_BACK_ON,
 };
 #[cfg(test)]
 use meldi_local::health_is_pq;
@@ -175,7 +176,8 @@ pub fn export_saved_profile(owner_dir: &Path, id: &str) -> Result<String, String
         profile.tools().to_vec(),
         profile.model().cloned(),
     )
-    .map_err(|_| "the profile was not exported".to_string())?;
+    .map_err(|_| "the profile was not exported".to_string())?
+    .with_offline_only(profile.offline_only());
     let pins = store
         .pins(id)
         .map_err(|_| "the profile was not exported".to_string())?;
@@ -415,7 +417,7 @@ pub fn diff_versions(
 }
 
 /// Restore an earlier version as a new version. Later versions stay.
-pub fn rollback_profile(owner_dir: &Path, id: &str, version: &str) -> Result<(), String> {
+pub fn rollback_profile(owner_dir: &Path, id: &str, version: &str) -> Result<bool, String> {
     let version = parse_version(version)?;
     let mut store = ProfileStore::open(&owner_dir.join("profiles"))
         .map_err(|_| "the profile store did not open".to_string())?;
@@ -423,6 +425,10 @@ pub fn rollback_profile(owner_dir: &Path, id: &str, version: &str) -> Result<(),
     let profile = store
         .profile_at(id, latest.id())
         .map_err(|_| "the profile was not read".to_string())?;
+    let old = store
+        .profile_at(id, version)
+        .map_err(|_| "the profile was not read".to_string())?;
+    let kept = profile.offline_only() && !old.offline_only();
     let allow = AuditRow::workflow_event(profile.owner_id(), Outcome::Allow, "profile-rollback");
     append_audit(owner_dir, allow)?;
     if store.rollback(id, version, None).is_err() {
@@ -430,7 +436,8 @@ pub fn rollback_profile(owner_dir: &Path, id: &str, version: &str) -> Result<(),
         append_audit(owner_dir, deny)?;
         return Err(rollback_error(&store, id, version));
     }
-    Ok(())
+    clear_pending_for(owner_dir, id);
+    Ok(kept)
 }
 
 /// Copy one profile to a new id. The copy keeps the pins.
@@ -529,12 +536,22 @@ pub fn list_profiles(owner_dir: &Path) -> Result<String, String> {
             Some(depth) => out.push_str(&depth.get().to_string()),
             None => out.push_str("null"),
         }
-        out.push('}');
+        out.push_str(",\"offline_only\":");
+        out.push_str(if row.offline_only { "true" } else { "false" });
+        out.push_str(",\"needs_network\":[");
+        for (need_index, name) in row.needs_network.iter().enumerate() {
+            if need_index > 0 {
+                out.push(',');
+            }
+            push_json(&mut out, name);
+        }
+        out.push_str("]}");
     }
     out.push(']');
     Ok(out)
 }
 
+#[cfg(test)]
 pub fn save_profile(
     owner_dir: &Path,
     id: &str,
@@ -543,6 +560,23 @@ pub fn save_profile(
     model_name: &str,
     loop_depth: Option<meldi_core::LoopDepth>,
     tools: &str,
+) -> Result<(), String> {
+    save_profile_flag(
+        owner_dir, id, name, kind, model_name, loop_depth, tools, false,
+    )
+}
+
+/// Save a profile and the offline-only flag.
+#[allow(clippy::too_many_arguments)]
+pub fn save_profile_flag(
+    owner_dir: &Path,
+    id: &str,
+    name: &str,
+    kind: &str,
+    model_name: &str,
+    loop_depth: Option<meldi_core::LoopDepth>,
+    tools: &str,
+    offline_only: bool,
 ) -> Result<(), String> {
     save_profile_choice(
         owner_dir,
@@ -555,6 +589,7 @@ pub fn save_profile(
             tools,
             save_choice: "",
             copy_id: "",
+            offline_only,
         },
     )
 }
@@ -569,6 +604,7 @@ pub struct PageSave<'a> {
     pub tools: &'a str,
     pub save_choice: &'a str,
     pub copy_id: &'a str,
+    pub offline_only: bool,
 }
 
 /// Save a profile. An empty choice is a normal save. The three labels resolve an outside edit.
@@ -583,7 +619,8 @@ pub fn save_profile_choice(owner_dir: &Path, request: PageSave<'_>) -> Result<()
     }
     let choice = parse_save_choice(request.save_choice, request.copy_id)?;
     let profile = Profile::new_with_model(request.id, OWNER_ID, request.name, tools, Some(model))
-        .map_err(|_| "the profile was not accepted")?;
+        .map_err(|_| "the profile was not accepted")?
+        .with_offline_only(request.offline_only);
     let saved = profile.model().ok_or("the profile has no model")?;
     let row = AuditRow::profile_save(profile.owner_id(), profile.id(), saved.kind, &saved.name);
     append_audit(owner_dir, row)?;
@@ -604,6 +641,10 @@ pub fn save_profile_choice(owner_dir: &Path, request: PageSave<'_>) -> Result<()
         );
         append_audit(owner_dir, deny)?;
         return Err(err);
+    }
+    clear_pending_for(owner_dir, request.id);
+    if !request.copy_id.is_empty() {
+        clear_pending_for(owner_dir, request.copy_id);
     }
     Ok(())
 }
@@ -1015,9 +1056,14 @@ fn paused_run(token: &PauseToken) -> ProfileRun {
     }
 }
 
-fn clear_pause() {
+fn clear_pause(owner_dir: &Path) {
     if let Ok(mut slot) = pending().lock() {
-        *slot = None;
+        if slot
+            .as_ref()
+            .is_some_and(|held| held.owner.as_path() == owner_dir)
+        {
+            *slot = None;
+        }
     }
 }
 
@@ -1047,7 +1093,7 @@ fn run_loaded(
     prompt: &str,
     endpoint: &LocalEndpointConfig,
 ) -> Result<ProfileRun, String> {
-    clear_pause();
+    clear_pause(owner_dir);
     let store = ProfileStore::open(&owner_dir.join("profiles"))
         .map_err(|_| "the profile store did not open")?;
     let latest = store.latest(id).map_err(|_| "the profile was not found")?;
@@ -1055,6 +1101,7 @@ fn run_loaded(
         .profile_at(id, latest.id())
         .map_err(|_| "the profile was not read")?;
     check_saved_pins(owner_dir, id)?;
+    refuse_offline_network(owner_dir, &profile, endpoint.url())?;
     let model = profile.model().ok_or("the profile has no model")?;
     let client = LocalClient::with_timeout(Duration::from_secs(5))
         .map_err(|_| "the client was not built")?;
@@ -1222,6 +1269,7 @@ fn load_resume_target(
         .profile_at(id, latest.id())
         .map_err(|_| "the profile was not read")?;
     check_saved_pins(owner_dir, id)?;
+    refuse_offline_network(owner_dir, &profile, endpoint.url())?;
     if profile.model().is_none() {
         return Err("the profile has no model".to_string());
     }
@@ -1282,6 +1330,9 @@ fn resume_held(
     let mut audit = FileAudit::open(&owner_dir.join("audit.jsonl"))
         .map_err(|_| "the audit row was not written".to_string())?;
     let mut held = take_matching(owner_dir, id)?;
+    if !held_matches_latest(&held, &profile) {
+        return Err("the paused tool is not allowed".to_string());
+    }
     let model = profile.model().ok_or("the profile has no model")?;
     let target = LocalTarget {
         base: endpoint.url(),
@@ -1370,6 +1421,32 @@ struct Pending {
 fn pending() -> &'static Mutex<Option<Pending>> {
     static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
     &PENDING
+}
+
+fn clear_pending_for(owner_dir: &Path, id: &str) {
+    if let Ok(mut slot) = pending().lock() {
+        if slot
+            .as_ref()
+            .is_some_and(|held| held.owner == owner_dir && held.profile == id)
+        {
+            *slot = None;
+        }
+    }
+}
+
+fn held_matches_latest(held: &Pending, profile: &Profile) -> bool {
+    let tool = held.token.tool();
+    if !tool_is_local(tool) {
+        return false;
+    }
+    if !profile.tools().iter().any(|name| name == tool) {
+        return false;
+    }
+    let latest: std::collections::BTreeSet<&str> =
+        profile.tools().iter().map(String::as_str).collect();
+    let declared: std::collections::BTreeSet<&str> =
+        held.safety.declared().iter().map(String::as_str).collect();
+    latest == declared
 }
 
 struct Notes {
@@ -1583,6 +1660,18 @@ fn audit_model(
     append_audit(owner_dir, row)
 }
 
+fn refuse_offline_network(owner_dir: &Path, profile: &Profile, url: &str) -> Result<(), String> {
+    let loopback = url_is_loopback(url);
+    if allow_model_call(profile.offline_only(), loopback).is_err()
+        || allow_profile_run(profile).is_err()
+    {
+        let row = AuditRow::offline_network(profile.owner_id(), profile.id(), Outcome::Deny);
+        append_audit(owner_dir, row)?;
+        return Err("this profile stays on this computer".to_string());
+    }
+    Ok(())
+}
+
 fn append_audit(owner_dir: &Path, row: AuditRow) -> Result<(), String> {
     let mut audit = FileAudit::open(&owner_dir.join("audit.jsonl"))
         .map_err(|_| "the audit row was not written".to_string())?;
@@ -1646,8 +1735,9 @@ mod tests {
         export_memory, export_saved_profile, import_saved_profile, list_memory, list_notes,
         list_profiles, list_templates, list_versions, memory_mode, pin_saved_module, read_note,
         resume_profile_allowing, rollback_profile, run_profile, run_profile_allowing, save_profile,
-        save_profile_choice, save_store_error, set_memory_mode, share_status, start_from_template,
-        start_share, turn_off_share, Demo, LoopDepthAudit, PageSave, OWNER_ID, TOOL_OUTPUT_CAP,
+        save_profile_choice, save_profile_flag, save_store_error, set_memory_mode, share_status,
+        start_from_template, start_share, turn_off_share, Demo, LoopDepthAudit, PageSave, OWNER_ID,
+        TOOL_OUTPUT_CAP,
     };
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -2807,6 +2897,7 @@ mod tests {
                 tools: "read_note",
                 save_choice: "Keep mine",
                 copy_id: "",
+                offline_only: false,
             },
         )
         .expect("keep mine");
@@ -2840,6 +2931,7 @@ mod tests {
                 tools: "",
                 save_choice: "Keep theirs",
                 copy_id: "",
+                offline_only: false,
             },
         )
         .expect("keep theirs");
@@ -2869,6 +2961,7 @@ mod tests {
                 tools: "read_note",
                 save_choice: "Save as copy",
                 copy_id: "home-copy",
+                offline_only: false,
             },
         )
         .expect("copy");
@@ -2890,6 +2983,7 @@ mod tests {
                 tools: "",
                 save_choice: "Save as copy",
                 copy_id: "home",
+                offline_only: false,
             },
         )
         .expect_err("same");
@@ -2908,6 +3002,7 @@ mod tests {
                 tools: "",
                 save_choice: "Save as copy",
                 copy_id: "other",
+                offline_only: false,
             },
         )
         .expect_err("used");
@@ -2953,6 +3048,7 @@ mod tests {
                     tools: "read_note",
                     save_choice: choice,
                     copy_id: "home-copy",
+                    offline_only: false,
                 },
             )
             .expect_err(choice);
@@ -2983,6 +3079,7 @@ mod tests {
                 tools: "read_note",
                 save_choice: "Save as copy",
                 copy_id: "home-copy",
+                offline_only: false,
             },
         )
         .expect("copy");
@@ -3018,6 +3115,7 @@ mod tests {
                 tools: "",
                 save_choice: "Keep theirs",
                 copy_id: "",
+                offline_only: false,
             },
         )
         .expect_err("lock");
@@ -3723,6 +3821,273 @@ mod tests {
         std::fs::rename(&held, &profiles).expect("restore");
         let run = resume_profile_allowing(&root, "home", &[model_port]).expect("resume");
         assert_eq!(run.text, "finished");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn offline_only_saves_lists_and_keeps_a_loopback_run() {
+        let _guard = pause_lock();
+        let root = private_dir("meldi-offline");
+        save_profile_flag(
+            &root,
+            "home",
+            "Home",
+            "ollama",
+            "llama3",
+            None,
+            "read_note",
+            true,
+        )
+        .expect("save");
+        let listed = list_profiles(&root).expect("list");
+        assert!(listed.contains("\"offline_only\":true"));
+        assert!(listed.contains("\"needs_network\":[]"));
+        let store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        let latest = store.latest("home").expect("latest");
+        assert!(store
+            .profile_at("home", latest.id())
+            .expect("load")
+            .offline_only());
+
+        let model = TcpListener::bind("127.0.0.1:0").expect("model");
+        let model_port = model.local_addr().expect("addr").port();
+        thread::spawn(move || {
+            let Ok((mut sock, _)) = model.accept() else {
+                return;
+            };
+            let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 1024];
+            loop {
+                let n = sock.read(&mut tmp).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                if buf.windows(4).any(|mark| mark == b"\r\n\r\n") {
+                    break;
+                }
+                if buf.len() > 8192 {
+                    break;
+                }
+            }
+            let body = r#"{"response":"local-ok","eval_count":1}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes());
+        });
+        let url = format!("http://127.0.0.1:{model_port}/");
+        write_endpoint(&root, &url, model_port);
+        let answer =
+            run_profile_allowing(&root, "home", "hello", &[model_port]).expect("loopback run");
+        assert_eq!(answer.text, "local-ok");
+
+        copy_profile(&root, "home", "away").expect("copy");
+        let copied = list_profiles(&root).expect("copied list");
+        assert!(copied.contains("\"id\":\"away\""));
+        assert!(copied.contains("\"offline_only\":true"));
+
+        let exported = export_saved_profile(&root, "home").expect("export");
+        assert!(exported.contains("\"offline_only\":true"));
+        let other = private_dir("meldi-offline-import");
+        import_saved_profile(&other, &exported).expect("import");
+        let imported = list_profiles(&other).expect("imported");
+        assert!(imported.contains("\"offline_only\":true"));
+
+        save_profile_flag(
+            &root,
+            "home",
+            "Home",
+            "ollama",
+            "llama3",
+            None,
+            "read_note",
+            false,
+        )
+        .expect("second");
+        rollback_profile(&root, "home", "1").expect("rollback");
+        let rolled = list_profiles(&root).expect("rolled");
+        assert!(rolled.contains("\"offline_only\":true"));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn offline_only_refuses_a_tool_that_needs_the_network() {
+        let root = private_dir("meldi-offline-tool");
+        let model =
+            meldi_core::ModelRef::new(meldi_core::LocalKind::Ollama, "llama3").expect("name");
+        let profile = meldi_core::Profile::new_with_model(
+            "home",
+            OWNER_ID,
+            "Home",
+            vec!["fetch_page".to_string()],
+            Some(model),
+        )
+        .expect("profile")
+        .with_offline_only(true);
+        let mut store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        store.save(&profile, None, None).expect("save");
+        let listed = list_profiles(&root).expect("list");
+        assert!(listed.contains("fetch_page"));
+        write_endpoint(&root, "http://127.0.0.1:11434/", 11434);
+        let err = run_profile(&root, "home", "hello").expect_err("deny");
+        assert_eq!(err, "this profile stays on this computer");
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert!(audit.contains("offline-network"));
+        assert!(audit.contains("\"outcome\":\"deny\""));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_paused_run_cannot_resume_after_offline_only_is_saved() {
+        let _guard = pause_lock();
+        let root = private_dir("meldi-offline-pause");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "read_note").expect("save");
+        let notes = root.join("notes");
+        std::fs::create_dir(&notes).expect("notes");
+        std::fs::write(notes.join("today.md"), "note-secret-xyz").expect("note");
+        let model = TcpListener::bind("127.0.0.1:0").expect("model");
+        let model_port = model.local_addr().expect("addr").port();
+        thread::spawn(move || {
+            let Ok((mut sock, _)) = model.accept() else {
+                return;
+            };
+            let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf);
+            let body = r#"{"response":"{\"name\":\"read_note\",\"path\":\"today.md\"}"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes());
+        });
+        let url = format!("http://127.0.0.1:{model_port}/");
+        write_endpoint(&root, &url, model_port);
+        let paused =
+            run_profile_allowing(&root, "home", "prompt-secret-xyz", &[model_port]).expect("pause");
+        assert_eq!(paused.pause_tool.as_deref(), Some("read_note"));
+        save_profile_flag(
+            &root,
+            "home",
+            "Home",
+            "ollama",
+            "llama3",
+            None,
+            "read_note",
+            true,
+        )
+        .expect("offline");
+        let err = resume_profile_allowing(&root, "home", &[model_port]).expect_err("stale");
+        assert_eq!(err, "no tool is waiting");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn offline_only_refuses_a_resume_that_needs_the_network() {
+        let _guard = pause_lock();
+        let root = private_dir("meldi-offline-resume");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "read_note").expect("save");
+        let notes = root.join("notes");
+        std::fs::create_dir(&notes).expect("notes");
+        std::fs::write(notes.join("today.md"), "note-secret-xyz").expect("note");
+        let model = TcpListener::bind("127.0.0.1:0").expect("model");
+        let model_port = model.local_addr().expect("addr").port();
+        thread::spawn(move || {
+            let Ok((mut sock, _)) = model.accept() else {
+                return;
+            };
+            let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf);
+            let body = r#"{"response":"{\"name\":\"read_note\",\"path\":\"today.md\"}"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes());
+        });
+        let url = format!("http://127.0.0.1:{model_port}/");
+        write_endpoint(&root, &url, model_port);
+        run_profile_allowing(&root, "home", "prompt-secret-xyz", &[model_port]).expect("pause");
+        let model_ref =
+            meldi_core::ModelRef::new(meldi_core::LocalKind::Ollama, "llama3").expect("name");
+        let switched = meldi_core::Profile::new_with_model(
+            "home",
+            OWNER_ID,
+            "Home",
+            vec!["fetch_page".to_string()],
+            Some(model_ref),
+        )
+        .expect("profile")
+        .with_offline_only(true);
+        let mut store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        store.save(&switched, None, None).expect("switch");
+        let err = resume_profile_allowing(&root, "home", &[model_port]).expect_err("deny");
+        assert_eq!(err, "this profile stays on this computer");
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert!(audit.contains("offline-network"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_non_loopback_model_url_is_refused() {
+        let root = private_dir("meldi-offline-url");
+        save_profile_flag(
+            &root,
+            "home",
+            "Home",
+            "ollama",
+            "llama3",
+            None,
+            "read_note",
+            true,
+        )
+        .expect("save");
+        let path = meldi_store::LocalEndpointConfig::path(&root);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("config");
+        let mut perms = std::fs::metadata(path.parent().expect("parent"))
+            .expect("meta")
+            .permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(path.parent().expect("parent"), perms).expect("dir");
+        std::fs::write(&path, "{\"url\":\"http://example.com:11434/\"}").expect("file");
+        let mut perms = std::fs::metadata(&path).expect("meta").permissions();
+        perms.set_mode(0o600);
+        std::fs::set_permissions(&path, perms).expect("mode");
+        let err = run_profile(&root, "home", "hello").expect_err("deny");
+        assert_eq!(err, "the local model endpoint was not read");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_profile_that_cannot_be_read_does_not_list_as_online() {
+        let root = private_dir("meldi-offline-list");
+        save_profile_flag(
+            &root,
+            "home",
+            "Home",
+            "ollama",
+            "llama3",
+            None,
+            "read_note",
+            true,
+        )
+        .expect("save");
+        let listed = list_profiles(&root).expect("list");
+        assert!(listed.contains("\"offline_only\":true"));
+        let profile_path = root
+            .join("profiles")
+            .join("home")
+            .join("versions")
+            .join("1")
+            .join("profile.json");
+        std::fs::write(&profile_path, "{").expect("break");
+        let err = list_profiles(&root).expect_err("unread");
+        assert_eq!(err, "the profile list failed");
         let _ = std::fs::remove_dir_all(&root);
     }
 

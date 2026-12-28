@@ -272,6 +272,17 @@ impl AuditRow {
         Self::from_profile(owner_id, outcome, label)
     }
 
+    /// One refused offline run or resume. The row holds no host and no URL.
+    pub fn offline_network(owner_id: &str, profile_id: &str, outcome: Outcome) -> Self {
+        let mut row = Self::from_profile(owner_id, outcome, "offline-network");
+        row.profile_id = Some(if crate::profile::valid_profile_id(profile_id) {
+            profile_id.to_string()
+        } else {
+            "rejected-profile".to_string()
+        });
+        row
+    }
+
     /// One row after a profile import. The label is fixed.
     pub fn profile_import(owner_id: &str, outcome: Outcome) -> Self {
         Self::from_profile(owner_id, outcome, "profile-import")
@@ -509,6 +520,11 @@ impl SafetyProfile {
 
     pub fn files(&self) -> &BTreeSet<String> {
         &self.files
+    }
+
+    /// Actions this profile declared. A resume checks this set against the latest tools.
+    pub fn declared(&self) -> &BTreeSet<String> {
+        &self.declared
     }
 
     /// Tool output is data. This call does not change the manifest or the policy.

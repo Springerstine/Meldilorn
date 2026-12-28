@@ -92,10 +92,12 @@ fn save_profile(
     tools: String,
     save_choice: String,
     copy_id: String,
+    offline_only: String,
 ) -> Result<(), String> {
     let depth = meldi_core::LoopDepth::parse_field(&loop_depth).map_err(|err| err.to_string())?;
+    let offline = parse_offline_only(&offline_only)?;
     if save_choice.is_empty() {
-        demo::save_profile(
+        demo::save_profile_flag(
             state.owner_dir(),
             &id,
             &name,
@@ -103,6 +105,7 @@ fn save_profile(
             &model_name,
             depth,
             &tools,
+            offline,
         )
     } else {
         demo::save_profile_choice(
@@ -116,8 +119,18 @@ fn save_profile(
                 tools: &tools,
                 save_choice: &save_choice,
                 copy_id: &copy_id,
+                offline_only: offline,
             },
         )
+    }
+}
+
+#[cfg(feature = "shell")]
+fn parse_offline_only(text: &str) -> Result<bool, String> {
+    match text {
+        "true" => Ok(true),
+        "false" | "" => Ok(false),
+        _ => Err("the offline setting is not allowed".to_string()),
     }
 }
 
@@ -200,7 +213,7 @@ fn rollback_profile(
     state: tauri::State<'_, demo::Demo>,
     id: String,
     version: String,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     demo::rollback_profile(state.owner_dir(), &id, &version)
 }
 
@@ -660,7 +673,8 @@ mod runtime {
                     "loopDepth": "",
                     "tools": "",
                     "saveChoice": "",
-                    "copyId": ""
+                    "copyId": "",
+                    "offlineOnly": "false"
                 }),
             ),
         );
@@ -762,7 +776,8 @@ mod runtime {
                     "loopDepth": "",
                     "tools": "read_note",
                     "saveChoice": "",
-                    "copyId": ""
+                    "copyId": "",
+                    "offlineOnly": "false"
                 }),
             ),
         );
@@ -859,7 +874,8 @@ mod runtime {
                     "loopDepth": "",
                     "tools": "",
                     "saveChoice": "",
-                    "copyId": ""
+                    "copyId": "",
+                    "offlineOnly": "false"
                 }),
             ),
         );
