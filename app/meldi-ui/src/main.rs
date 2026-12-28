@@ -139,6 +139,8 @@ fn App() -> impl leptos::prelude::IntoView {
     let (share_scope, set_share_scope) = signal(String::new());
     let (share_confirm, set_share_confirm) = signal(false);
     let (share_state, set_share_state) = signal(String::from("none"));
+    let (memory_notes, set_memory_notes) = signal(String::from("{\"notes\":[]}"));
+    let (memory_export, set_memory_export) = signal(String::new());
     let offline = screen.values.offline_only;
     view! {
         <main>
@@ -670,6 +672,46 @@ fn App() -> impl leptos::prelude::IntoView {
                     <button id="share-back" on:click=move |_| choose_share_label("Turn sharing back on", profile_name, set_share_state, set_run_error)>"Turn sharing back on"</button>
                     <button id="decide-later" on:click=move |_| choose_share_label("Decide later", profile_name, set_share_state, set_run_error)>"Decide later"</button>
                 </Show>
+                <p>"These notes stay with this profile until you delete them."</p>
+                <button id="show-notes" on:click=move |_| {
+                    let id = profile_name.get();
+                    spawn_local(async move {
+                        match bind::list_memory(&id).await {
+                            Ok(value) => {
+                                set_run_error.set(String::new());
+                                set_memory_notes.set(value.as_string().unwrap_or_else(|| String::from("{\"notes\":[]}")));
+                            }
+                            Err(err) => set_run_error.set(memory_notes_error_text(&err)),
+                        }
+                    });
+                }>"Show notes"</button>
+                <p id="memory-notes">{move || memory_notes.get()}</p>
+                <button id="export-notes" on:click=move |_| {
+                    let id = profile_name.get();
+                    spawn_local(async move {
+                        match bind::export_memory(&id).await {
+                            Ok(value) => {
+                                set_run_error.set(String::new());
+                                set_memory_export.set(value.as_string().unwrap_or_default());
+                            }
+                            Err(err) => set_run_error.set(memory_notes_error_text(&err)),
+                        }
+                    });
+                }>"Export notes"</button>
+                <p id="memory-export">{move || memory_export.get()}</p>
+                <button id="delete-notes" on:click=move |_| {
+                    let id = profile_name.get();
+                    spawn_local(async move {
+                        match bind::delete_memory(&id).await {
+                            Ok(_) => {
+                                set_run_error.set(String::new());
+                                set_memory_notes.set(String::from("{\"notes\":[]}"));
+                                set_memory_export.set(String::new());
+                            }
+                            Err(err) => set_run_error.set(memory_notes_error_text(&err)),
+                        }
+                    });
+                }>"Delete notes"</button>
                 <label for="stay">{screen.controls[4].label}</label>
                 <input id="stay" type="checkbox" prop:checked=offline/>
                 <p>{screen.controls[4].help}</p>
@@ -718,11 +760,12 @@ async fn load_starters() -> Vec<loop_field::ListedStarter> {
 }
 
 #[cfg(target_arch = "wasm32")]
-#[cfg(target_arch = "wasm32")]
 fn share_error_text(err: &wasm_bindgen::JsValue) -> String {
     let raw = err.as_string().unwrap_or_default();
     if raw.contains("sharing needs a confirm") {
         String::from("Sharing needs a confirm.")
+    } else if raw.contains("a profile cannot share with itself") {
+        String::from("A profile cannot share with itself.")
     } else if raw.contains("the profile was not found") {
         String::from("The profile was not found.")
     } else if raw.contains("the profile id is not allowed") {
@@ -737,6 +780,20 @@ fn share_error_text(err: &wasm_bindgen::JsValue) -> String {
         String::from("The share choice is not allowed.")
     } else {
         String::from("The share was not saved.")
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn memory_notes_error_text(err: &wasm_bindgen::JsValue) -> String {
+    let raw = err.as_string().unwrap_or_default();
+    if raw.contains("the profile was not found") {
+        String::from("The profile was not found.")
+    } else if raw.contains("the stored notes were not exported") {
+        String::from("The stored notes were not exported.")
+    } else if raw.contains("the stored notes were not deleted") {
+        String::from("The stored notes were not deleted.")
+    } else {
+        String::from("The stored notes were not read.")
     }
 }
 
@@ -893,6 +950,11 @@ mod tests {
         assert!(page.contains("End with no copy"));
         assert!(page.contains("Turn sharing back on"));
         assert!(page.contains("Decide later"));
+        assert!(page.contains("Show notes"));
+        assert!(page.contains("Export notes"));
+        assert!(page.contains("Delete notes"));
+        assert!(page.contains("These notes stay with this profile until you delete them."));
+        assert!(page.contains("A profile cannot share with itself."));
         assert!(page.contains("The profile lock is not allowed."));
         assert!(page.contains("the profile lock is not allowed"));
     }
@@ -920,6 +982,9 @@ mod tests {
         assert!(source.contains("start_share"));
         assert!(source.contains("turn_off_share"));
         assert!(source.contains("choose_share"));
+        assert!(source.contains("list_memory"));
+        assert!(source.contains("export_memory"));
+        assert!(source.contains("delete_memory"));
         assert!(source.contains("\"id\""));
         assert!(source.contains("\"mode\""));
         assert!(source.contains("\"receiverId\""));

@@ -113,6 +113,28 @@ impl MemoryPort for SqliteDurable {
         }
         Ok(rows)
     }
+
+    fn delete_rows(&mut self, profile_id: &str) -> Result<(), MemoryError> {
+        let Some(conn) = self.connect_if_present(profile_id)? else {
+            return Ok(());
+        };
+        let bad: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM memory_row WHERE profile_id = ?1 AND owner_id != ?2",
+                params![profile_id, self.owner_id.as_slice()],
+                |row| row.get(0),
+            )
+            .map_err(|_| MemoryError::Store)?;
+        if bad != 0 {
+            return Err(MemoryError::OwnerMismatch);
+        }
+        conn.execute(
+            "DELETE FROM memory_row WHERE profile_id = ?1 AND owner_id = ?2",
+            params![profile_id, self.owner_id.as_slice()],
+        )
+        .map_err(|_| MemoryError::Store)?;
+        Ok(())
+    }
 }
 
 impl SqliteDurable {

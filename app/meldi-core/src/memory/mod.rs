@@ -15,6 +15,7 @@ pub trait MemoryPort {
     fn mode(&self, profile_id: &str) -> Result<Option<MemoryMode>, MemoryError>;
     fn insert(&mut self, row: &MemoryRow) -> Result<(), MemoryError>;
     fn rows(&self, profile_id: &str) -> Result<Vec<MemoryRow>, MemoryError>;
+    fn delete_rows(&mut self, profile_id: &str) -> Result<(), MemoryError>;
 }
 
 /// The memory setting for one profile.
@@ -178,6 +179,18 @@ impl MemoryStore {
             std::hint::black_box(&notes);
         }
         Ok(())
+    }
+
+    /// Durable rows only. Session notes are not stored.
+    pub fn stored_rows(&self, profile_id: &str) -> Result<Vec<MemoryRow>, MemoryError> {
+        require_profile(profile_id)?;
+        self.durable.rows(profile_id)
+    }
+
+    /// Remove durable rows. The memory mode stays. Session notes stay in the process.
+    pub fn delete_stored(&mut self, profile_id: &str) -> Result<(), MemoryError> {
+        require_profile(profile_id)?;
+        self.durable.delete_rows(profile_id)
     }
 }
 

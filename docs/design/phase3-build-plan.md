@@ -234,6 +234,12 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 - This slice does not add MCP. Phase 3 Q13 stays.
 - Exit test: the rows in `../changes/memory-share-page/specs/memory-share-page/spec.md`.
 
+### P3-10i. View, export, and delete stored memory
+
+- Scope: the page views, exports, and deletes stored notes for the open profile. The change folder is `../changes/memory-notes-page/`. A profile cannot share with itself. End with no copy ends a pending share.
+- This slice does not add MCP. Phase 3 Q13 stays.
+- Exit test: the rows in `../changes/memory-notes-page/specs/memory-notes-page/spec.md`.
+
 ### P3-11. Other P1 product work
 
 

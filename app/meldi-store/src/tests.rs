@@ -94,6 +94,19 @@ impl MemoryPort for FakePort {
         }
         Ok(rows)
     }
+
+    fn delete_rows(&mut self, profile_id: &str) -> Result<(), MemoryError> {
+        if let Some(rows) = self.rows.get(profile_id) {
+            if rows
+                .iter()
+                .any(|row| row.owner_id() != &self.owner_id || row.profile_id() != profile_id)
+            {
+                return Err(MemoryError::OwnerMismatch);
+            }
+        }
+        self.rows.remove(profile_id);
+        Ok(())
+    }
 }
 
 fn file_has(root: &Path, profile: &str, needle: &[u8]) -> bool {
@@ -257,6 +270,46 @@ fn stop_drops_session_notes_only() {
     fake.put("sess-p", b"session-note").expect("put");
     fake.stop("sess-p").expect("stop");
     assert!(fake.query(Some("sess-p")).expect("gone").is_empty());
+}
+
+#[test]
+fn delete_stored_rows_keeps_the_mode() {
+    let scratch = Scratch::new();
+    let mut store = open(&scratch.root).expect("open");
+    store
+        .set_mode("long-p", MemoryMode::LongTerm)
+        .expect("long");
+    store.put("long-p", b"kept-note").expect("put");
+    store
+        .set_mode("sess-p", MemoryMode::Session)
+        .expect("session");
+    store.put("sess-p", b"session-note").expect("put session");
+    assert_eq!(store.stored_rows("long-p").expect("stored").len(), 1);
+    assert!(store
+        .stored_rows("sess-p")
+        .expect("session stored")
+        .is_empty());
+    store.delete_stored("long-p").expect("delete");
+    assert!(store.stored_rows("long-p").expect("gone").is_empty());
+    assert_eq!(
+        store.mode("long-p").expect("mode"),
+        Some(MemoryMode::LongTerm)
+    );
+    assert_eq!(store.query(Some("sess-p")).expect("live").len(), 1);
+    assert_eq!(
+        err_only(store.stored_rows("a/b"), "bad"),
+        MemoryError::BadId
+    );
+
+    let mut fake = fake_store();
+    fake.set_mode("long-p", MemoryMode::LongTerm).expect("long");
+    fake.put("long-p", b"kept-note").expect("put");
+    fake.delete_stored("long-p").expect("delete");
+    assert!(fake.stored_rows("long-p").expect("gone").is_empty());
+    assert_eq!(
+        fake.mode("long-p").expect("mode"),
+        Some(MemoryMode::LongTerm)
+    );
 }
 
 #[test]
