@@ -85,6 +85,25 @@ impl LocalEndpointConfig {
         Ok(checked)
     }
 
+    /// Write or replace the owner file. The parse rule stays the same.
+    pub fn rewrite(owner_dir: &Path, url: &str) -> Result<Self, EndpointError> {
+        Self::rewrite_with_ports(owner_dir, url, &DEFAULT_PORTS)
+    }
+
+    pub(crate) fn rewrite_with_ports(
+        owner_dir: &Path,
+        url: &str,
+        ports: &[u16],
+    ) -> Result<Self, EndpointError> {
+        let checked = Self::parse(url, ports)?;
+        let path = Self::path(owner_dir);
+        let parent = path.parent().ok_or(EndpointError::Io)?;
+        private_file::ensure_private_dir(parent).map_err(|_| EndpointError::Io)?;
+        let body = format!("{{\"url\":\"{}\"}}", checked.url);
+        private_file::replace_private(&path, body.as_bytes()).map_err(|_| EndpointError::Io)?;
+        Ok(checked)
+    }
+
     pub fn parse(url: &str, ports: &[u16]) -> Result<Self, EndpointError> {
         let Some(rest) = url.strip_prefix("http://127.0.0.1:") else {
             return Err(EndpointError::Url);
@@ -182,6 +201,15 @@ mod tests {
         assert!(LocalEndpointConfig::parse("http://127.0.0.1:8081/", &DEFAULT_PORTS).is_err());
         assert!(LocalEndpointConfig::parse("http://127.0.0.1:11434/api", &DEFAULT_PORTS).is_err());
         assert!(LocalEndpointConfig::write(&root, "http://127.0.0.1:11434").is_err());
+        let rewritten =
+            LocalEndpointConfig::rewrite(&root, "http://127.0.0.1:8080").expect("rewrite");
+        assert_eq!(rewritten.port(), 8080);
+        assert_eq!(
+            LocalEndpointConfig::open(&root).expect("open").url(),
+            "http://127.0.0.1:8080/"
+        );
+        assert!(LocalEndpointConfig::rewrite(&root, "http://127.0.0.1:9/").is_err());
+        assert!(LocalEndpointConfig::rewrite(&root, "https://127.0.0.1:11434/").is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 

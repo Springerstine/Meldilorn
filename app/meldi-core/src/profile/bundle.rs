@@ -193,9 +193,15 @@ pub fn check_imported_profile(
     };
     let local = owner_id_from_bytes(local_owner);
     let offline_only = read_bundle_offline_only(fields)?;
+    let prompt = read_bundle_text(fields, "prompt")?;
+    let persona = read_bundle_text(fields, "persona")?;
+    let policy = read_bundle_policy(fields)?;
     let profile = Profile::new_with_model(profile_id, &local, name, tools, model)
         .map_err(|_| BundleError::BadName)?
-        .with_offline_only(offline_only);
+        .with_offline_only(offline_only)
+        .with_prompt(&prompt)
+        .with_persona(&persona)
+        .with_policy(policy);
     Ok(ImportedProfile {
         profile,
         modules,
@@ -261,6 +267,26 @@ fn bundle_value(profile: &Profile, pins: &[ModulePin], secret_names: &[&str]) ->
             "offline_only".to_string(),
             JsonValue::Bool(profile.offline_only()),
         ),
+        (
+            "prompt".to_string(),
+            JsonValue::String(profile.prompt().to_string()),
+        ),
+        (
+            "persona".to_string(),
+            JsonValue::String(profile.persona().to_string()),
+        ),
+        (
+            "policy".to_string(),
+            JsonValue::Object(
+                profile
+                    .policy()
+                    .iter()
+                    .map(|(tool, rule)| {
+                        (tool.clone(), JsonValue::String(rule.as_str().to_string()))
+                    })
+                    .collect(),
+            ),
+        ),
     ];
     if let Some(model) = profile.model() {
         fields.push(("model".to_string(), super::codec::model_value(model)));
@@ -290,12 +316,41 @@ fn bundle_has_model(fields: &[(String, JsonValue)]) -> Result<bool, BundleError>
 }
 
 fn keys_match(fields: &[(String, JsonValue)], base: &[&str]) -> bool {
-    if super::codec::exact_keys(fields, base).is_ok() {
-        return true;
+    super::codec::keys_are_allowed(
+        fields,
+        base,
+        &["offline_only", "prompt", "persona", "policy"],
+    )
+    .is_ok()
+}
+
+fn read_bundle_text(fields: &[(String, JsonValue)], key: &str) -> Result<String, BundleError> {
+    match fields.iter().find(|(name, _)| name == key) {
+        Some((_, value)) => value
+            .string()
+            .map(str::to_string)
+            .map_err(|_| BundleError::Codec),
+        None => Ok(String::new()),
     }
-    let mut with_flag = base.to_vec();
-    with_flag.push("offline_only");
-    super::codec::exact_keys(fields, &with_flag).is_ok()
+}
+
+fn read_bundle_policy(
+    fields: &[(String, JsonValue)],
+) -> Result<std::collections::BTreeMap<String, crate::safety::Rule>, BundleError> {
+    let Some((_, value)) = fields.iter().find(|(name, _)| name == "policy") else {
+        return Ok(std::collections::BTreeMap::new());
+    };
+    let object = value.object().map_err(|_| BundleError::Codec)?;
+    let mut policy = std::collections::BTreeMap::new();
+    for (tool, rule_value) in object {
+        if tool.is_empty() {
+            return Err(BundleError::Codec);
+        }
+        let rule = crate::safety::Rule::parse(rule_value.string().map_err(|_| BundleError::Codec)?)
+            .ok_or(BundleError::Codec)?;
+        policy.insert(tool.clone(), rule);
+    }
+    Ok(policy)
 }
 
 fn read_bundle_offline_only(fields: &[(String, JsonValue)]) -> Result<bool, BundleError> {
@@ -801,7 +856,32 @@ mod tests {
         let old = br#"{"schema_version":0,"profile_id":"home","owner_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Home","tools":["search"],"secret_names":[],"modules":[]}"#;
         let old_loaded = check_imported_profile(old, &other, &[]).expect("old");
         assert!(!old_loaded.profile.offline_only());
+        assert_eq!(old_loaded.profile.prompt(), "");
+        assert_eq!(old_loaded.profile.persona(), "");
+        assert!(old_loaded.profile.policy().is_empty());
         let bad = text.replace("\"offline_only\":true", "\"offline_only\":\"true\"");
         assert!(check_imported_profile(bad.as_bytes(), &other, &[]).is_err());
+    }
+
+    #[test]
+    fn bundle_prompt_persona_and_policy_round_trip() {
+        let local = owner_id_from_bytes(&owner());
+        let other = [9u8; 16];
+        let mut policy = std::collections::BTreeMap::new();
+        policy.insert("search".to_string(), crate::safety::Rule::Deny);
+        let profile = Profile::new("home", &local, "Home", vec!["search".to_string()])
+            .expect("profile")
+            .with_prompt("Ask first.")
+            .with_persona("Careful.")
+            .with_policy(policy);
+        let bytes = export_profile(&profile, &[], &[], &[]).expect("export");
+        let mut audit = Rec(Vec::new());
+        let loaded = import_profile(&bytes, &other, &[], &mut audit).expect("import");
+        assert_eq!(loaded.profile.prompt(), "Ask first.");
+        assert_eq!(loaded.profile.persona(), "Careful.");
+        assert_eq!(
+            loaded.profile.policy().get("search"),
+            Some(&crate::safety::Rule::Deny)
+        );
     }
 }

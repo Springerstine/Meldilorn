@@ -79,6 +79,25 @@ pub(crate) fn write_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Replace an existing private file. A missing file is created.
+pub(crate) fn replace_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if !path.exists() {
+        return write_new_private(path, bytes);
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(nofollow_flag());
+    }
+    let mut file = options.open(path)?;
+    check_file(&file)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(())
+}
+
 fn check_dir(path: &Path) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.read(true);

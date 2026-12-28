@@ -104,6 +104,30 @@ mod tests {
                 offline_only: true,
             })
         }
+
+        fn tool_catalog(&self) -> Vec<meldi_core::ToolCatalogRow> {
+            Vec::new()
+        }
+
+        fn policy_rules(&self) -> Vec<meldi_core::PolicyRow> {
+            Vec::new()
+        }
+
+        fn persona_view(&self) -> meldi_core::PersonaView {
+            meldi_core::PersonaView {
+                prompt: String::new(),
+                persona: String::new(),
+            }
+        }
+
+        fn model_picker(&self) -> meldi_core::ModelPickerView {
+            meldi_core::ModelPickerView {
+                kind: String::new(),
+                name: String::new(),
+                loop_depth: None,
+                endpoint_url: String::new(),
+            }
+        }
     }
 
     #[test]

@@ -27,8 +27,10 @@ mod hold;
 mod host_file;
 mod memory;
 mod model;
+mod model_picker;
 mod offline;
 mod owner_fs;
+mod persona;
 mod port;
 mod profile;
 mod safety;
@@ -37,6 +39,7 @@ mod stage;
 mod stage_fs;
 #[cfg(feature = "testkit")]
 pub mod testkit;
+mod tool_catalog;
 mod trust;
 mod ui;
 mod workflow;
@@ -93,7 +96,10 @@ pub use trust::{
     ParsedEnvelope, ParsedKeyset, TrustDeny, TrustKey, TrustKind, TrustSigner, TrustVerifier,
     DIGEST_LEN, ENVELOPE_LEN, KEY_ID_LEN,
 };
-pub use ui::{ProfileEditor, ProfileSummary, UiPort};
+pub use ui::{
+    catalog_rows_for, ModelPickerView, PersonaView, PolicyRow, ProfileEditor, ProfileSummary,
+    ToolCatalogRow, UiPort,
+};
 pub use workflow::{
     visible_diff, DiffRow, VisibleDiff, WorkflowDeny, WorkflowGate, WorkflowGraph, WorkflowNode,
 };

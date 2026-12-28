@@ -4,6 +4,9 @@
 
 #[cfg(any(test, feature = "shell"))]
 mod demo;
+mod model_cmd;
+mod persona_cmd;
+mod tools_cmd;
 
 #[cfg_attr(feature = "shell", tauri::command)]
 fn app_version() -> String {

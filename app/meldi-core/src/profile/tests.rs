@@ -725,7 +725,7 @@ fn codec_round_trips_a_profile() {
     assert!(back.model().is_none());
     assert_eq!(
         bytes,
-        br#"{"schema_version":0,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["planner"]},"offline_only":false}"#
+        br#"{"schema_version":0,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["planner"]},"offline_only":false,"prompt":"","persona":"","policy":{}}"#
     );
     assert_eq!(codec.encode_lock(), b"{}");
     let reordered = br#"{"name":"work","modules":{"tools":["planner"]},"owner_id":"owner","profile_id":"p","schema_version":0}"#;
@@ -1220,4 +1220,72 @@ fn rollback_stops_when_the_current_flag_cannot_be_read() {
     let err = err_only(scratch.store.rollback("p", 1, None), "rollback");
     assert_eq!(err, StoreError::Codec);
     assert_eq!(scratch.store.history("p").expect("history").len(), 2);
+}
+
+#[test]
+fn missing_prompt_persona_and_policy_load_as_empty() {
+    let codec = StrictJson;
+    let old = br#"{"schema_version":0,"profile_id":"p","owner_id":"o","name":"n","modules":{"tools":[]}}"#;
+    let loaded = codec.decode_profile(old).expect("old");
+    assert_eq!(loaded.prompt(), "");
+    assert_eq!(loaded.persona(), "");
+    assert!(loaded.policy().is_empty());
+    assert_eq!(loaded.loop_rule("read_note"), crate::safety::Rule::Deny);
+}
+
+#[test]
+fn prompt_persona_and_policy_round_trip_and_reject_a_bad_rule() {
+    let codec = StrictJson;
+    let mut policy = std::collections::BTreeMap::new();
+    policy.insert("read_note".to_string(), crate::safety::Rule::Allow);
+    let profile = sample("p", &["read_note"])
+        .with_prompt("Ask first.")
+        .with_persona("Careful.")
+        .with_policy(policy);
+    let bytes = codec.encode_profile(&profile).expect("encode");
+    let loaded = codec.decode_profile(&bytes).expect("round");
+    assert_eq!(loaded.prompt(), "Ask first.");
+    assert_eq!(loaded.persona(), "Careful.");
+    assert_eq!(
+        loaded.policy().get("read_note"),
+        Some(&crate::safety::Rule::Allow)
+    );
+    assert_eq!(loaded.loop_rule("read_note"), crate::safety::Rule::Allow);
+    assert_eq!(loaded.loop_rule("list_notes"), crate::safety::Rule::Deny);
+    let bad = br#"{"schema_version":0,"profile_id":"p","owner_id":"o","name":"n","modules":{"tools":[]},"policy":{"read_note":"yes"}}"#;
+    assert!(codec.decode_profile(bad).is_err());
+}
+
+#[test]
+fn a_declared_tool_without_a_stored_rule_stays_ask() {
+    let profile = sample("p", &["read_note"]);
+    assert_eq!(profile.loop_rule("read_note"), crate::safety::Rule::Ask);
+    assert_eq!(profile.loop_rule("fetch_page"), crate::safety::Rule::Deny);
+}
+
+#[test]
+fn copy_and_save_keep_prompt_persona_and_policy() {
+    let mut scratch = Scratch::new();
+    let mut policy = std::collections::BTreeMap::new();
+    policy.insert("read_note".to_string(), crate::safety::Rule::Ask);
+    let profile = sample("p", &["read_note"])
+        .with_prompt("Ask first.")
+        .with_persona("Careful.")
+        .with_policy(policy);
+    scratch.store.save(&profile, None, None).expect("save");
+    let loaded = scratch.store.profile_at("p", 1).expect("load");
+    assert_eq!(loaded.prompt(), "Ask first.");
+    assert_eq!(loaded.persona(), "Careful.");
+    assert_eq!(
+        loaded.policy().get("read_note"),
+        Some(&crate::safety::Rule::Ask)
+    );
+    scratch.store.copy("p", "q").expect("copy");
+    let copied = scratch.store.profile_at("q", 1).expect("copy load");
+    assert_eq!(copied.prompt(), "Ask first.");
+    assert_eq!(copied.persona(), "Careful.");
+    assert_eq!(
+        copied.policy().get("read_note"),
+        Some(&crate::safety::Rule::Ask)
+    );
 }

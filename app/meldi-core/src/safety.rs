@@ -24,6 +24,27 @@ pub enum Rule {
     Deny,
 }
 
+impl Rule {
+    /// The profile file stores these three names.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Ask => "ask",
+            Self::Deny => "deny",
+        }
+    }
+
+    /// Accept only `allow`, `ask`, or `deny`.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "allow" => Some(Self::Allow),
+            "ask" => Some(Self::Ask),
+            "deny" => Some(Self::Deny),
+            _ => None,
+        }
+    }
+}
+
 /// A secret name. This type holds names only. It does not hold a secret value.
 /// The pattern is `[A-Za-z0-9_.-]{1,64}`.
 #[derive(Clone, PartialEq, Eq)]
