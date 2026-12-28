@@ -2,7 +2,8 @@
 
 //! Hosted model client port.
 //! This module does not open a socket.
-//! Wave 2-B fills the client, the fail-closed TLS check, and the offline gate.
+//! Wave 2-B fills the fail-closed TLS check and the offline gate.
+//! The adapter in `meldi-local` opens the hosted socket.
 //! The later merge re-exports these items from `lib.rs`.
 
 use crate::hosted_profile::HostedKind;
@@ -96,7 +97,17 @@ pub fn require_hosted_tls(tls13: bool, group: Option<&str>) -> Result<(), Hosted
     }
 }
 
-/// Wave 0 stub client. Wave 2-B fills `meldi-local`.
+/// Run the offline gate, then the TLS gate. A hosted call uses this order.
+pub fn ready_hosted_call(
+    offline_only: bool,
+    tls13: bool,
+    group: Option<&str>,
+) -> Result<(), HostedClientError> {
+    allow_hosted_call(offline_only)?;
+    require_hosted_tls(tls13, group)
+}
+
+/// Core stub. The filled client lives in `meldi-local`.
 pub struct StubHostedClient;
 
 impl HostedModelPort for StubHostedClient {
@@ -108,8 +119,8 @@ impl HostedModelPort for StubHostedClient {
 #[cfg(test)]
 mod tests {
     use super::{
-        allow_hosted_call, require_hosted_tls, HostedAnswer, HostedClientError, HostedModelPort,
-        HostedTarget, StubHostedClient, REQUIRED_KX_GROUP,
+        allow_hosted_call, ready_hosted_call, require_hosted_tls, HostedAnswer, HostedClientError,
+        HostedModelPort, HostedTarget, StubHostedClient, REQUIRED_KX_GROUP,
     };
     use crate::hosted_profile::HostedKind;
 
@@ -137,6 +148,18 @@ mod tests {
     }
 
     #[test]
+    fn offline_only_runs_before_the_tls_check() {
+        assert_eq!(
+            ready_hosted_call(true, false, Some("X25519")),
+            Err(HostedClientError::OfflineOnly)
+        );
+        assert_eq!(
+            ready_hosted_call(false, true, Some(REQUIRED_KX_GROUP)),
+            Ok(())
+        );
+    }
+
+    #[test]
     fn debug_redacts_the_prompt_and_the_model() {
         let target = HostedTarget {
             kind: HostedKind::OpenAi,
@@ -153,6 +176,9 @@ mod tests {
         };
         let shown = format!("{answer:?}");
         assert!(!shown.contains("hidden-answer-xyz"));
+        let err = HostedClientError::ClassicalFallback.to_string();
+        assert!(!err.contains("hidden-model-xyz"));
+        assert!(err.contains("X25519MLKEM768"));
     }
 
     #[test]
@@ -167,5 +193,12 @@ mod tests {
             StubHostedClient.complete(&target),
             Err(HostedClientError::Stub)
         );
+    }
+
+    #[test]
+    fn hosted_kinds_stay_openai_and_anthropic() {
+        assert_eq!(HostedKind::OpenAi.as_str(), "openai");
+        assert_eq!(HostedKind::Anthropic.as_str(), "anthropic");
+        assert!(HostedKind::parse("bedrock").is_none());
     }
 }
