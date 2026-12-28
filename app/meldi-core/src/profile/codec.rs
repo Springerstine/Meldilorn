@@ -3,8 +3,11 @@
 //! Strict JSON codec for profile files.
 //! RFC 8259 allows one syntax. This codec rejects duplicate keys.
 
+use std::collections::BTreeMap;
+
 use super::Profile;
 use crate::model::{LocalKind, LoopDepth, ModelRef};
+use crate::safety::Rule;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CodecError {
@@ -92,7 +95,24 @@ fn profile_value(profile: &Profile) -> JsonValue {
             "offline_only".to_string(),
             JsonValue::Bool(profile.offline_only()),
         ),
+        (
+            "prompt".to_string(),
+            JsonValue::String(profile.prompt().to_string()),
+        ),
+        (
+            "persona".to_string(),
+            JsonValue::String(profile.persona().to_string()),
+        ),
+        ("policy".to_string(), policy_value(profile.policy())),
     ])
+}
+
+fn policy_value(policy: &BTreeMap<String, Rule>) -> JsonValue {
+    let fields = policy
+        .iter()
+        .map(|(tool, rule)| (tool.clone(), JsonValue::String(rule.as_str().to_string())))
+        .collect();
+    JsonValue::Object(fields)
 }
 
 pub(crate) fn model_value(model: &ModelRef) -> JsonValue {
@@ -112,7 +132,7 @@ pub(crate) fn model_value(model: &ModelRef) -> JsonValue {
 
 fn profile_from_value(value: &JsonValue) -> Result<Profile, CodecError> {
     let fields = value.object()?;
-    let offline_only = read_offline_only(fields)?;
+    let extra = read_optional_fields(fields)?;
     if field(fields, "schema_version")?.canonical_u64()? != 0 {
         return Err(CodecError::Rejected);
     }
@@ -126,26 +146,111 @@ fn profile_from_value(value: &JsonValue) -> Result<Profile, CodecError> {
     for tool in tools_value {
         tools.push(tool.string()?.to_string());
     }
-    Profile::from_parts(id, owner_id, name, tools, model, offline_only)
+    if !crate::persona::text_ok(&extra.prompt) || !crate::persona::text_ok(&extra.persona) {
+        return Err(CodecError::Rejected);
+    }
+    let policy = strip_undeclared_allow(&tools, extra.policy);
+    Profile::from_parts(id, owner_id, name, tools, model, extra.offline_only)
+        .map(|profile| {
+            profile
+                .with_prompt(&extra.prompt)
+                .with_persona(&extra.persona)
+                .with_policy(policy)
+        })
         .map_err(|_| CodecError::Rejected)
 }
 
-/// A missing field is false. A present field must be a JSON boolean.
-fn read_offline_only(fields: &[(String, JsonValue)]) -> Result<bool, CodecError> {
-    let base = [
+fn strip_undeclared_allow(
+    tools: &[String],
+    mut policy: BTreeMap<String, Rule>,
+) -> BTreeMap<String, Rule> {
+    policy.retain(|tool, rule| *rule != Rule::Allow || tools.iter().any(|name| name == tool));
+    policy
+}
+
+struct OptionalFields {
+    offline_only: bool,
+    prompt: String,
+    persona: String,
+    policy: BTreeMap<String, Rule>,
+}
+
+/// Missing optional fields use the safe defaults.
+/// `offline_only` is false. `prompt` and `persona` are empty. `policy` has no stored rules.
+fn read_optional_fields(fields: &[(String, JsonValue)]) -> Result<OptionalFields, CodecError> {
+    let required = [
         "schema_version",
         "profile_id",
         "owner_id",
         "name",
         "modules",
     ];
-    if exact_keys(fields, &base).is_ok() {
-        return Ok(false);
+    let optional = ["offline_only", "prompt", "persona", "policy"];
+    keys_are_allowed(fields, &required, &optional)?;
+    let offline_only = match optional_field(fields, "offline_only") {
+        Some(value) => value.boolean()?,
+        None => false,
+    };
+    let prompt = match optional_field(fields, "prompt") {
+        Some(value) => value.string()?.to_string(),
+        None => String::new(),
+    };
+    let persona = match optional_field(fields, "persona") {
+        Some(value) => value.string()?.to_string(),
+        None => String::new(),
+    };
+    let policy = match optional_field(fields, "policy") {
+        Some(value) => read_policy(value)?,
+        None => BTreeMap::new(),
+    };
+    Ok(OptionalFields {
+        offline_only,
+        prompt,
+        persona,
+        policy,
+    })
+}
+
+fn read_policy(value: &JsonValue) -> Result<BTreeMap<String, Rule>, CodecError> {
+    let fields = value.object()?;
+    let mut policy = BTreeMap::new();
+    for (tool, rule_value) in fields {
+        if tool.is_empty() {
+            return Err(CodecError::Rejected);
+        }
+        let rule = Rule::parse(rule_value.string()?).ok_or(CodecError::Rejected)?;
+        if policy.insert(tool.clone(), rule).is_some() {
+            return Err(CodecError::Rejected);
+        }
     }
-    let mut with_flag = base.to_vec();
-    with_flag.push("offline_only");
-    exact_keys(fields, &with_flag)?;
-    field(fields, "offline_only")?.boolean()
+    Ok(policy)
+}
+
+fn optional_field<'a>(fields: &'a [(String, JsonValue)], key: &str) -> Option<&'a JsonValue> {
+    fields
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value)
+}
+
+pub(crate) fn keys_are_allowed(
+    fields: &[(String, JsonValue)],
+    required: &[&str],
+    optional: &[&str],
+) -> Result<(), CodecError> {
+    for key in required {
+        if fields.iter().all(|(name, _)| name != key) {
+            return Err(CodecError::Rejected);
+        }
+    }
+    for (name, _) in fields {
+        let known =
+            required.iter().any(|key| key == name) || optional.iter().any(|key| key == name);
+        if !known {
+            return Err(CodecError::Rejected);
+        }
+    }
+    Ok(())
 }
 
 fn read_model(modules: &[(String, JsonValue)]) -> Result<Option<ModelRef>, CodecError> {

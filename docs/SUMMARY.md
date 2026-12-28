@@ -34,6 +34,7 @@
 - [ADR-0020: Adapter crates for the model client and the file store](decisions/0020-adapter-crates.md)
 - [ADR-0021: Built-in trust verifier](decisions/0021-trust-verifier.md)
 - [ADR-0022: Looped transformer runtime](decisions/0022-looped-transformer-runtime.md)
+- [ADR-0023: Hosted model key store and client (ACCEPTED)](decisions/0023-hosted-model-key-store.md)
 
 # Design
 

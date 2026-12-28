@@ -12,12 +12,12 @@ use std::time::Duration;
 use meldi_core::{
     allow_model_call, allow_profile_run, check_imported_profile, check_pin, export_profile,
     owner_id_from_bytes, parse_scope_name, pin_module, read_profile_id_ok, resume_tool_loop,
-    run_tool_loop, saved_profile_id_ok, tool_is_local, url_is_loopback, AskDeclared, AuditPort,
-    AuditRow, ClientError, LocalKind, LocalTarget, LoopDepthAudit, LoopError, LoopResult,
-    MemoryMode, ModelRef, ModelRunNote, Outcome, PauseToken, Profile, ProfileStore, SafetyProfile,
-    SaveChoice, ShareChoice, ShareGate, ShareParts, StoreError, ToolDeny, ToolHost, WorkflowGraph,
-    DECIDE_LATER, END_WITH_NO_COPY, GIVE_A_COPY, LIST_NOTES_CAP, PAYLOAD_CAP, TOOL_OUTPUT_CAP,
-    TURN_SHARING_BACK_ON,
+    run_tool_loop, saved_profile_id_ok, tool_is_local, url_is_loopback, AuditPort, AuditRow,
+    ClientError, LocalKind, LocalTarget, LoopDepthAudit, LoopError, LoopResult, MemoryMode,
+    ModelRef, ModelRunNote, Outcome, PauseToken, PolicyPort, Profile, ProfileStore, Rule,
+    SafetyProfile, SaveChoice, ShareChoice, ShareGate, ShareParts, StoreError, ToolDeny, ToolHost,
+    WorkflowGraph, DECIDE_LATER, END_WITH_NO_COPY, GIVE_A_COPY, LIST_NOTES_CAP, PAYLOAD_CAP,
+    TOOL_OUTPUT_CAP, TURN_SHARING_BACK_ON,
 };
 #[cfg(test)]
 use meldi_local::health_is_pq;
@@ -177,7 +177,8 @@ pub fn export_saved_profile(owner_dir: &Path, id: &str) -> Result<String, String
         profile.model().cloned(),
     )
     .map_err(|_| "the profile was not exported".to_string())?
-    .with_offline_only(profile.offline_only());
+    .with_offline_only(profile.offline_only())
+    .with_saved_controls(&profile);
     let pins = store
         .pins(id)
         .map_err(|_| "the profile was not exported".to_string())?;
@@ -618,9 +619,22 @@ pub fn save_profile_choice(owner_dir: &Path, request: PageSave<'_>) -> Result<()
         return Err("the profile id is not allowed".to_string());
     }
     let choice = parse_save_choice(request.save_choice, request.copy_id)?;
-    let profile = Profile::new_with_model(request.id, OWNER_ID, request.name, tools, Some(model))
-        .map_err(|_| "the profile was not accepted")?
-        .with_offline_only(request.offline_only);
+    let mut profile =
+        Profile::new_with_model(request.id, OWNER_ID, request.name, tools, Some(model))
+            .map_err(|_| "the profile was not accepted")?
+            .with_offline_only(request.offline_only);
+    let store = ProfileStore::open(&owner_dir.join("profiles"))
+        .map_err(|_| "the profile store did not open".to_string())?;
+    match store.latest(request.id) {
+        Ok(latest) => {
+            let saved = store
+                .profile_at(request.id, latest.id())
+                .map_err(|_| "the profile was not read".to_string())?;
+            profile = profile.with_saved_controls(&saved);
+        }
+        Err(StoreError::UnknownProfile) => {}
+        Err(_) => return Err("the profile was not read".to_string()),
+    }
     let saved = profile.model().ok_or("the profile has no model")?;
     let row = AuditRow::profile_save(profile.owner_id(), profile.id(), saved.kind, &saved.name);
     append_audit(owner_dir, row)?;
@@ -1142,7 +1156,7 @@ fn run_loaded(
             graph: &mut graph,
             target,
         },
-        &AskDeclared,
+        &ProfilePolicy(&profile),
     ) {
         Ok(LoopResult::Answer { text, status }) => match Ok::<String, ()>(text) {
             Ok(text) => {
@@ -1188,6 +1202,8 @@ fn run_loaded(
                 token,
                 graph,
                 safety,
+                tools: profile.tools().to_vec(),
+                policy: profile.policy().clone(),
             });
             Ok(shown)
         }
@@ -1360,7 +1376,7 @@ fn resume_held(
             target,
         },
         &mut held.token,
-        &AskDeclared,
+        &ProfilePolicy(&profile),
     ) {
         Ok(LoopResult::Answer { text, status }) => {
             audit_model(
@@ -1416,6 +1432,16 @@ struct Pending {
     token: PauseToken,
     graph: WorkflowGraph,
     safety: SafetyProfile,
+    tools: Vec<String>,
+    policy: std::collections::BTreeMap<String, Rule>,
+}
+
+struct ProfilePolicy<'a>(&'a Profile);
+
+impl PolicyPort for ProfilePolicy<'_> {
+    fn rule(&self, action: &str) -> Option<Rule> {
+        Some(self.0.loop_rule(action))
+    }
 }
 
 fn pending() -> &'static Mutex<Option<Pending>> {
@@ -1423,7 +1449,7 @@ fn pending() -> &'static Mutex<Option<Pending>> {
     &PENDING
 }
 
-fn clear_pending_for(owner_dir: &Path, id: &str) {
+pub(crate) fn clear_pending_for(owner_dir: &Path, id: &str) {
     if let Ok(mut slot) = pending().lock() {
         if slot
             .as_ref()
@@ -1440,6 +1466,12 @@ fn held_matches_latest(held: &Pending, profile: &Profile) -> bool {
         return false;
     }
     if !profile.tools().iter().any(|name| name == tool) {
+        return false;
+    }
+    if profile.loop_rule(tool) == Rule::Deny {
+        return false;
+    }
+    if held.tools != profile.tools() || held.policy != *profile.policy() {
         return false;
     }
     let latest: std::collections::BTreeSet<&str> =
@@ -1948,6 +1980,37 @@ mod tests {
         save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("clear");
         let listed = list_profiles(&root).expect("list");
         assert!(listed.contains("\"loop_depth\":null"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_page_save_keeps_prompt_persona_and_policy() {
+        let root = scratch_dir("meldi-controls");
+        let mut perms = std::fs::metadata(&root).expect("meta").permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&root, perms).expect("mode");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "read_note").expect("first");
+        let store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        let latest = store.latest("home").expect("latest");
+        let loaded = store.profile_at("home", latest.id()).expect("load");
+        let mut policy = std::collections::BTreeMap::new();
+        policy.insert("read_note".to_string(), meldi_core::Rule::Ask);
+        let kept = loaded
+            .with_prompt("Ask first.")
+            .with_persona("Careful.")
+            .with_policy(policy);
+        let mut store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        store.save(&kept, None, None).expect("keep");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "read_note").expect("page");
+        let store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        let latest = store.latest("home").expect("latest");
+        let after = store.profile_at("home", latest.id()).expect("after");
+        assert_eq!(after.prompt(), "Ask first.");
+        assert_eq!(after.persona(), "Careful.");
+        assert_eq!(
+            after.policy().get("read_note"),
+            Some(&meldi_core::Rule::Ask)
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

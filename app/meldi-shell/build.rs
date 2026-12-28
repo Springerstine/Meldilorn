@@ -31,6 +31,14 @@ fn main() {
             "list_memory",
             "export_memory",
             "delete_memory",
+            "list_tool_catalog",
+            "list_policy_rules",
+            "save_tool_enabled",
+            "save_policy_rule",
+            "load_view",
+            "save_persona",
+            "read_model_picker",
+            "save_model_picker",
         ]);
         let attrs = tauri_build::Attributes::new().app_manifest(manifest);
         if let Err(error) = tauri_build::try_build(attrs) {

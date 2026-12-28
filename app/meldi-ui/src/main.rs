@@ -4,7 +4,10 @@
 
 mod advanced;
 mod loop_field;
+mod model_picker;
+mod persona_panel;
 mod screen;
+mod tools_panel;
 
 #[cfg(target_arch = "wasm32")]
 mod bind;
@@ -28,6 +31,18 @@ fn main() {
         let typed = loop_field::offline_view_for_name("", &[], None);
         let hand_cleared = loop_field::clear_hand_flag();
         let unsaved = loop_field::unsaved_readiness();
+        let tools = tools_panel::tools_panel(&PageProfiles);
+        let persona = persona_panel::persona_screen(&PageProfiles);
+        let picker = model_picker::picker_panel(&PageProfiles);
+        let _rule = tools_panel::parse_rule_choice("ask");
+        let _kind = model_picker::parse_local_kind("ollama");
+        let tools_line = tools_panel::tools_text(&tools.catalog);
+        let shown_rule = tools_panel::shown_rule(None, true);
+        let kinds = model_picker::local_kinds();
+        let picker_controls = model_picker::picker_controls();
+        let picker_depth = model_picker::parse_loop_field("");
+        let picker_depth_text = model_picker::depth_text(picker.values.loop_depth);
+        let save_command = persona_panel::SAVE_COMMAND;
         let graph = advanced::page_graph();
         let rows = advanced::large_diff_fixture();
         let advanced = advanced::advanced_screen(&graph, &rows, 0, 24);
@@ -73,6 +88,41 @@ fn main() {
             typed.1.len(),
             hand_cleared.is_none() as usize,
             unsaved.len(),
+            tools.catalog.len(),
+            tools.policy.len(),
+            tools.catalog_label.len() + tools.catalog_help.len(),
+            tools.policy_label.len() + tools.policy_help.len(),
+            tools
+                .catalog
+                .first()
+                .map(|row| {
+                    row.permission_text.len()
+                        + row.enable_label.len()
+                        + row.enable_help.len()
+                        + row.stays_on_this_computer as usize
+                })
+                .unwrap_or(0),
+            tools
+                .policy
+                .first()
+                .map(|row| row.rule_label.len() + row.rule_help.len() + row.stored_text.len())
+                .unwrap_or(0),
+            persona.label.len() + persona.help.len(),
+            persona.prompt.label.len() + persona.prompt.help.len(),
+            persona.persona.label.len() + persona.persona.help.len(),
+            persona.save_label.len() + persona.save_help.len(),
+            persona.values.prompt.len() + persona.values.persona.len(),
+            picker.label.len() + picker.help.len() + picker.controls.len() + picker.kinds.len(),
+            picker.controls[0].label.len() + picker.controls[0].help.len(),
+            picker.values.kind.len() + picker.values.name.len() + picker.values.endpoint_url.len(),
+            persona.save_command.len(),
+            tools_line.len(),
+            shown_rule.as_str().len(),
+            kinds.len(),
+            picker_controls.len(),
+            picker_depth.is_ok() as usize,
+            picker_depth_text.len(),
+            save_command.len(),
         );
         println!("meldi-ui: build this crate for wasm32-unknown-unknown.");
     }
@@ -95,6 +145,14 @@ fn App() -> impl leptos::prelude::IntoView {
     use wasm_bindgen_futures::spawn_local;
 
     let screen = screen::simple_screen(&PageProfiles);
+    let tools_view = tools_panel::tools_panel(&PageProfiles);
+    let persona_view = persona_panel::persona_screen(&PageProfiles);
+    let picker_view = model_picker::picker_panel(&PageProfiles);
+    let _tools_line = tools_panel::tools_text(&tools_view.catalog);
+    let _shown = tools_panel::shown_rule(None, true);
+    let _kinds = model_picker::local_kinds();
+    let _depth_text = model_picker::depth_text(picker_view.values.loop_depth);
+    let _save_command = persona_view.save_command;
     let graph = advanced::page_graph();
     let diff_rows = advanced::large_diff_fixture();
     let advanced = advanced::advanced_screen(&graph, &diff_rows, 0, 24);
@@ -152,6 +210,12 @@ fn App() -> impl leptos::prelude::IntoView {
     let (offline_only, set_offline_only) = signal(screen.values.offline_only);
     let (hand_flag, set_hand_flag) = signal(None::<bool>);
     let (readiness, set_readiness) = signal(loop_field::unsaved_readiness());
+    let (saved_prompt, set_saved_prompt) = signal(persona_view.values.prompt.clone());
+    let (saved_persona, set_saved_persona) = signal(persona_view.values.persona.clone());
+    let (catalog_rows, set_catalog_rows) = signal(tools_view.catalog.clone());
+    let (policy_rows, set_policy_rows) = signal(tools_view.policy.clone());
+    let (endpoint_url, set_endpoint_url) = signal(picker_view.values.endpoint_url.clone());
+    let (policy_choice, set_policy_choice) = signal(String::from("ask"));
     view! {
         <main>
             <button id="mode" on:click=move |_| set_advanced.update(|on| *on = !*on)>
@@ -199,7 +263,7 @@ fn App() -> impl leptos::prelude::IntoView {
                                 let id = row.id.clone();
                                 view! {
                                     <li>
-                                        <button type="button" on:click=move |_| start_starter(id.clone(), set_saved, set_profile_name, set_offline_only, set_readiness, set_run_error)>{row.name.clone()}</button>
+                                        <button type="button" on:click=move |_| start_starter(id.clone(), set_saved, set_profile_name, set_offline_only, set_readiness, set_run_error, set_catalog_rows, set_policy_rows, set_saved_prompt, set_saved_persona, set_model_kind, set_model_name, set_loop_depth, set_endpoint_url, set_tools)>{row.name.clone()}</button>
                                         <p>{row.help.clone()}</p>
                                     </li>
                                 }
@@ -234,6 +298,20 @@ fn App() -> impl leptos::prelude::IntoView {
                                             spawn_local(async move {
                                                 set_memory_mode_value.set(load_memory_mode(&load_id).await);
                                                 set_share_state.set(load_share_state(&load_id).await);
+                                                load_controls(
+                                                    &load_id,
+                                                    set_catalog_rows,
+                                                    set_policy_rows,
+                                                    set_saved_prompt,
+                                                    set_saved_persona,
+                                                    set_model_kind,
+                                                    set_model_name,
+                                                    set_loop_depth,
+                                                    set_endpoint_url,
+                                                    set_tools,
+                                                    set_run_error,
+                                                )
+                                                .await;
                                             });
                                         }>{label}</button>
                                     </li>
@@ -345,7 +423,20 @@ fn App() -> impl leptos::prelude::IntoView {
                                     let rows = load_saved().await;
                                     apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
                                     set_saved.set(rows);
-                                    set_run_error.set(String::new());
+                                    load_controls(
+                                        &id,
+                                        set_catalog_rows,
+                                        set_policy_rows,
+                                        set_saved_prompt,
+                                        set_saved_persona,
+                                        set_model_kind,
+                                        set_model_name,
+                                        set_loop_depth,
+                                        set_endpoint_url,
+                                        set_tools,
+                                        set_run_error,
+                                    )
+                                    .await;
                                 }
                                 Err(err) => {
                                     let raw = err.as_string().unwrap_or_default();
@@ -499,6 +590,20 @@ fn App() -> impl leptos::prelude::IntoView {
                                 let rows = load_saved().await;
                                 apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
                                 set_saved.set(rows);
+                                load_controls(
+                                    &id,
+                                    set_catalog_rows,
+                                    set_policy_rows,
+                                    set_saved_prompt,
+                                    set_saved_persona,
+                                    set_model_kind,
+                                    set_model_name,
+                                    set_loop_depth,
+                                    set_endpoint_url,
+                                    set_tools,
+                                    set_run_error,
+                                )
+                                .await;
                                 if value.as_bool() == Some(true) {
                                     set_run_error.set(String::from("Offline only stayed on."));
                                 } else {
@@ -545,7 +650,181 @@ fn App() -> impl leptos::prelude::IntoView {
                 }>"Copy"</button>
                 <h1>"Network needs"</h1>
                 <p id="offline-readiness">{move || readiness.get()}</p>
+                <section id="tools-panel">
+                    <h1>{tools_view.catalog_label}</h1>
+                    <p>{tools_view.catalog_help}</p>
+                    <ul id="tool-catalog">
+                        {move || {
+                            catalog_rows
+                                .get()
+                                .into_iter()
+                                .map(|row| {
+                                    let name = row.name.clone();
+                                    let enabled = row.enabled;
+                                    let next = if enabled { "false" } else { "true" };
+                                    view! {
+                                        <li>
+                                            <p>{row.name.clone()}</p>
+                                            <p>{row.permission_text.clone()}</p>
+                                            <p>{row.enable_help}</p>
+                                            <button type="button" on:click=move |_| {
+                                                let id = profile_name.get();
+                                                let tool = name.clone();
+                                                spawn_local(async move {
+                                                    match bind::save_tool_enabled(&id, &tool, next).await {
+                                                        Ok(_) => {
+                                                            load_controls(
+                                                                &id,
+                                                                set_catalog_rows,
+                                                                set_policy_rows,
+                                                                set_saved_prompt,
+                                                                set_saved_persona,
+                                                                set_model_kind,
+                                                                set_model_name,
+                                                                set_loop_depth,
+                                                                set_endpoint_url,
+                                                                set_tools,
+                                                                set_run_error,
+                                                            )
+                                                            .await;
+                                                            set_run_error.set(String::new());
+                                                        }
+                                                        Err(_) => set_run_error.set(String::from("The tool was not saved.")),
+                                                    }
+                                                });
+                                            }>{if enabled { "Disable" } else { row.enable_label }}</button>
+                                        </li>
+                                    }
+                                })
+                                .collect_view()
+                        }}
+                    </ul>
+                    <h1>{tools_view.policy_label}</h1>
+                    <p>{tools_view.policy_help}</p>
+                    <label for="policy-rule">"Rule"</label>
+                    <select id="policy-rule" on:change=move |ev| set_policy_choice.set(event_target_value(&ev))>
+                        <option value="allow">"allow"</option>
+                        <option value="ask">"ask"</option>
+                        <option value="deny">"deny"</option>
+                    </select>
+                    <ul id="policy-rules">
+                        {move || {
+                            policy_rows
+                                .get()
+                                .into_iter()
+                                .map(|row| {
+                                    let tool = row.tool.clone();
+                                    view! {
+                                        <li>
+                                            <p>{row.tool.clone()}</p>
+                                            <p>{row.rule_help}</p>
+                                            <p>{if row.stored_text.is_empty() { String::from("No stored rule.") } else { row.stored_text.clone() }}</p>
+                                            <button type="button" on:click=move |_| {
+                                                let id = profile_name.get();
+                                                let name = tool.clone();
+                                                let rule = policy_choice.get();
+                                                spawn_local(async move {
+                                                    if tools_panel::parse_rule_choice(&rule).is_err() {
+                                                        set_run_error.set(String::from("The policy rule is not allowed."));
+                                                        return;
+                                                    }
+                                                    match bind::save_policy_rule(&id, &name, &rule).await {
+                                                        Ok(_) => {
+                                                            load_controls(
+                                                                &id,
+                                                                set_catalog_rows,
+                                                                set_policy_rows,
+                                                                set_saved_prompt,
+                                                                set_saved_persona,
+                                                                set_model_kind,
+                                                                set_model_name,
+                                                                set_loop_depth,
+                                                                set_endpoint_url,
+                                                                set_tools,
+                                                                set_run_error,
+                                                            )
+                                                            .await;
+                                                            set_run_error.set(String::new());
+                                                        }
+                                                        Err(_) => set_run_error.set(String::from("The policy rule was not saved.")),
+                                                    }
+                                                });
+                                            }>"Save rule"</button>
+                                        </li>
+                                    }
+                                })
+                                .collect_view()
+                        }}
+                    </ul>
+                </section>
+                <section id="persona-panel">
+                    <h1>{persona_view.label}</h1>
+                    <p>{persona_view.help}</p>
+                    <label for="saved-prompt">{persona_view.prompt.label}</label>
+                    <p>{persona_view.prompt.help}</p>
+                    <input id="saved-prompt" type="text" prop:value=move || saved_prompt.get() on:input=move |ev| set_saved_prompt.set(event_target_value(&ev))/>
+                    <label for="saved-persona">{persona_view.persona.label}</label>
+                    <p>{persona_view.persona.help}</p>
+                    <input id="saved-persona" type="text" prop:value=move || saved_persona.get() on:input=move |ev| set_saved_persona.set(event_target_value(&ev))/>
+                    <p>{persona_view.save_help}</p>
+                    <button id="save-persona" on:click=move |_| {
+                        let id = profile_name.get();
+                        let prompt_text = saved_prompt.get();
+                        let persona_text = saved_persona.get();
+                        spawn_local(async move {
+                            match bind::save_persona(&id, &prompt_text, &persona_text).await {
+                                Ok(_) => set_run_error.set(String::new()),
+                                Err(_) => set_run_error.set(String::from("The prompt and persona were not saved.")),
+                            }
+                        });
+                    }>{persona_view.save_label}</button>
+                </section>
+                <section id="model-picker">
+                    <h1>{picker_view.label}</h1>
+                    <p>{picker_view.help}</p>
+                    <label for="picker-kind">{picker_view.controls[0].label}</label>
+                    <p>{picker_view.controls[0].help}</p>
+                    <select id="picker-kind" on:change=move |ev| set_model_kind.set(event_target_value(&ev))>
+                        {picker_view.kinds.iter().copied().map(|kind| view! { <option value=kind>{kind}</option> }).collect_view()}
+                    </select>
+                    <label for="picker-name">{picker_view.controls[1].label}</label>
+                    <p>{picker_view.controls[1].help}</p>
+                    <input id="picker-name" type="text" prop:value=move || model_name.get() on:input=move |ev| set_model_name.set(event_target_value(&ev))/>
+                    <label for="picker-depth">{picker_view.controls[2].label}</label>
+                    <p>{picker_view.controls[2].help}</p>
+                    <input id="picker-depth" type="text" prop:value=move || loop_depth.get() on:input=move |ev| set_loop_depth.set(event_target_value(&ev))/>
+                    <label for="picker-endpoint">{picker_view.controls[3].label}</label>
+                    <p>{picker_view.controls[3].help}</p>
+                    <input id="picker-endpoint" type="text" prop:value=move || endpoint_url.get() on:input=move |ev| set_endpoint_url.set(event_target_value(&ev))/>
+                    <button id="save-model-picker" on:click=move |_| {
+                        let id = profile_name.get();
+                        let kind = model_kind.get();
+                        let name = model_name.get();
+                        let depth = loop_depth.get();
+                        let endpoint = endpoint_url.get();
+                        spawn_local(async move {
+                            if model_picker::parse_local_kind(&kind).is_err() {
+                                set_run_error.set(String::from("The model kind is not known."));
+                                return;
+                            }
+                            if model_picker::parse_loop_field(&depth).is_err() {
+                                set_run_error.set(String::from("The loop depth is not allowed."));
+                                return;
+                            }
+                            match bind::save_model_picker(&id, &kind, &name, &depth, &endpoint).await {
+                                Ok(_) => {
+                                    let rows = load_saved().await;
+                                    apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
+                                    set_saved.set(rows);
+                                    set_run_error.set(String::new());
+                                }
+                                Err(_) => set_run_error.set(String::from("The model was not saved.")),
+                            }
+                        });
+                    }>"Save model"</button>
+                </section>
                 <label for="prompt">"Prompt"</label>
+                <p>"This is the prompt for this run. It is not the saved profile prompt."</p>
                 <input id="prompt" type="text" on:input=move |ev| set_prompt.set(event_target_value(&ev))/>
                 <button id="run-profile" on:click=move |_| {
                     let id = profile_name.get();
@@ -773,6 +1052,7 @@ fn App() -> impl leptos::prelude::IntoView {
 }
 
 #[cfg(target_arch = "wasm32")]
+#[allow(clippy::too_many_arguments)]
 fn start_starter(
     template_id: String,
     set_saved: leptos::prelude::WriteSignal<Vec<loop_field::ListedProfile>>,
@@ -780,6 +1060,15 @@ fn start_starter(
     set_offline_only: leptos::prelude::WriteSignal<bool>,
     set_readiness: leptos::prelude::WriteSignal<String>,
     set_run_error: leptos::prelude::WriteSignal<String>,
+    set_catalog_rows: leptos::prelude::WriteSignal<Vec<tools_panel::CatalogControl>>,
+    set_policy_rows: leptos::prelude::WriteSignal<Vec<tools_panel::PolicyControl>>,
+    set_saved_prompt: leptos::prelude::WriteSignal<String>,
+    set_saved_persona: leptos::prelude::WriteSignal<String>,
+    set_model_kind: leptos::prelude::WriteSignal<String>,
+    set_model_name: leptos::prelude::WriteSignal<String>,
+    set_loop_depth: leptos::prelude::WriteSignal<String>,
+    set_endpoint_url: leptos::prelude::WriteSignal<String>,
+    set_tools: leptos::prelude::WriteSignal<String>,
 ) {
     use leptos::prelude::*;
     wasm_bindgen_futures::spawn_local(async move {
@@ -789,6 +1078,20 @@ fn start_starter(
                 let rows = load_saved().await;
                 apply_saved_offline(&template_id, &rows, set_offline_only, set_readiness);
                 set_saved.set(rows);
+                load_controls(
+                    &template_id,
+                    set_catalog_rows,
+                    set_policy_rows,
+                    set_saved_prompt,
+                    set_saved_persona,
+                    set_model_kind,
+                    set_model_name,
+                    set_loop_depth,
+                    set_endpoint_url,
+                    set_tools,
+                    set_run_error,
+                )
+                .await;
                 set_run_error.set(String::from("Add a model and save."));
             }
             Err(err) => {
@@ -905,6 +1208,346 @@ async fn load_memory_mode(id: &str) -> String {
 }
 
 #[cfg(target_arch = "wasm32")]
+#[allow(clippy::too_many_arguments)]
+async fn load_controls(
+    id: &str,
+    set_catalog_rows: leptos::prelude::WriteSignal<Vec<tools_panel::CatalogControl>>,
+    set_policy_rows: leptos::prelude::WriteSignal<Vec<tools_panel::PolicyControl>>,
+    set_saved_prompt: leptos::prelude::WriteSignal<String>,
+    set_saved_persona: leptos::prelude::WriteSignal<String>,
+    set_model_kind: leptos::prelude::WriteSignal<String>,
+    set_model_name: leptos::prelude::WriteSignal<String>,
+    set_loop_depth: leptos::prelude::WriteSignal<String>,
+    set_endpoint_url: leptos::prelude::WriteSignal<String>,
+    set_tools: leptos::prelude::WriteSignal<String>,
+    set_run_error: leptos::prelude::WriteSignal<String>,
+) {
+    use leptos::prelude::Set;
+    let mut failed = false;
+    match bind::list_tool_catalog(id).await {
+        Ok(value) => {
+            if let Some(text) = value.as_string() {
+                let rows = catalog_from_json(&text);
+                set_tools.set(tools_panel::tools_text(&rows));
+                set_catalog_rows.set(rows);
+            } else {
+                failed = true;
+            }
+        }
+        Err(_) => failed = true,
+    }
+    match bind::list_policy_rules(id).await {
+        Ok(value) => {
+            if let Some(text) = value.as_string() {
+                set_policy_rows.set(policy_from_json(&text));
+            } else {
+                failed = true;
+            }
+        }
+        Err(_) => failed = true,
+    }
+    match bind::load_view(id).await {
+        Ok(value) => {
+            if let Some(text) = value.as_string() {
+                let (prompt, persona) = persona_from_json(&text);
+                set_saved_prompt.set(prompt);
+                set_saved_persona.set(persona);
+            } else {
+                failed = true;
+            }
+        }
+        Err(_) => failed = true,
+    }
+    match bind::read_model_picker(id).await {
+        Ok(value) => {
+            if let Some(text) = value.as_string() {
+                let (kind, name, depth, endpoint) = picker_from_json(&text);
+                if !kind.is_empty() {
+                    set_model_kind.set(kind);
+                }
+                set_model_name.set(name);
+                set_loop_depth.set(depth);
+                set_endpoint_url.set(endpoint);
+            } else {
+                failed = true;
+            }
+        }
+        Err(_) => failed = true,
+    }
+    if failed {
+        set_catalog_rows.set(Vec::new());
+        set_policy_rows.set(Vec::new());
+        set_saved_prompt.set(String::new());
+        set_saved_persona.set(String::new());
+        set_tools.set(String::new());
+        set_run_error.set(String::from("The profile controls were not read."));
+    } else {
+        set_run_error.set(String::new());
+    }
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn catalog_from_json(text: &str) -> Vec<tools_panel::CatalogControl> {
+    json_objects(text)
+        .into_iter()
+        .filter_map(|object| {
+            let name = json_string(&object, "name")?;
+            let enabled = json_bool(&object, "enabled").unwrap_or(false);
+            let permission = json_string(&object, "permission_text")
+                .unwrap_or_else(|| tools_panel::STAYS_ON_THIS_COMPUTER.to_string());
+            Some(tools_panel::CatalogControl {
+                name,
+                enabled,
+                stays_on_this_computer: json_bool(&object, "stays_on_this_computer")
+                    .unwrap_or(false),
+                permission_text: permission,
+                enable_label: "Enable",
+                enable_help: "This adds the tool to the profile. Read the permission first.",
+            })
+        })
+        .collect()
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn policy_from_json(text: &str) -> Vec<tools_panel::PolicyControl> {
+    json_objects(text)
+        .into_iter()
+        .filter_map(|object| {
+            let tool = json_string(&object, "tool")?;
+            let stored = json_string(&object, "rule");
+            let stored_rule = stored.as_deref().and_then(meldi_core::Rule::parse);
+            Some(tools_panel::PolicyControl {
+                tool,
+                stored_rule,
+                stored_text: stored.unwrap_or_default(),
+                rule_label: "Rule",
+                rule_help: "Choose allow, ask, or deny. An empty stored rule is not allow.",
+            })
+        })
+        .collect()
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn persona_from_json(text: &str) -> (String, String) {
+    (
+        json_string(text, "prompt").unwrap_or_default(),
+        json_string(text, "persona").unwrap_or_default(),
+    )
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn picker_from_json(text: &str) -> (String, String, String, String) {
+    let depth = json_number(text, "loop_depth").unwrap_or_default();
+    (
+        json_string(text, "kind").unwrap_or_default(),
+        json_string(text, "name").unwrap_or_default(),
+        depth,
+        json_string(text, "endpoint_url").unwrap_or_default(),
+    )
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn json_objects(text: &str) -> Vec<String> {
+    let mut rows = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'{' {
+            if let Some(end) = skip_json_value(text, i) {
+                rows.push(text[i..end].to_string());
+                i = end;
+                continue;
+            }
+            break;
+        }
+        i += 1;
+    }
+    rows
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn json_string(text: &str, key: &str) -> Option<String> {
+    match object_field(text, key)? {
+        JsonField::String(value) => Some(value),
+        JsonField::Null | JsonField::Other => None,
+    }
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn json_bool(text: &str, key: &str) -> Option<bool> {
+    match object_field(text, key)? {
+        JsonField::Other if field_raw(text, key)? == "true" => Some(true),
+        JsonField::Other if field_raw(text, key)? == "false" => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn json_number(text: &str, key: &str) -> Option<String> {
+    let raw = field_raw(text, key)?;
+    if raw == "null" {
+        return None;
+    }
+    if raw.chars().all(|ch| ch.is_ascii_digit()) && !raw.is_empty() {
+        Some(raw)
+    } else {
+        None
+    }
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+enum JsonField {
+    String(String),
+    Null,
+    Other,
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn object_field(text: &str, key: &str) -> Option<JsonField> {
+    let raw = field_raw(text, key)?;
+    if raw == "null" {
+        return Some(JsonField::Null);
+    }
+    if raw.starts_with('"') {
+        return parse_json_string(&raw).map(|(value, _)| JsonField::String(value));
+    }
+    Some(JsonField::Other)
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn field_raw(text: &str, key: &str) -> Option<String> {
+    let trimmed = text.trim();
+    let inner = trimmed.strip_prefix('{')?.strip_suffix('}')?;
+    let mut rest = inner.trim();
+    while !rest.is_empty() {
+        let (found, after_key) = parse_json_string(rest)?;
+        rest = after_key.trim_start().strip_prefix(':')?.trim_start();
+        let end = skip_json_value(rest, 0)?;
+        if found == key {
+            return Some(rest[..end].trim().to_string());
+        }
+        rest = rest[end..].trim_start();
+        if let Some(next) = rest.strip_prefix(',') {
+            rest = next.trim_start();
+        } else if rest.is_empty() {
+            break;
+        } else {
+            return None;
+        }
+    }
+    None
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn skip_json_value(text: &str, start: usize) -> Option<usize> {
+    let rest = text.get(start..)?;
+    let first = rest.chars().next()?;
+    match first {
+        '"' => parse_json_string(rest).map(|(_, tail)| text.len() - tail.len()),
+        '{' | '[' => skip_json_nested(text, start),
+        _ => {
+            let end = rest
+                .find(|ch: char| ch == ',' || ch == '}' || ch == ']' || ch.is_whitespace())
+                .unwrap_or(rest.len());
+            Some(start + end)
+        }
+    }
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn skip_json_nested(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let open = bytes[start];
+    let close = if open == b'{' { b'}' } else { b']' };
+    let mut i = start + 1;
+    let mut depth = 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                let (_, tail) = parse_json_string(&text[i..])?;
+                i = text.len() - tail.len();
+            }
+            b if b == open => {
+                depth += 1;
+                i += 1;
+            }
+            b if b == close => {
+                depth -= 1;
+                i += 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn parse_json_string(text: &str) -> Option<(String, &str)> {
+    let rest = text.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = rest.char_indices();
+    while let Some((index, ch)) = chars.next() {
+        match ch {
+            '"' => return Some((out, &rest[index + 1..])),
+            '\\' => {
+                let (_, next) = chars.next()?;
+                match next {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    '/' => out.push('/'),
+                    'b' => out.push('\u{0008}'),
+                    'f' => out.push('\u{000c}'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    'u' => out.push(parse_json_unicode(&mut chars)?),
+                    _ => return None,
+                }
+            }
+            other if other.is_control() => return None,
+            other => out.push(other),
+        }
+    }
+    None
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn parse_json_unicode(chars: &mut std::str::CharIndices<'_>) -> Option<char> {
+    let unit = hex4(chars)?;
+    if (0xDC00..=0xDFFF).contains(&unit) {
+        return None;
+    }
+    if (0xD800..=0xDBFF).contains(&unit) {
+        let (_, slash) = chars.next()?;
+        let (_, u) = chars.next()?;
+        if slash != '\\' || u != 'u' {
+            return None;
+        }
+        let low = hex4(chars)?;
+        if !(0xDC00..=0xDFFF).contains(&low) {
+            return None;
+        }
+        let code = 0x10000 + (((u32::from(unit) - 0xD800) << 10) | (u32::from(low) - 0xDC00));
+        char::from_u32(code)
+    } else {
+        char::from_u32(u32::from(unit))
+    }
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn hex4(chars: &mut std::str::CharIndices<'_>) -> Option<u16> {
+    let mut value = 0u16;
+    for _ in 0..4 {
+        let (_, ch) = chars.next()?;
+        value = value.checked_mul(16)? + u16::try_from(ch.to_digit(16)?).ok()?;
+    }
+    Some(value)
+}
+
+#[cfg(target_arch = "wasm32")]
 async fn load_saved() -> Vec<loop_field::ListedProfile> {
     use bind::list_profiles;
     let Ok(value) = list_profiles().await else {
@@ -956,6 +1599,35 @@ impl meldi_core::UiPort for PageProfiles {
             offline_only: true,
         })
     }
+
+    fn tool_catalog(&self) -> Vec<meldi_core::ToolCatalogRow> {
+        meldi_core::catalog_rows_for(&fixture_profile())
+    }
+
+    fn policy_rules(&self) -> Vec<meldi_core::PolicyRow> {
+        meldi_core::policy_rows_for(&fixture_profile())
+    }
+
+    fn persona_view(&self) -> meldi_core::PersonaView {
+        meldi_core::persona_view_for(&fixture_profile())
+    }
+
+    fn model_picker(&self) -> meldi_core::ModelPickerView {
+        meldi_core::model_picker_view(&fixture_profile(), meldi_core::DEFAULT_OLLAMA_URL)
+    }
+}
+
+fn fixture_profile() -> meldi_core::Profile {
+    let model = meldi_core::ModelRef::new(meldi_core::LocalKind::Ollama, "local").expect("model");
+    meldi_core::Profile::new_with_model(
+        "home",
+        "local-owner",
+        "Home",
+        vec!["read_note".to_string(), "list_notes".to_string()],
+        Some(model),
+    )
+    .expect("fixture profile")
+    .with_offline_only(true)
 }
 
 #[cfg(test)]
@@ -989,6 +1661,7 @@ mod tests {
             "saveChoice",
             "copyId",
             "offlineOnly",
+            "endpointUrl",
             "mode",
             "receiverId",
             "scope",
@@ -1067,6 +1740,17 @@ mod tests {
         assert!(source.contains("list_memory"));
         assert!(source.contains("export_memory"));
         assert!(source.contains("delete_memory"));
+        assert!(source.contains("list_tool_catalog"));
+        assert!(source.contains("list_policy_rules"));
+        assert!(source.contains("save_tool_enabled"));
+        assert!(source.contains("save_policy_rule"));
+        assert!(source.contains("load_view"));
+        assert!(source.contains("save_persona"));
+        assert!(source.contains("read_model_picker"));
+        assert!(source.contains("save_model_picker"));
+        assert!(source.contains("\"endpointUrl\""));
+        assert!(!source.contains("\"endpoint_url\""));
+        assert!(!source.contains("\"loop_depth\""));
         assert!(source.contains("\"id\""));
         assert!(source.contains("\"mode\""));
         assert!(source.contains("\"receiverId\""));
@@ -1256,5 +1940,44 @@ mod tests {
         assert!(html.contains("src=\"./meldi-ui.js\""));
         assert!(!html.contains("meldi_ui.js"));
         assert!(!html.contains("type=\"module\""));
+    }
+
+    #[test]
+    fn json_decoder_keeps_prompt_text_from_spoofing_persona() {
+        let crafted = r#"{"prompt":"safe\u0022,\"persona\":\"spoofed","persona":"real"}"#;
+        let (prompt, persona) = crate::persona_from_json(crafted);
+        assert_eq!(prompt, "safe\",\"persona\":\"spoofed");
+        assert_eq!(persona, "real");
+        let escaped = r#"{"prompt":"a\b\f\u0041","persona":"b"}"#;
+        let (prompt, persona) = crate::persona_from_json(escaped);
+        assert_eq!(prompt, "a\u{0008}\u{000c}A");
+        assert_eq!(persona, "b");
+        let rows = crate::json_objects(
+            r#"[{"name":"read_note","permission_text":"has } brace","enabled":true}]"#,
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            crate::json_string(&rows[0], "name").as_deref(),
+            Some("read_note")
+        );
+        assert_eq!(crate::json_bool(&rows[0], "enabled"), Some(true));
+        let catalog = crate::catalog_from_json(
+            r#"[{"name":"read_note","enabled":true,"stays_on_this_computer":true,"permission_text":"This tool stays on this computer."}]"#,
+        );
+        assert_eq!(catalog.len(), 1);
+        assert!(catalog[0].enabled);
+        let policy =
+            crate::policy_from_json(r#"[{"tool":"read_note","rule":null,"effective":"ask"}]"#);
+        assert_eq!(policy.len(), 1);
+        assert_eq!(policy[0].tool, "read_note");
+        let picker = crate::picker_from_json(
+            r#"{"kind":"ollama","name":"llama3","loop_depth":null,"endpoint_url":"http://127.0.0.1:11434/"}"#,
+        );
+        assert_eq!(picker.0, "ollama");
+        assert_eq!(picker.2, "");
+        assert_eq!(
+            crate::json_number(r#"{"loop_depth":2}"#, "loop_depth").as_deref(),
+            Some("2")
+        );
     }
 }

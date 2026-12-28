@@ -9,10 +9,12 @@ mod sha384;
 mod store;
 mod templates;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Component, Path};
 
 use crate::model::{LoopDepth, ModelRef};
+use crate::safety::Rule;
 
 pub use bundle::{
     check_imported_profile, check_pin, export_profile, import_profile, pin_module, BundleError,
@@ -35,6 +37,9 @@ pub struct Profile {
     tools: Vec<String>,
     model: Option<ModelRef>,
     offline_only: bool,
+    prompt: String,
+    persona: String,
+    policy: BTreeMap<String, Rule>,
 }
 
 impl Profile {
@@ -87,6 +92,9 @@ impl Profile {
             tools,
             model,
             offline_only,
+            prompt: String::new(),
+            persona: String::new(),
+            policy: BTreeMap::new(),
         })
     }
 
@@ -118,6 +126,56 @@ impl Profile {
 
     pub fn offline_only(&self) -> bool {
         self.offline_only
+    }
+
+    pub fn prompt(&self) -> &str {
+        &self.prompt
+    }
+
+    pub fn persona(&self) -> &str {
+        &self.persona
+    }
+
+    pub fn policy(&self) -> &BTreeMap<String, Rule> {
+        &self.policy
+    }
+
+    /// Return the same profile with the prompt text set.
+    pub fn with_prompt(mut self, prompt: &str) -> Self {
+        self.prompt = prompt.to_string();
+        self
+    }
+
+    /// Return the same profile with the persona text set.
+    pub fn with_persona(mut self, persona: &str) -> Self {
+        self.persona = persona.to_string();
+        self
+    }
+
+    /// Return the same profile with the stored policy map set.
+    pub fn with_policy(mut self, policy: BTreeMap<String, Rule>) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    /// Copy prompt, persona, and policy from another profile.
+    pub fn with_saved_controls(self, from: &Profile) -> Self {
+        self.with_prompt(from.prompt())
+            .with_persona(from.persona())
+            .with_policy(from.policy().clone())
+    }
+
+    /// A tool that is not on the profile list is Deny.
+    /// Else a stored rule wins. Else a declared tool is Ask.
+    /// A missing rule never becomes Allow.
+    pub fn loop_rule(&self, tool: &str) -> Rule {
+        if !self.tools.iter().any(|name| name == tool) {
+            return Rule::Deny;
+        }
+        if let Some(rule) = self.policy.get(tool) {
+            return *rule;
+        }
+        Rule::Ask
     }
 }
 

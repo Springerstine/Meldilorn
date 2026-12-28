@@ -279,7 +279,8 @@ impl ProfileStore {
             profile.model().cloned(),
             profile.offline_only(),
         )
-        .map_err(|_| StoreError::BadId)?;
+        .map_err(|_| StoreError::BadId)?
+        .with_saved_controls(profile);
         let bytes = self
             .codec
             .encode_profile(&stored)

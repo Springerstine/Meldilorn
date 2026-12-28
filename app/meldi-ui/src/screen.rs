@@ -70,6 +70,20 @@ mod tests {
     use super::{simple_screen, Control};
     use meldi_core::{ProfileEditor, ProfileSummary, UiPort};
 
+    fn fixture_profile() -> meldi_core::Profile {
+        let model =
+            meldi_core::ModelRef::new(meldi_core::LocalKind::Ollama, "local").expect("model");
+        meldi_core::Profile::new_with_model(
+            "home",
+            "local-owner",
+            "Home",
+            vec!["read_note".to_string(), "list_notes".to_string()],
+            Some(model),
+        )
+        .expect("fixture profile")
+        .with_offline_only(true)
+    }
+
     struct Fixture;
 
     impl UiPort for Fixture {
@@ -103,6 +117,22 @@ mod tests {
                 memory_mode: "session".to_string(),
                 offline_only: true,
             })
+        }
+
+        fn tool_catalog(&self) -> Vec<meldi_core::ToolCatalogRow> {
+            meldi_core::catalog_rows_for(&fixture_profile())
+        }
+
+        fn policy_rules(&self) -> Vec<meldi_core::PolicyRow> {
+            meldi_core::policy_rows_for(&fixture_profile())
+        }
+
+        fn persona_view(&self) -> meldi_core::PersonaView {
+            meldi_core::persona_view_for(&fixture_profile())
+        }
+
+        fn model_picker(&self) -> meldi_core::ModelPickerView {
+            meldi_core::model_picker_view(&fixture_profile(), meldi_core::DEFAULT_OLLAMA_URL)
         }
     }
 
