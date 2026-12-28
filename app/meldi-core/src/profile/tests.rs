@@ -1119,3 +1119,19 @@ fn offline_only_survives_history_rollback_copy_and_save_choices() {
         .expect("copied")
         .offline_only());
 }
+
+#[test]
+fn rollback_to_a_false_version_restores_false() {
+    let mut scratch = Scratch::new();
+    let first = sample("p", &["planner"]).with_offline_only(false);
+    scratch.store.save(&first, None, None).expect("first");
+    let second = sample("p", &["planner"]).with_offline_only(true);
+    scratch.store.save(&second, None, None).expect("second");
+    assert!(scratch.store.profile_at("p", 2).expect("v2").offline_only());
+    scratch.store.rollback("p", 1, None).expect("rollback");
+    assert!(!scratch
+        .store
+        .profile_at("p", 3)
+        .expect("rolled")
+        .offline_only());
+}

@@ -23,18 +23,24 @@ WHEN a profile file has no `offline_only` field, THE SYSTEM SHALL load the profi
 - AND `offline_only` is false
 
 ### Requirement: Stored true is not dropped
-WHEN a stored profile has `offline_only` true, THE SYSTEM SHALL keep that value through version history, rollback, copy, export, import, Keep mine, Keep theirs, and Save as copy.
+WHEN a stored profile has `offline_only` true, THE SYSTEM SHALL keep that value through version history, copy, export, import, Keep mine, Keep theirs, and Save as copy. WHEN the owner rolls back to a version whose flag is true, THE SYSTEM SHALL restore true. WHEN the owner rolls back to a version whose flag is false or whose field is absent, THE SYSTEM SHALL restore false.
 
 #### Scenario: Round trip
-- WHEN a profile with `offline_only` true is saved, copied, exported, imported, and rolled back
+- WHEN a profile with `offline_only` true is saved, copied, exported, and imported
 - THEN each loaded profile still has `offline_only` true
 
-### Requirement: Core denies a network grant
-WHILE a profile is offline only, WHEN a module asks for a network grant, THE SYSTEM SHALL deny the grant AND SHALL write one Deny audit row.
+#### Scenario: Rollback restores the earlier flag
+- WHEN version 1 has `offline_only` false AND version 2 has `offline_only` true
+- AND the owner rolls back to version 1
+- THEN the new version has `offline_only` false
 
-#### Scenario: Offline grant
-- WHEN `check_network_grant` runs with offline only true
-- THEN the result is a deny
+### Requirement: Run and resume refuse a non-local path
+WHILE a profile is offline only, WHEN a run or a resume would call a host that is not loopback, or would use a tool that is not a note tool, THE SYSTEM SHALL refuse the call AND SHALL write one Deny audit row. THE SYSTEM SHALL keep `check_network_grant` as a hook for a later module network grant. THE SYSTEM SHALL NOT claim that `Core` calls that hook in its approval path.
+
+#### Scenario: Offline refusal
+- WHEN an offline-only profile names a tool that is not a note tool
+- AND the owner runs that profile
+- THEN the run is refused
 - AND the audit action is `offline-network`
 
 ### Requirement: Local models still run
@@ -43,6 +49,18 @@ WHILE a profile is offline only, WHEN a run calls a local model on loopback, THE
 #### Scenario: Loopback run
 - WHEN an offline-only profile runs against a loopback model server
 - THEN the run is not refused for network access
+
+### Requirement: Page shows the saved flag
+WHEN a rollback, a copy, or an import finishes, THE SYSTEM SHALL show the saved flag and the readiness of the open name. WHEN the owner types a name that matches a saved row, THE SYSTEM SHALL show that row's saved flag and readiness. WHEN the typed name is not a saved row, THE SYSTEM SHALL set the flag off.
+
+#### Scenario: Typed saved name
+- WHEN the saved list holds `home` with offline only true
+- AND the typed name is `home`
+- THEN the shown flag is true
+
+#### Scenario: New name
+- WHEN the typed name is not in the saved list
+- THEN the shown flag is false
 
 ### Requirement: Readiness before a run
 WHEN the owner opens a profile, THE SYSTEM SHALL show each module that needs the network in plain words before a run.

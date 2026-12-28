@@ -272,7 +272,7 @@ impl AuditRow {
         Self::from_profile(owner_id, outcome, label)
     }
 
-    /// One refused network grant. The row holds no host and no URL.
+    /// One refused offline run or resume. The row holds no host and no URL.
     pub fn offline_network(owner_id: &str, profile_id: &str, outcome: Outcome) -> Self {
         let mut row = Self::from_profile(owner_id, outcome, "offline-network");
         row.profile_id = Some(if crate::profile::valid_profile_id(profile_id) {

@@ -25,6 +25,7 @@ fn main() {
             loop_field::depth_for_selected_row(saved.first().and_then(|row| row.loop_depth));
         let shown = loop_field::display_run_error(loop_field::LOOP_DEPTH_UNSUPPORTED);
         let ready = loop_field::readiness_text(&[]);
+        let typed = loop_field::offline_view_for_name("", &[]);
         let graph = advanced::page_graph();
         let rows = advanced::large_diff_fixture();
         let advanced = advanced::advanced_screen(&graph, &rows, 0, 24);
@@ -67,6 +68,7 @@ fn main() {
             selected.len(),
             shown.len(),
             ready.len(),
+            typed.1.len(),
         );
         println!("meldi-ui: build this crate for wasm32-unknown-unknown.");
     }
@@ -193,7 +195,7 @@ fn App() -> impl leptos::prelude::IntoView {
                                 let id = row.id.clone();
                                 view! {
                                     <li>
-                                        <button type="button" on:click=move |_| start_starter(id.clone(), set_saved, set_profile_name, set_run_error)>{row.name.clone()}</button>
+                                        <button type="button" on:click=move |_| start_starter(id.clone(), set_saved, set_profile_name, set_offline_only, set_readiness, set_run_error)>{row.name.clone()}</button>
                                         <p>{row.help.clone()}</p>
                                     </li>
                                 }
@@ -238,7 +240,13 @@ fn App() -> impl leptos::prelude::IntoView {
             </section>
             <section id="model-run">
                 <label for="profile-name">"Name"</label>
-                <input id="profile-name" type="text" prop:value=move || profile_name.get() on:input=move |ev| set_profile_name.set(event_target_value(&ev))/>
+                <input id="profile-name" type="text" prop:value=move || profile_name.get() on:input=move |ev| {
+                    let name = event_target_value(&ev);
+                    let (flag, text) = loop_field::offline_view_for_name(&name, &saved.get());
+                    set_profile_name.set(name);
+                    set_offline_only.set(flag);
+                    set_readiness.set(text);
+                }/>
                 <label for="model-kind">"Model kind"</label>
                 <select id="model-kind" on:change=move |ev| set_model_kind.set(event_target_value(&ev))>
                     <option value="ollama">"ollama"</option>
@@ -403,7 +411,10 @@ fn App() -> impl leptos::prelude::IntoView {
                     spawn_local(async move {
                         match import_profile(&bundle).await {
                             Ok(_) => {
-                                set_saved.set(load_saved().await);
+                                let rows = load_saved().await;
+                                let id = profile_name.get();
+                                apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
+                                set_saved.set(rows);
                                 set_run_error.set(String::new());
                             }
                             Err(err) => {
@@ -479,7 +490,9 @@ fn App() -> impl leptos::prelude::IntoView {
                     spawn_local(async move {
                         match rollback_profile(&id, &version).await {
                             Ok(_) => {
-                                set_saved.set(load_saved().await);
+                                let rows = load_saved().await;
+                                apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
+                                set_saved.set(rows);
                                 set_run_error.set(String::new());
                             }
                             Err(err) => {
@@ -502,7 +515,9 @@ fn App() -> impl leptos::prelude::IntoView {
                     spawn_local(async move {
                         match copy_profile(&from, &to).await {
                             Ok(_) => {
-                                set_saved.set(load_saved().await);
+                                let rows = load_saved().await;
+                                apply_saved_offline(&from, &rows, set_offline_only, set_readiness);
+                                set_saved.set(rows);
                                 set_run_error.set(String::new());
                             }
                             Err(err) => {
@@ -748,14 +763,18 @@ fn start_starter(
     template_id: String,
     set_saved: leptos::prelude::WriteSignal<Vec<loop_field::ListedProfile>>,
     set_profile_name: leptos::prelude::WriteSignal<String>,
+    set_offline_only: leptos::prelude::WriteSignal<bool>,
+    set_readiness: leptos::prelude::WriteSignal<String>,
     set_run_error: leptos::prelude::WriteSignal<String>,
 ) {
     use leptos::prelude::*;
     wasm_bindgen_futures::spawn_local(async move {
         match bind::start_from_template(&template_id).await {
             Ok(_) => {
-                set_profile_name.set(template_id);
-                set_saved.set(load_saved().await);
+                set_profile_name.set(template_id.clone());
+                let rows = load_saved().await;
+                apply_saved_offline(&template_id, &rows, set_offline_only, set_readiness);
+                set_saved.set(rows);
                 set_run_error.set(String::from("Add a model and save."));
             }
             Err(err) => {
@@ -995,6 +1014,9 @@ mod tests {
         assert!(page.contains("This blocks network access by the modules in this profile."));
         assert!(page.contains("Network needs"));
         assert!(page.contains("offline-readiness"));
+        assert!(page.contains("offline_view_for_name"));
+        assert!(page.contains("apply_saved_offline(&id, &rows, set_offline_only, set_readiness)"));
+        assert!(page.contains("apply_saved_offline(&from, &rows, set_offline_only, set_readiness)"));
         assert!(page.contains("A profile cannot share with itself."));
         assert!(page.contains("The profile lock is not allowed."));
         assert!(page.contains("the profile lock is not allowed"));

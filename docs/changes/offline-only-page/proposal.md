@@ -6,9 +6,9 @@ The page shows the checkbox "Stay on this computer". That control does not save.
 
 ## What changes
 
-The owner can mark a profile offline only. The save writes `offline_only` in the profile version. The page reads that saved value when the profile opens. A missing field loads as false. A stored true stays true through version history, rollback, copy, export, import, and the three save conflict choices.
+The owner can mark a profile offline only. The save writes `offline_only` in the profile version. The page reads that saved value when the profile opens. A missing field loads as false. Copy, export, import, Keep mine, Keep theirs, and Save as copy keep the flag of the profile they write. Rollback restores the bytes of the earlier version. A rollback to a version with false, or with no field, turns a current true off. That rollback rule is not changed in this fix.
 
-WHILE a profile is offline only, the core denies a module network grant and records the refusal. A local model call to a loopback server still runs. The page lists each module that needs the network before a run.
+WHILE a profile is offline only, a run or a resume in the shell refuses a non-loopback model call and a tool that is not a note tool. The shell uses core functions for that check and writes one Deny audit row. `check_network_grant` is a hook for a later module network grant. The manifest has file rules only today, and `Core` does not call that hook in its approval path. A local model call to a loopback server still runs. The page lists each module that needs the network before a run.
 
 ## Capabilities
 

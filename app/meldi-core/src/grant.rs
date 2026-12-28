@@ -146,7 +146,8 @@ pub enum CoreDeny {
     OfflineOnly,
 }
 
-/// WHILE a profile is offline only, a module network grant fails closed.
+/// Hook for a later module network grant. The manifest has file rules only today.
+/// `Core` does not call this in its approval path.
 pub fn check_network_grant(offline_only: bool) -> Result<(), CoreDeny> {
     if offline_only {
         Err(CoreDeny::OfflineOnly)
