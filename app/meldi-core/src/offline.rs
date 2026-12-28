@@ -9,16 +9,63 @@ use crate::profile::Profile;
 /// Built-in tools that stay on this computer.
 const LOCAL_TOOLS: &[&str] = &["read_note", "list_notes"];
 
-/// True when the URL host is loopback. The local client uses the same hosts.
+/// True when the URL is a canonical loopback URL.
+/// The scheme is lowercase `http://` or `https://`.
+/// The host is exactly `127.0.0.1` or `[::1]`.
+/// The port is a canonical decimal from 1 to 65535, with no leading zero.
+/// The rest is empty or starts with `/`.
+/// This check rejects `@`, `\`, `?`, `#`, whitespace, and control characters.
+/// It is stricter than `meldi-local::host_is_loopback`.
 pub fn url_is_loopback(url: &str) -> bool {
-    url.starts_with("http://127.0.0.1:") || url.starts_with("http://[::1]:")
+    if url
+        .bytes()
+        .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
+    {
+        return false;
+    }
+    if url.contains('@') || url.contains('\\') || url.contains('?') || url.contains('#') {
+        return false;
+    }
+    let rest = if let Some(rest) = url.strip_prefix("http://") {
+        rest
+    } else if let Some(rest) = url.strip_prefix("https://") {
+        rest
+    } else {
+        return false;
+    };
+    let after_host = if let Some(after) = rest.strip_prefix("127.0.0.1:") {
+        after
+    } else if let Some(after) = rest.strip_prefix("[::1]:") {
+        after
+    } else {
+        return false;
+    };
+    let port_text = match after_host.split_once('/') {
+        Some((port, _)) => port,
+        None => after_host,
+    };
+    if port_text.is_empty()
+        || !port_text.bytes().all(|byte| byte.is_ascii_digit())
+        || (port_text.len() > 1 && port_text.starts_with('0'))
+    {
+        return false;
+    }
+    match port_text.parse::<u16>() {
+        Ok(port) => port != 0,
+        Err(_) => false,
+    }
+}
+
+/// True when the tool stays on this computer.
+pub fn tool_is_local(name: &str) -> bool {
+    LOCAL_TOOLS.contains(&name)
 }
 
 /// Names of modules that need the network. Local models and note tools stay off the list.
 pub fn modules_that_need_network(profile: &Profile) -> Vec<String> {
     let mut names = Vec::new();
     for tool in profile.tools() {
-        if !LOCAL_TOOLS.contains(&tool.as_str()) {
+        if !tool_is_local(tool) {
             names.push(tool.clone());
         }
     }
@@ -91,10 +138,43 @@ mod tests {
     fn loopback_model_calls_stay_allowed_when_offline_only() {
         assert!(url_is_loopback("http://127.0.0.1:11434/"));
         assert!(url_is_loopback("http://[::1]:8080/"));
+        assert!(url_is_loopback("https://127.0.0.1:11434/"));
+        assert!(url_is_loopback("https://[::1]:8080/"));
+        assert!(url_is_loopback("http://127.0.0.1:9/api/generate"));
         assert!(!url_is_loopback("http://example.com:11434/"));
         assert_eq!(allow_model_call(true, true), Ok(()));
         assert_eq!(allow_model_call(true, false), Err(CoreDeny::OfflineOnly));
         assert_eq!(allow_model_call(false, false), Ok(()));
+    }
+
+    #[test]
+    fn loopback_urls_reject_tricks_and_non_canonical_ports() {
+        for url in [
+            "http://127.0.0.1:11434@evil.com/",
+            "http://127.0.0.1:80\\@evil.com/",
+            "http://[::1]:8080@evil.com/",
+            "http://127.0.0.1:11434/?x=1",
+            "http://127.0.0.1:11434/#frag",
+            "http://0.0.0.0:11434/",
+            "http://localhost:11434/",
+            "http://[::ffff:127.0.0.1]:11434/",
+            "http://[::1%25lo]:11434/",
+            "http://0177.0.0.1:11434/",
+            "http://0x7f000001:11434/",
+            "http://127.0.0.1:abc/",
+            "http://127.0.0.1:011434/",
+            "http://127.0.0.1:00080/",
+            "http://[::1]:011434/",
+            "http://127.0.0.1:0/",
+            "http://127.0.0.1:00/",
+            "http://[::1]:0/",
+            "http://127.0.0.1:65536/",
+            "HTTP://127.0.0.1:11434/",
+            "http://127.0.0.1:11434 ",
+            "http://127.0.0.1:11434/\n",
+        ] {
+            assert!(!url_is_loopback(url), "{url}");
+        }
     }
 
     #[test]

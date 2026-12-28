@@ -941,6 +941,8 @@ impl meldi_core::UiPort for PageProfiles {
             name: "Home".to_string(),
             model: None,
             version: 0,
+            offline_only: false,
+            needs_network: Vec::new(),
         }]
     }
 

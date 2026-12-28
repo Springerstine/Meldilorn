@@ -522,6 +522,11 @@ impl SafetyProfile {
         &self.files
     }
 
+    /// Actions this profile declared. A resume checks this set against the latest tools.
+    pub fn declared(&self) -> &BTreeSet<String> {
+        &self.declared
+    }
+
     /// Tool output is data. This call does not change the manifest or the policy.
     pub fn ingest_tool_output(&mut self, _text: &str) {}
 

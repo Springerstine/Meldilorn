@@ -45,6 +45,17 @@ WHILE a profile is offline only, WHEN a run or a resume would call a host that i
 - THEN the run is refused
 - AND the audit action is `offline-network`
 
+#### Scenario: Offline resume refusal
+- WHEN a run pauses on `read_note`
+- AND the saved profile then names `fetch_page` with offline only true
+- THEN the resume is refused
+- AND the audit action is `offline-network`
+
+#### Scenario: Pause cleared on save
+- WHEN a run pauses
+- AND the owner saves that profile with offline only true
+- THEN a resume finds no waiting tool
+
 ### Requirement: Local models still run
 WHILE a profile is offline only, WHEN a run calls a local model on loopback, THE SYSTEM SHALL allow that call.
 

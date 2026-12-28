@@ -80,12 +80,16 @@ mod tests {
                     name: "Home".to_string(),
                     model: None,
                     version: 0,
+                    offline_only: false,
+                    needs_network: Vec::new(),
                 },
                 ProfileSummary {
                     id: "notes".to_string(),
                     name: "Notes".to_string(),
                     model: None,
                     version: 0,
+                    offline_only: false,
+                    needs_network: Vec::new(),
                 },
             ]
         }

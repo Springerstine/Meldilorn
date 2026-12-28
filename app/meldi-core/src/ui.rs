@@ -12,6 +12,8 @@ pub struct ProfileSummary {
     pub name: String,
     pub model: Option<ModelRef>,
     pub version: u64,
+    pub offline_only: bool,
+    pub needs_network: Vec<String>,
 }
 
 /// The settings the profile editor shows.

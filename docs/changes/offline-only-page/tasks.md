@@ -7,4 +7,5 @@
 - [x] 4. Keep local loopback model calls working while offline only (covers R-OFF-1, R-MDL-1).
 - [x] 5. Show the saved flag and the readiness list on the page (covers R-OFF-6, R-UI-1, R-UI-3).
 - [x] 6. Tests for each EARS criterion.
+- [x] 9. Parse loopback URLs strictly. Clear a pause on save and rollback. List the saved offline flag without a false fallback (covers R-OFF-5, R-OFF-6).
 - [ ] 7. Update docs; archive delta into specs/.

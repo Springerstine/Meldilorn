@@ -175,6 +175,8 @@ impl ProfileStore {
                 name: profile.name().to_string(),
                 model: profile.model().cloned(),
                 version,
+                offline_only: profile.offline_only(),
+                needs_network: crate::offline::modules_that_need_network(&profile),
             });
         }
         Ok(rows)

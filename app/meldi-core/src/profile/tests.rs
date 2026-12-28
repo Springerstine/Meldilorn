@@ -699,6 +699,8 @@ fn the_store_lists_the_latest_profile() {
     assert_eq!(listed[0].name, "Home");
     assert_eq!(listed[0].model.as_ref(), Some(&model));
     assert_eq!(listed[0].version, 1);
+    assert!(!listed[0].offline_only);
+    assert!(listed[0].needs_network.is_empty());
     let latest = scratch.store.latest("home").expect("latest");
     assert_eq!(latest.id(), 1);
 }

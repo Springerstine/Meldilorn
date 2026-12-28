@@ -66,7 +66,7 @@ pub use model::{
     LocalTarget, LoopDepth, LoopDepthStatus, ModelRef,
 };
 pub use offline::{
-    allow_model_call, allow_profile_run, modules_that_need_network, url_is_loopback,
+    allow_model_call, allow_profile_run, modules_that_need_network, tool_is_local, url_is_loopback,
 };
 pub use profile::{
     chat_stream_chunk, check_imported_profile, check_pin, export_profile, import_profile,
