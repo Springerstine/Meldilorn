@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-#![allow(dead_code)]
-
 //! Hosted profile store. The store keeps a key name. It does not keep a key value.
 //! This module does not open a password store.
-//! The later merge re-exports these items.
 
 use std::path::Path;
 

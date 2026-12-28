@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-#![allow(dead_code)]
-
 //! Hosted shell commands. Saves stay in the shell.
-//! The later merge wires these commands.
 //! This module does not open a socket. It does not store a secret.
 
 use std::path::Path;
@@ -56,7 +53,18 @@ pub fn save_hosted_picker(
         .with_hosted_model(Some(model))
         .map_err(|_| "the hosted model is not allowed".to_string())?
         .with_saved_controls(&saved);
-    write_profile(owner_dir, &profile)
+    write_profile(owner_dir, &profile)?;
+    clear_held(owner_dir, id);
+    Ok(())
+}
+
+fn clear_held(owner_dir: &Path, id: &str) {
+    #[cfg(any(test, feature = "shell"))]
+    crate::demo::clear_pending_for(owner_dir, id);
+    #[cfg(not(any(test, feature = "shell")))]
+    {
+        let _ = (owner_dir, id);
+    }
 }
 
 fn view_from_profile(profile: &Profile) -> HostedPickerView {

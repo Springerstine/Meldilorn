@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-// The later merge re-exports this module from `lib.rs`.
-#![allow(dead_code)]
-
 //! Hosted model client for OpenAI and Anthropic.
 //! TLS 1.3 only. The only accepted group is X25519MLKEM768.
 //! A missing group fails closed. There is no classical fallback.

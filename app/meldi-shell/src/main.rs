@@ -57,11 +57,27 @@ fn composition_root() {
         as fn(&std::path::Path, &str) -> Result<meldi_core::ModelPickerView, String>;
     let _save_picker = model_cmd::save_model_picker
         as fn(&std::path::Path, &str, &str, &str, &str, &str) -> Result<(), String>;
+    let _hosted_read = hosted_cmd::read_hosted_picker
+        as fn(&std::path::Path, &str) -> Result<hosted_cmd::HostedPickerView, String>;
+    let _hosted_save = hosted_cmd::save_hosted_picker
+        as fn(&std::path::Path, &str, &str, &str, &str) -> Result<(), String>;
+    let _keystore = keystore as fn() -> meldi_keystore::OsKeystore;
+    let _hosted = hosted_client as fn() -> meldi_local::HostedClient;
+    let _hosted_ready = hosted_cmd::hosted_commands_ready as fn() -> bool;
+    let _hosted_json = hosted_cmd::hosted_view_json as fn(&hosted_cmd::HostedPickerView) -> String;
     let _save_command = persona_cmd::SAVE_COMMAND;
 }
 
 fn model_client() -> meldi_local::LocalClient {
     meldi_local::LocalClient::new()
+}
+
+fn keystore() -> meldi_keystore::OsKeystore {
+    meldi_keystore::OsKeystore
+}
+
+fn hosted_client() -> meldi_local::HostedClient {
+    meldi_local::HostedClient::new().with_store(Box::new(meldi_keystore::OsKeystore))
 }
 
 fn memory_store(
@@ -261,6 +277,25 @@ fn save_model_picker(
         &loop_depth,
         &endpoint_url,
     )
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn read_hosted_picker(state: tauri::State<'_, demo::Demo>, id: String) -> Result<String, String> {
+    let view = hosted_cmd::read_hosted_picker(state.owner_dir(), &id)?;
+    Ok(hosted_cmd::hosted_view_json(&view))
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn save_hosted_picker(
+    state: tauri::State<'_, demo::Demo>,
+    id: String,
+    kind: String,
+    name: String,
+    key_name: String,
+) -> Result<(), String> {
+    hosted_cmd::save_hosted_picker(state.owner_dir(), &id, &kind, &name, &key_name)
 }
 
 #[cfg(feature = "shell")]
@@ -502,7 +537,9 @@ fn run_shell() {
             load_view,
             save_persona,
             read_model_picker,
-            save_model_picker
+            save_model_picker,
+            read_hosted_picker,
+            save_hosted_picker
         ])
         .build(tauri::generate_context!())
         .expect("meldi-shell failed");
@@ -525,13 +562,19 @@ mod tests {
         let _open = super::memory_store;
         let _share = super::share_store;
         let _stage = meldi_store::init_staging;
+        let _keystore = super::keystore();
+        let _hosted = super::hosted_client();
         super::composition_root();
         let cargo = include_str!("../Cargo.toml");
         assert!(cargo.contains("meldi-local"));
         assert!(cargo.contains("meldi-store"));
+        assert!(cargo.contains("meldi-keystore"));
         let ui = include_str!("../../meldi-ui/Cargo.toml");
         assert!(!ui.contains("meldi-local"));
         assert!(!ui.contains("meldi-store"));
+        assert!(!ui.contains("meldi-keystore"));
+        let core = include_str!("../../meldi-core/Cargo.toml");
+        assert!(!core.contains("meldi-keystore"));
     }
 
     #[test]
@@ -619,6 +662,8 @@ mod tests {
         assert!(build.contains("\"list_memory\""));
         assert!(build.contains("\"export_memory\""));
         assert!(build.contains("\"delete_memory\""));
+        assert!(build.contains("\"read_hosted_picker\""));
+        assert!(build.contains("\"save_hosted_picker\""));
         assert!(!build.contains('*'));
         assert!(!build.contains("not_allowed"));
         assert!(!caps.contains("core:default"));
@@ -648,6 +693,8 @@ mod tests {
         assert!(body.contains("start_share"));
         assert!(body.contains("turn_off_share"));
         assert!(body.contains("choose_share"));
+        assert!(body.contains("read_hosted_picker"));
+        assert!(body.contains("save_hosted_picker"));
         assert!(!body.contains("not_allowed"));
         let cargo = include_str!("../Cargo.toml");
         let shell = cargo

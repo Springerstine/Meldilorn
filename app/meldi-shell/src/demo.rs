@@ -10,18 +10,21 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use meldi_core::{
-    allow_model_call, allow_profile_run, check_imported_profile, check_pin, export_profile,
-    owner_id_from_bytes, parse_scope_name, pin_module, read_profile_id_ok, resume_tool_loop,
-    run_tool_loop, saved_profile_id_ok, tool_is_local, url_is_loopback, AuditPort, AuditRow,
-    ClientError, LocalKind, LocalTarget, LoopDepthAudit, LoopError, LoopResult, MemoryMode,
-    ModelRef, ModelRunNote, Outcome, PauseToken, PolicyPort, Profile, ProfileStore, Rule,
-    SafetyProfile, SaveChoice, ShareChoice, ShareGate, ShareParts, StoreError, ToolDeny, ToolHost,
-    WorkflowGraph, DECIDE_LATER, END_WITH_NO_COPY, GIVE_A_COPY, LIST_NOTES_CAP, PAYLOAD_CAP,
-    TOOL_OUTPUT_CAP, TURN_SHARING_BACK_ON,
+    allow_hosted_call, allow_model_call, allow_profile_run, check_imported_profile, check_pin,
+    export_profile, owner_id_from_bytes, parse_scope_name, pin_module, read_profile_id_ok,
+    resume_tool_loop, run_tool_loop, saved_profile_id_ok, tool_is_local, url_is_loopback,
+    AuditPort, AuditRow, ClientError, HostedClientError, HostedModelPort, HostedModelRef,
+    HostedTarget, LocalAnswer, LocalKind, LocalModelPort, LocalTarget, LoopDepthAudit,
+    LoopDepthStatus, LoopError, LoopResult, MemoryMode, ModelRef, ModelRunNote, Outcome,
+    PauseToken, PolicyPort, Profile, ProfileStore, Rule, SafetyProfile, SaveChoice, ShareChoice,
+    ShareGate, ShareParts, StoreError, ToolDeny, ToolHost, WorkflowGraph, DECIDE_LATER,
+    END_WITH_NO_COPY, GIVE_A_COPY, LIST_NOTES_CAP, PAYLOAD_CAP, TOOL_OUTPUT_CAP,
+    TURN_SHARING_BACK_ON,
 };
+use meldi_keystore::OsKeystore;
 #[cfg(test)]
 use meldi_local::health_is_pq;
-use meldi_local::{read_answer_text, ListenError, LocalClient, LoopbackListener};
+use meldi_local::{read_answer_text, HostedClient, ListenError, LocalClient, LoopbackListener};
 use meldi_store::{FileAudit, LocalEndpointConfig};
 use std::io::Read;
 
@@ -1083,6 +1086,9 @@ fn clear_pause(owner_dir: &Path) {
 
 pub fn run_profile(owner_dir: &Path, id: &str, prompt: &str) -> Result<ProfileRun, String> {
     reject_long_prompt(prompt)?;
+    if profile_has_hosted(owner_dir, id)? {
+        return run_hosted_loaded(owner_dir, id, prompt);
+    }
     let endpoint = LocalEndpointConfig::open(owner_dir)
         .map_err(|_| "the local model endpoint was not read")?;
     run_loaded(owner_dir, id, prompt, &endpoint)
@@ -1097,6 +1103,9 @@ pub fn run_profile_allowing(
     ports: &[u16],
 ) -> Result<ProfileRun, String> {
     reject_long_prompt(prompt)?;
+    if profile_has_hosted(owner_dir, id)? {
+        return run_hosted_loaded(owner_dir, id, prompt);
+    }
     let endpoint = read_test_endpoint(owner_dir, ports)?;
     run_loaded(owner_dir, id, prompt, &endpoint)
 }
@@ -1236,6 +1245,9 @@ fn run_loaded(
 #[cfg(any(test, feature = "shell"))]
 #[cfg_attr(not(feature = "shell"), allow(dead_code))]
 pub fn resume_profile(owner_dir: &Path, id: &str) -> Result<ProfileRun, String> {
+    if profile_has_hosted(owner_dir, id)? {
+        return resume_hosted(owner_dir, id);
+    }
     let endpoint = LocalEndpointConfig::open(owner_dir)
         .map_err(|_| "the local model endpoint was not read")?;
     resume_after_setup(owner_dir, id, &endpoint)
@@ -1247,6 +1259,9 @@ pub fn resume_profile_allowing(
     id: &str,
     ports: &[u16],
 ) -> Result<ProfileRun, String> {
+    if profile_has_hosted(owner_dir, id)? {
+        return resume_hosted(owner_dir, id);
+    }
     let endpoint = read_test_endpoint(owner_dir, ports)?;
     resume_after_setup(owner_dir, id, &endpoint)
 }
@@ -1660,15 +1675,222 @@ struct PlainModel<'a> {
     kind: LocalKind,
 }
 
-impl meldi_core::LocalModelPort for PlainModel<'_> {
-    fn complete(&self, target: &LocalTarget<'_>) -> Result<meldi_core::LocalAnswer, ClientError> {
-        let raw = meldi_core::LocalModelPort::complete(self.client, target)?;
+impl LocalModelPort for PlainModel<'_> {
+    fn complete(&self, target: &LocalTarget<'_>) -> Result<LocalAnswer, ClientError> {
+        let raw = LocalModelPort::complete(self.client, target)?;
         let text = read_answer_text(self.kind, &raw.text)?;
-        Ok(meldi_core::LocalAnswer {
+        Ok(LocalAnswer {
             text,
             used_fallback: raw.used_fallback,
             loop_depth_status: raw.loop_depth_status,
         })
+    }
+}
+
+fn profile_has_hosted(owner_dir: &Path, id: &str) -> Result<bool, String> {
+    let store = ProfileStore::open(&owner_dir.join("profiles"))
+        .map_err(|_| "the profile store did not open".to_string())?;
+    let latest = store.latest(id).map_err(|_| "the profile was not found")?;
+    let profile = store
+        .profile_at(id, latest.id())
+        .map_err(|_| "the profile was not read")?;
+    Ok(profile.hosted_model().is_some())
+}
+
+fn hosted_client(offline_only: bool) -> HostedClient {
+    HostedClient::new()
+        .with_store(Box::new(OsKeystore))
+        .with_offline_only(offline_only)
+}
+
+fn map_hosted_error(err: HostedClientError) -> ClientError {
+    match err {
+        HostedClientError::TlsFailed | HostedClientError::ClassicalFallback => {
+            ClientError::TlsFailed
+        }
+        HostedClientError::BadAnswer => ClientError::BadAnswer,
+        HostedClientError::OfflineOnly
+        | HostedClientError::MissingKey
+        | HostedClientError::Unreachable
+        | HostedClientError::Stub => ClientError::Unreachable,
+    }
+}
+
+struct HostedPlainModel<'a> {
+    client: &'a HostedClient,
+    hosted: &'a HostedModelRef,
+}
+
+impl LocalModelPort for HostedPlainModel<'_> {
+    fn complete(&self, target: &LocalTarget<'_>) -> Result<LocalAnswer, ClientError> {
+        let hosted_target = HostedTarget {
+            kind: self.hosted.kind,
+            model: &self.hosted.name,
+            key_name: self.hosted.key_name.as_str(),
+            prompt: target.prompt,
+        };
+        let answer =
+            HostedModelPort::complete(self.client, &hosted_target).map_err(map_hosted_error)?;
+        Ok(LocalAnswer {
+            text: answer.text,
+            used_fallback: false,
+            loop_depth_status: LoopDepthStatus::RuntimeDefault,
+        })
+    }
+}
+
+fn refuse_hosted_offline(owner_dir: &Path, profile: &Profile) -> Result<(), String> {
+    if allow_hosted_call(profile.offline_only()).is_err() || !profile.hosted_ready() {
+        let row = AuditRow::offline_network(profile.owner_id(), profile.id(), Outcome::Deny);
+        append_audit(owner_dir, row)?;
+        return Err("this profile stays on this computer".to_string());
+    }
+    Ok(())
+}
+
+fn run_hosted_loaded(owner_dir: &Path, id: &str, prompt: &str) -> Result<ProfileRun, String> {
+    clear_pause(owner_dir);
+    let store = ProfileStore::open(&owner_dir.join("profiles"))
+        .map_err(|_| "the profile store did not open")?;
+    let latest = store.latest(id).map_err(|_| "the profile was not found")?;
+    let profile = store
+        .profile_at(id, latest.id())
+        .map_err(|_| "the profile was not read")?;
+    check_saved_pins(owner_dir, id)?;
+    refuse_hosted_offline(owner_dir, &profile)?;
+    let hosted = profile
+        .hosted_model()
+        .ok_or("the profile has no model")?
+        .clone();
+    let client = hosted_client(profile.offline_only());
+    let target = LocalTarget {
+        base: "http://127.0.0.1:1/",
+        kind: LocalKind::Ollama,
+        model: &hosted.name,
+        fallback_model: None,
+        loop_depth: None,
+        prompt,
+    };
+    let mut safety =
+        SafetyProfile::new(profile.owner_id()).map_err(|_| "the profile was not read")?;
+    let tool_names: Vec<&str> = profile.tools().iter().map(String::as_str).collect();
+    for tool in &tool_names {
+        safety
+            .declare(tool)
+            .map_err(|_| "the profile was not read".to_string())?;
+    }
+    let mut graph = meldi_core::start_loop(&tool_names)
+        .map_err(|_| "the workflow was not started".to_string())?;
+    let notes = Notes {
+        root: owner_dir.join("notes"),
+    };
+    ensure_notes(&notes.root)?;
+    let mut audit = FileAudit::open(&owner_dir.join("audit.jsonl"))
+        .map_err(|_| "the audit row was not written".to_string())?;
+    let plain = HostedPlainModel {
+        client: &client,
+        hosted: &hosted,
+    };
+    match run_tool_loop(
+        meldi_core::LoopCall {
+            model: &plain,
+            tools: &notes,
+            safety: &mut safety,
+            audit: &mut audit,
+            graph: &mut graph,
+            target,
+        },
+        &ProfilePolicy(&profile),
+    ) {
+        Ok(LoopResult::Answer { text, status }) => {
+            Ok(answered(text, LoopDepthAudit::from_status(status)))
+        }
+        Ok(LoopResult::Paused { token }) => {
+            let shown = paused_run(&token);
+            *pending()
+                .lock()
+                .map_err(|_| "the workflow is paused".to_string())? = Some(Pending {
+                owner: owner_dir.to_path_buf(),
+                profile: id.to_string(),
+                token,
+                graph,
+                safety,
+                tools: profile.tools().to_vec(),
+                policy: profile.policy().clone(),
+            });
+            Ok(shown)
+        }
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+fn resume_hosted(owner_dir: &Path, id: &str) -> Result<ProfileRun, String> {
+    check_pending(owner_dir, id)?;
+    let store = ProfileStore::open(&owner_dir.join("profiles"))
+        .map_err(|_| "the profile store did not open")?;
+    let latest = store.latest(id).map_err(|_| "the profile was not found")?;
+    let profile = store
+        .profile_at(id, latest.id())
+        .map_err(|_| "the profile was not read")?;
+    check_saved_pins(owner_dir, id)?;
+    refuse_hosted_offline(owner_dir, &profile)?;
+    let hosted = profile
+        .hosted_model()
+        .ok_or("the profile has no model")?
+        .clone();
+    let client = hosted_client(profile.offline_only());
+    let mut audit = FileAudit::open(&owner_dir.join("audit.jsonl"))
+        .map_err(|_| "the audit row was not written".to_string())?;
+    let mut held = take_matching(owner_dir, id)?;
+    if !held_matches_latest(&held, &profile) {
+        return Err("the paused tool is not allowed".to_string());
+    }
+    let target = LocalTarget {
+        base: "http://127.0.0.1:1/",
+        kind: LocalKind::Ollama,
+        model: &hosted.name,
+        fallback_model: None,
+        loop_depth: None,
+        prompt: "",
+    };
+    let notes = Notes {
+        root: owner_dir.join("notes"),
+    };
+    let plain = HostedPlainModel {
+        client: &client,
+        hosted: &hosted,
+    };
+    match resume_tool_loop(
+        meldi_core::LoopCall {
+            model: &plain,
+            tools: &notes,
+            safety: &mut held.safety,
+            audit: &mut audit,
+            graph: &mut held.graph,
+            target,
+        },
+        &mut held.token,
+        &ProfilePolicy(&profile),
+    ) {
+        Ok(LoopResult::Answer { text, status }) => {
+            Ok(answered(text, LoopDepthAudit::from_status(status)))
+        }
+        Ok(LoopResult::Paused { token }) => {
+            let shown = paused_run(&token);
+            *pending()
+                .lock()
+                .map_err(|_| "the workflow is paused".to_string())? = Some(Pending {
+                owner: owner_dir.to_path_buf(),
+                profile: id.to_string(),
+                token,
+                graph: held.graph,
+                safety: held.safety,
+                tools: profile.tools().to_vec(),
+                policy: profile.policy().clone(),
+            });
+            Ok(shown)
+        }
+        Err(err) => Err(err.to_string()),
     }
 }
 
@@ -4177,5 +4399,49 @@ mod tests {
         let mut perms = std::fs::metadata(&path).expect("meta").permissions();
         perms.set_mode(0o600);
         std::fs::set_permissions(&path, perms).expect("mode");
+    }
+
+    #[test]
+    fn a_hosted_run_refuses_a_missing_key_and_holds_the_key_name_only() {
+        let _guard = pause_lock();
+        let root = private_dir("meldi-hosted-run");
+        let profile =
+            meldi_core::Profile::new("home", OWNER_ID, "Home", vec!["read_note".to_string()])
+                .expect("profile");
+        let mut store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        store.save(&profile, None, None).expect("save");
+        crate::hosted_cmd::save_hosted_picker(&root, "home", "openai", "gpt-test", "openai/home")
+            .expect("hosted");
+        let err = run_profile(&root, "home", "Say the note.").expect_err("missing key");
+        assert!(!err.contains("hidden-bytes-xyz"));
+        assert!(!err.contains("api_key"));
+        let view = crate::hosted_cmd::read_hosted_picker(&root, "home").expect("read");
+        assert_eq!(view.key_name, "openai/home");
+        let json = crate::hosted_cmd::hosted_view_json(&view);
+        assert!(json.contains("openai/home"));
+        assert!(!json.contains("hidden-bytes-xyz"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_offline_only_profile_refuses_a_hosted_save() {
+        let root = private_dir("meldi-hosted-off");
+        let profile =
+            meldi_core::Profile::new("home", OWNER_ID, "Home", vec!["read_note".to_string()])
+                .expect("profile")
+                .with_offline_only(true);
+        let mut store = meldi_core::ProfileStore::open(&root.join("profiles")).expect("store");
+        store.save(&profile, None, None).expect("save");
+        assert_eq!(
+            crate::hosted_cmd::save_hosted_picker(
+                &root,
+                "home",
+                "openai",
+                "gpt-test",
+                "openai/home"
+            ),
+            Err("this profile stays on this computer".to_string())
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

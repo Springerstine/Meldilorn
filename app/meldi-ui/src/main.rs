@@ -885,22 +885,33 @@ fn App() -> impl leptos::prelude::IntoView {
                     <p>{hosted_view.controls[2].help}</p>
                     <input id="hosted-key-name" type="text" prop:value=move || hosted_key_name.get() on:input=move |ev| set_hosted_key_name.set(event_target_value(&ev))/>
                     <button id="save-hosted-model" on:click=move |_| {
+                        let id = profile_name.get();
                         let kind = hosted_kind.get();
                         let name = hosted_name.get();
                         let key_name = hosted_key_name.get();
-                        if hosted_panel::parse_hosted_kind(&kind).is_err() {
-                            set_run_error.set(String::from("The hosted kind is not known."));
-                            return;
-                        }
-                        if hosted_panel::parse_hosted_fields(&kind, &name, &key_name).is_err() {
-                            set_run_error.set(String::from("The hosted model is not allowed."));
-                            return;
-                        }
-                        if !hosted_panel::hosted_panel_ready(offline_only.get(), &kind, &name, &key_name) {
-                            set_run_error.set(String::from("This profile stays on this computer."));
-                            return;
-                        }
-                        set_run_error.set(String::from("The hosted model is ready to save."));
+                        spawn_local(async move {
+                            if hosted_panel::parse_hosted_kind(&kind).is_err() {
+                                set_run_error.set(String::from("The hosted kind is not known."));
+                                return;
+                            }
+                            if hosted_panel::parse_hosted_fields(&kind, &name, &key_name).is_err() {
+                                set_run_error.set(String::from("The hosted model is not allowed."));
+                                return;
+                            }
+                            if !hosted_panel::hosted_panel_ready(offline_only.get(), &kind, &name, &key_name) {
+                                set_run_error.set(String::from("This profile stays on this computer."));
+                                return;
+                            }
+                            match bind::save_hosted_picker(&id, &kind, &name, &key_name).await {
+                                Ok(_) => {
+                                    let rows = load_saved().await;
+                                    apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
+                                    set_saved.set(rows);
+                                    set_run_error.set(String::new());
+                                }
+                                Err(_) => set_run_error.set(String::from("The hosted model was not saved.")),
+                            }
+                        });
                     }>"Save hosted model"</button>
                 </section>
                 <label for="prompt">"Prompt"</label>
@@ -1363,6 +1374,19 @@ async fn load_controls(
         }
         Err(_) => failed = true,
     }
+    match bind::read_hosted_picker(id).await {
+        Ok(value) => {
+            if let Some(text) = value.as_string() {
+                let (kind, name, key_name) = hosted_from_json(&text);
+                set_hosted_kind.set(kind);
+                set_hosted_name.set(name);
+                set_hosted_key_name.set(key_name);
+            } else {
+                failed = true;
+            }
+        }
+        Err(_) => failed = true,
+    }
     if failed {
         set_catalog_rows.set(Vec::new());
         set_policy_rows.set(Vec::new());
@@ -1460,6 +1484,15 @@ fn picker_from_json(text: &str) -> (String, String, String, String) {
         json_string(text, "name").unwrap_or_default(),
         depth,
         json_string(text, "endpoint_url").unwrap_or_default(),
+    )
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn hosted_from_json(text: &str) -> (String, String, String) {
+    (
+        json_string(text, "kind").unwrap_or_default(),
+        json_string(text, "name").unwrap_or_default(),
+        json_string(text, "key_name").unwrap_or_default(),
     )
 }
 
@@ -1865,6 +1898,10 @@ mod tests {
         assert!(source.contains("save_persona"));
         assert!(source.contains("read_model_picker"));
         assert!(source.contains("save_model_picker"));
+        assert!(source.contains("read_hosted_picker"));
+        assert!(source.contains("save_hosted_picker"));
+        assert!(source.contains("\"keyName\""));
+        assert!(!source.contains("\"key_name\""));
         assert!(source.contains("\"endpointUrl\""));
         assert!(!source.contains("\"endpoint_url\""));
         assert!(!source.contains("\"loop_depth\""));
@@ -2096,6 +2133,13 @@ mod tests {
             crate::json_number(r#"{"loop_depth":2}"#, "loop_depth").as_deref(),
             Some("2")
         );
+        let hosted = crate::hosted_from_json(
+            r#"{"kind":"openai","name":"gpt-test","key_name":"openai/home","ready":true}"#,
+        );
+        assert_eq!(hosted.0, "openai");
+        assert_eq!(hosted.1, "gpt-test");
+        assert_eq!(hosted.2, "openai/home");
+        assert!(!hosted.2.contains("api_key"));
     }
 
     #[test]

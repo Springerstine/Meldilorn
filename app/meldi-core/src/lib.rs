@@ -66,6 +66,15 @@ pub use grant::{
     OpenedGrant,
 };
 pub use hold::{HoldError, PathHold, PathHoldPlan, SandboxTier};
+pub use hosted::{
+    allow_hosted_call, ready_hosted_call, require_hosted_tls, HostedAnswer, HostedClientError,
+    HostedModelPort, HostedTarget, StubHostedClient, REQUIRED_KX_GROUP,
+};
+pub use hosted_profile::{
+    hosted_model_value, hosted_ready, parse_hosted_model, HostedKind, HostedModelRef,
+    HOSTED_MODEL_KEYS,
+};
+pub use keystore::{KeyName, KeystoreError, KeystorePort, SecretBytes, HOSTED_PROVIDERS};
 pub use memory::{MemoryError, MemoryMode, MemoryPort, MemoryRow, MemoryStore};
 pub use model::{
     decode_run_view, encode_run_view, ClientError, LocalAnswer, LocalKind, LocalModelPort,
