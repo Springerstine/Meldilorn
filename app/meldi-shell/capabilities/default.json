@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "The main window may call app_version, list_profiles, list_templates, start_from_template, save_profile, run_profile, resume_profile, deny_profile, export_profile, import_profile, pin_module, list_versions, diff_versions, rollback_profile, copy_profile, memory_mode, and set_memory_mode. No other command.",
+  "description": "The main window may call app_version, list_profiles, list_templates, start_from_template, save_profile, run_profile, resume_profile, deny_profile, export_profile, import_profile, pin_module, list_versions, diff_versions, rollback_profile, copy_profile, memory_mode, set_memory_mode, share_status, start_share, turn_off_share, and choose_share. No other command.",
   "windows": ["main"],
   "permissions": [
     "allow-app-version",
@@ -19,6 +19,10 @@
     "allow-rollback-profile",
     "allow-copy-profile",
     "allow-memory-mode",
-    "allow-set-memory-mode"
+    "allow-set-memory-mode",
+    "allow-share-status",
+    "allow-start-share",
+    "allow-turn-off-share",
+    "allow-choose-share"
   ]
 }

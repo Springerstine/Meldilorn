@@ -134,6 +134,36 @@ pub async fn set_memory_mode(id: &str, mode: &str) -> Result<JsValue, JsValue> {
     invoke_args("set_memory_mode", object(&[("id", id), ("mode", mode)])?).await
 }
 
+pub async fn share_status(id: &str) -> Result<JsValue, JsValue> {
+    invoke_args("share_status", object(&[("id", id)])?).await
+}
+
+pub async fn start_share(
+    id: &str,
+    receiver: &str,
+    scope: &str,
+    confirm: &str,
+) -> Result<JsValue, JsValue> {
+    invoke_args(
+        "start_share",
+        object(&[
+            ("id", id),
+            ("receiverId", receiver),
+            ("scope", scope),
+            ("confirm", confirm),
+        ])?,
+    )
+    .await
+}
+
+pub async fn turn_off_share(id: &str) -> Result<JsValue, JsValue> {
+    invoke_args("turn_off_share", object(&[("id", id)])?).await
+}
+
+pub async fn choose_share(id: &str, choice: &str) -> Result<JsValue, JsValue> {
+    invoke_args("choose_share", object(&[("id", id), ("choice", choice)])?).await
+}
+
 fn object(pairs: &[(&str, &str)]) -> Result<JsValue, JsValue> {
     let object = js_sys::Object::new();
     for (key, value) in pairs {

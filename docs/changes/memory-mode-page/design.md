@@ -14,4 +14,6 @@ Keep mine and Keep theirs map `the profile lock is not allowed` to `The profile 
 
 A memory mode write records one Allow row before the store write. A failed write records one Deny row. The row stores no secret and no note bytes.
 
+Memory mode commands use the read rule. A legacy id that still lists, loads, and runs can read and save a mode. Copy and import create a new id with no stored memory mode. The page shows Session for that missing mode. Rollback does not change the memory mode.
+
 This slice does not add an ADR. ADR-0012 stays ACCEPTED.

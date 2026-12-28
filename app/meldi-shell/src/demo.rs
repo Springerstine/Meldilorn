@@ -10,11 +10,13 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use meldi_core::{
-    check_imported_profile, check_pin, export_profile, owner_id_from_bytes, pin_module,
-    resume_tool_loop, run_tool_loop, saved_profile_id_ok, AskDeclared, AuditPort, AuditRow,
-    ClientError, LocalKind, LocalTarget, LoopDepthAudit, LoopError, LoopResult, MemoryMode,
-    ModelRef, ModelRunNote, Outcome, PauseToken, Profile, ProfileStore, SafetyProfile, SaveChoice,
-    StoreError, ToolDeny, ToolHost, WorkflowGraph, LIST_NOTES_CAP, PAYLOAD_CAP, TOOL_OUTPUT_CAP,
+    check_imported_profile, check_pin, export_profile, owner_id_from_bytes, parse_scope_name,
+    pin_module, read_profile_id_ok, resume_tool_loop, run_tool_loop, saved_profile_id_ok,
+    AskDeclared, AuditPort, AuditRow, ClientError, LocalKind, LocalTarget, LoopDepthAudit,
+    LoopError, LoopResult, MemoryMode, ModelRef, ModelRunNote, Outcome, PauseToken, Profile,
+    ProfileStore, SafetyProfile, SaveChoice, ShareChoice, ShareGate, ShareParts, StoreError,
+    ToolDeny, ToolHost, WorkflowGraph, DECIDE_LATER, END_WITH_NO_COPY, GIVE_A_COPY, LIST_NOTES_CAP,
+    PAYLOAD_CAP, TOOL_OUTPUT_CAP, TURN_SHARING_BACK_ON,
 };
 #[cfg(test)]
 use meldi_local::health_is_pq;
@@ -661,6 +663,17 @@ fn require_saved_profile(owner_dir: &Path, id: &str) -> Result<Profile, String> 
     if !saved_profile_id_ok(id) {
         return Err("the profile id is not allowed".to_string());
     }
+    load_profile(owner_dir, id)
+}
+
+fn require_readable_profile(owner_dir: &Path, id: &str) -> Result<Profile, String> {
+    if !read_profile_id_ok(id) {
+        return Err("the profile id is not allowed".to_string());
+    }
+    load_profile(owner_dir, id)
+}
+
+fn load_profile(owner_dir: &Path, id: &str) -> Result<Profile, String> {
     let store = ProfileStore::open(&owner_dir.join("profiles"))
         .map_err(|_| "the profile store did not open".to_string())?;
     let latest = store
@@ -673,7 +686,7 @@ fn require_saved_profile(owner_dir: &Path, id: &str) -> Result<Profile, String> 
 
 /// Read the memory mode of one saved profile. A missing mode is an empty string.
 pub fn memory_mode(owner_dir: &Path, id: &str) -> Result<String, String> {
-    require_saved_profile(owner_dir, id)?;
+    require_readable_profile(owner_dir, id)?;
     let store = open_memory(owner_dir)?;
     match store.mode(id) {
         Ok(Some(mode)) => Ok(memory_mode_text(mode).to_string()),
@@ -685,7 +698,7 @@ pub fn memory_mode(owner_dir: &Path, id: &str) -> Result<String, String> {
 /// Save none, session, or long-term for one saved profile.
 pub fn set_memory_mode(owner_dir: &Path, id: &str, mode: &str) -> Result<(), String> {
     let parsed = parse_memory_mode(mode)?;
-    let profile = require_saved_profile(owner_dir, id)?;
+    let profile = require_readable_profile(owner_dir, id)?;
     let allow = AuditRow::workflow_event(profile.owner_id(), Outcome::Allow, "memory-mode");
     append_audit(owner_dir, allow)?;
     let mut store = match open_memory(owner_dir) {
@@ -702,6 +715,171 @@ pub fn set_memory_mode(owner_dir: &Path, id: &str, mode: &str) -> Result<(), Str
         return Err("the memory mode was not saved".to_string());
     }
     Ok(())
+}
+
+fn share_name_ok(id: &str) -> bool {
+    saved_profile_id_ok(id) && parse_scope_name(id).is_ok()
+}
+
+fn local_owner(owner_dir: &Path) -> Result<([u8; 16], String), String> {
+    let memory = open_memory(owner_dir)?;
+    let bytes = *memory.owner_id();
+    Ok((bytes, owner_id_from_bytes(&bytes)))
+}
+
+fn share_audit(owner_dir: &Path) -> Result<FileAudit, String> {
+    FileAudit::open(&owner_dir.join("audit.jsonl"))
+        .map_err(|_| "the audit row was not written".to_string())
+}
+
+fn load_live_gate(owner_dir: &Path) -> Result<Option<ShareGate>, String> {
+    let path = owner_dir.join("share-state");
+    if !path.exists() {
+        return Ok(None);
+    }
+    let audit = share_audit(owner_dir)?;
+    match meldi_store::load_share_gate(owner_dir, Box::new(audit)) {
+        Ok(gate) => Ok(Some(gate)),
+        Err(_) => Err("the share was not read".to_string()),
+    }
+}
+
+fn save_gate(owner_dir: &Path, gate: &ShareGate) -> Result<(), String> {
+    let bytes = gate
+        .to_bytes()
+        .map_err(|_| "the share was not saved".to_string())?;
+    meldi_store::save_share_state(owner_dir, &bytes)
+        .map_err(|_| "the share was not saved".to_string())
+}
+
+fn share_json(state: &str, source: &str, receiver: &str, scope: &str) -> String {
+    let mut out = String::from("{\"state\":");
+    push_json(&mut out, state);
+    if state != "none" {
+        out.push_str(",\"source\":");
+        push_json(&mut out, source);
+        out.push_str(",\"receiver\":");
+        push_json(&mut out, receiver);
+        out.push_str(",\"scope\":");
+        push_json(&mut out, scope);
+    }
+    out.push('}');
+    out
+}
+
+/// Read the share for one source profile. A missing share is `none`.
+pub fn share_status(owner_dir: &Path, id: &str) -> Result<String, String> {
+    require_saved_profile(owner_dir, id)?;
+    let Some(mut gate) = load_live_gate(owner_dir)? else {
+        return Ok(share_json("none", "", "", ""));
+    };
+    if gate.source_id() != id {
+        return Ok(share_json("none", "", "", ""));
+    }
+    if gate.pending_open() {
+        let owner = gate.owner_id().to_string();
+        gate.open_again(&owner)
+            .map_err(|_| "the share was not read".to_string())?;
+        save_gate(owner_dir, &gate)?;
+        return Ok(share_json(
+            "pending",
+            gate.source_id(),
+            gate.first_receiver_id(),
+            gate.shared_scope(),
+        ));
+    }
+    if gate.share_is_live() {
+        return Ok(share_json(
+            "live",
+            gate.source_id(),
+            gate.first_receiver_id(),
+            gate.shared_scope(),
+        ));
+    }
+    Ok(share_json("none", "", "", ""))
+}
+
+/// Start one share after confirm `yes`.
+pub fn start_share(
+    owner_dir: &Path,
+    id: &str,
+    receiver_id: &str,
+    scope: &str,
+    confirm: &str,
+) -> Result<(), String> {
+    if confirm != "yes" {
+        return Err("sharing needs a confirm".to_string());
+    }
+    if !share_name_ok(id) || !share_name_ok(receiver_id) {
+        return Err("the profile id is not allowed".to_string());
+    }
+    if parse_scope_name(scope).is_err() {
+        return Err("the scope name is not allowed".to_string());
+    }
+    require_saved_profile(owner_dir, id)?;
+    require_saved_profile(owner_dir, receiver_id)?;
+    if let Some(gate) = load_live_gate(owner_dir)? {
+        if gate.share_is_live() || gate.pending_open() {
+            return Err("sharing is already on".to_string());
+        }
+    }
+    let (owner_bytes, owner_hex) = local_owner(owner_dir)?;
+    let audit = share_audit(owner_dir)?;
+    let mut gate = ShareGate::new(
+        ShareParts {
+            owner: owner_bytes,
+            source_profile: id.to_string(),
+            scope: scope.to_string(),
+        },
+        Box::new(audit),
+    )
+    .map_err(|_| "the share was not saved".to_string())?;
+    gate.add_receiver(&owner_hex, receiver_id, &owner_bytes)
+        .map_err(|_| "the share was not saved".to_string())?;
+    gate.approve(&owner_hex, receiver_id, &owner_bytes)
+        .map_err(|_| "the share was not saved".to_string())?;
+    save_gate(owner_dir, &gate)
+}
+
+/// Turn sharing off. There is no second confirm.
+pub fn turn_off_share(owner_dir: &Path, id: &str) -> Result<(), String> {
+    require_saved_profile(owner_dir, id)?;
+    let Some(mut gate) = load_live_gate(owner_dir)? else {
+        return Err("sharing is not on".to_string());
+    };
+    if gate.source_id() != id || !gate.share_is_live() {
+        return Err("sharing is not on".to_string());
+    }
+    let owner = gate.owner_id().to_string();
+    gate.turn_off(&owner)
+        .map_err(|_| "the share was not saved".to_string())?;
+    save_gate(owner_dir, &gate)
+}
+
+fn parse_share_choice(choice: &str) -> Result<ShareChoice, String> {
+    match choice {
+        GIVE_A_COPY => Ok(ShareChoice::Keep),
+        END_WITH_NO_COPY => Ok(ShareChoice::Delete),
+        TURN_SHARING_BACK_ON => Ok(ShareChoice::Cancel),
+        DECIDE_LATER => Ok(ShareChoice::NoAnswer),
+        _ => Err("the share choice is not allowed".to_string()),
+    }
+}
+
+/// Apply one turn-off label.
+pub fn choose_share(owner_dir: &Path, id: &str, choice: &str) -> Result<(), String> {
+    require_saved_profile(owner_dir, id)?;
+    let parsed = parse_share_choice(choice)?;
+    let Some(mut gate) = load_live_gate(owner_dir)? else {
+        return Err("sharing is not on".to_string());
+    };
+    if gate.source_id() != id || !gate.pending_open() {
+        return Err("sharing is not on".to_string());
+    }
+    let owner = gate.owner_id().to_string();
+    gate.choose(&owner, parsed)
+        .map_err(|_| "the share was not saved".to_string())?;
+    save_gate(owner_dir, &gate)
 }
 
 pub struct ProfileRun {
@@ -1368,12 +1546,12 @@ fn listen_text(err: ListenError) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        copy_profile, deny_profile, diff_versions, ensure_notes, export_saved_profile,
-        import_saved_profile, list_notes, list_profiles, list_templates, list_versions,
-        memory_mode, pin_saved_module, read_note, resume_profile_allowing, rollback_profile,
-        run_profile, run_profile_allowing, save_profile, save_profile_choice, save_store_error,
-        set_memory_mode, start_from_template, Demo, LoopDepthAudit, PageSave, OWNER_ID,
-        TOOL_OUTPUT_CAP,
+        choose_share, copy_profile, deny_profile, diff_versions, ensure_notes,
+        export_saved_profile, import_saved_profile, list_notes, list_profiles, list_templates,
+        list_versions, memory_mode, pin_saved_module, read_note, resume_profile_allowing,
+        rollback_profile, run_profile, run_profile_allowing, save_profile, save_profile_choice,
+        save_store_error, set_memory_mode, share_status, start_from_template, start_share,
+        turn_off_share, Demo, LoopDepthAudit, PageSave, OWNER_ID, TOOL_OUTPUT_CAP,
     };
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -2818,6 +2996,126 @@ mod tests {
         assert!(page.contains("Session"));
         assert!(page.contains("Long-term"));
         assert!(page.contains("This chooses what the profile remembers."));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_legacy_id_can_read_and_save_a_memory_mode() {
+        let root = private_dir("meldi-legacy-mode");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        let from = root.join("profiles").join("home");
+        let to = root.join("profiles").join("bad:id");
+        std::fs::rename(&from, &to).expect("rename");
+        for path in [
+            to.join("profile.json"),
+            to.join("versions").join("1").join("profile.json"),
+        ] {
+            let text = std::fs::read_to_string(&path).expect("read");
+            std::fs::write(
+                &path,
+                text.replace("\"profile_id\":\"home\"", "\"profile_id\":\"bad:id\""),
+            )
+            .expect("write");
+        }
+        set_memory_mode(&root, "bad:id", "session").expect("session");
+        assert_eq!(memory_mode(&root, "bad:id").expect("mode"), "session");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copy_import_and_rollback_keep_the_memory_mode_limit() {
+        let root = private_dir("meldi-mode-copy");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "read_note").expect("save");
+        set_memory_mode(&root, "home", "session").expect("session");
+        copy_profile(&root, "home", "home-copy").expect("copy");
+        assert_eq!(memory_mode(&root, "home-copy").expect("copy mode"), "");
+        let bundle = export_saved_profile(&root, "home").expect("export");
+        let again = private_dir("meldi-mode-import");
+        import_saved_profile(&again, &bundle).expect("import");
+        assert_eq!(memory_mode(&again, "home").expect("import mode"), "");
+        rollback_profile(&root, "home", "1").expect("rollback");
+        assert_eq!(memory_mode(&root, "home").expect("kept"), "session");
+        let page = include_str!("../../meldi-ui/src/main.rs");
+        assert!(page.contains("load_memory_mode"));
+        assert!(page.contains("String::from(\"session\")"));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&again);
+    }
+
+    #[test]
+    fn a_memory_mode_write_records_allow_and_deny() {
+        let root = private_dir("meldi-mode-audit");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        set_memory_mode(&root, "home", "session").expect("session");
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert_eq!(count_label_rows(&audit, "memory-mode", "allow"), 1);
+        assert_eq!(count_label_rows(&audit, "memory-mode", "deny"), 0);
+        let db = root.join("memory").join("home").join("memory.sqlite");
+        std::fs::remove_file(&db).expect("remove");
+        std::fs::create_dir(&db).expect("block");
+        let failed = set_memory_mode(&root, "home", "long-term").expect_err("deny");
+        assert_eq!(failed, "the memory mode was not saved");
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert_eq!(count_label_rows(&audit, "memory-mode", "allow"), 2);
+        assert_eq!(count_label_rows(&audit, "memory-mode", "deny"), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_page_shares_memory_after_confirm() {
+        let root = private_dir("meldi-share-page");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        save_profile(&root, "notes", "Notes", "ollama", "llama3", None, "").expect("save");
+        assert_eq!(
+            share_status(&root, "home").expect("none"),
+            "{\"state\":\"none\"}"
+        );
+        let missing = start_share(&root, "home", "notes", "notes", "no").expect_err("confirm");
+        assert_eq!(missing, "sharing needs a confirm");
+        assert_eq!(
+            share_status(&root, "home").expect("still none"),
+            "{\"state\":\"none\"}"
+        );
+        start_share(&root, "home", "notes", "notes", "yes").expect("share");
+        let live = share_status(&root, "home").expect("live");
+        assert!(live.contains("\"state\":\"live\""));
+        assert!(live.contains("\"receiver\":\"notes\""));
+        assert!(live.contains("\"scope\":\"notes\""));
+        assert_eq!(
+            share_status(&root, "notes").expect("other"),
+            "{\"state\":\"none\"}"
+        );
+        let again = start_share(&root, "home", "notes", "notes", "yes").expect_err("already");
+        assert_eq!(again, "sharing is already on");
+        turn_off_share(&root, "home").expect("off");
+        let pending = share_status(&root, "home").expect("pending");
+        assert!(pending.contains("\"state\":\"pending\""));
+        choose_share(&root, "home", "Decide later").expect("later");
+        let still = share_status(&root, "home").expect("still pending");
+        assert!(still.contains("\"state\":\"pending\""));
+        choose_share(&root, "home", "Turn sharing back on").expect("back");
+        let live_again = share_status(&root, "home").expect("live again");
+        assert!(live_again.contains("\"state\":\"live\""));
+        turn_off_share(&root, "home").expect("off again");
+        choose_share(&root, "home", "Give a copy").expect("keep");
+        assert_eq!(
+            share_status(&root, "home").expect("ended"),
+            "{\"state\":\"none\"}"
+        );
+        let bad_choice = choose_share(&root, "home", "later").expect_err("choice");
+        assert_eq!(bad_choice, "the share choice is not allowed");
+        let page = include_str!("../../meldi-ui/src/main.rs");
+        assert!(page.contains("Share memory"));
+        assert!(page.contains("Confirm share"));
+        assert!(page.contains("Stop sharing"));
+        assert!(
+            page.contains("This shares one memory scope with another profile after you confirm.")
+        );
+        assert!(page.contains("Give a copy"));
+        assert!(page.contains("End with no copy"));
+        assert!(page.contains("Turn sharing back on"));
+        assert!(page.contains("Decide later"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
