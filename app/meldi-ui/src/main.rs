@@ -24,6 +24,7 @@ fn main() {
         let selected =
             loop_field::depth_for_selected_row(saved.first().and_then(|row| row.loop_depth));
         let shown = loop_field::display_run_error(loop_field::LOOP_DEPTH_UNSUPPORTED);
+        let ready = loop_field::readiness_text(&[]);
         let graph = advanced::page_graph();
         let rows = advanced::large_diff_fixture();
         let advanced = advanced::advanced_screen(&graph, &rows, 0, 24);
@@ -65,6 +66,7 @@ fn main() {
             cleared.len(),
             selected.len(),
             shown.len(),
+            ready.len(),
         );
         println!("meldi-ui: build this crate for wasm32-unknown-unknown.");
     }
@@ -141,7 +143,9 @@ fn App() -> impl leptos::prelude::IntoView {
     let (share_state, set_share_state) = signal(String::from("none"));
     let (memory_notes, set_memory_notes) = signal(String::from("{\"notes\":[]}"));
     let (memory_export, set_memory_export) = signal(String::new());
-    let offline = screen.values.offline_only;
+    let (offline_only, set_offline_only) = signal(screen.values.offline_only);
+    let (readiness, set_readiness) =
+        signal(String::from("No module in this profile needs the network."));
     view! {
         <main>
             <button id="mode" on:click=move |_| set_advanced.update(|on| *on = !*on)>
@@ -210,11 +214,15 @@ fn App() -> impl leptos::prelude::IntoView {
                                 let id = row.id.clone();
                                 let label = row.label.clone();
                                 let depth = row.loop_depth;
+                                let offline = row.offline_only;
+                                let needs = row.needs_network.clone();
                                 view! {
                                     <li>
                                         <button type="button" on:click=move |_| {
                                             set_profile_name.set(id.clone());
                                             set_loop_depth.set(loop_field::depth_for_selected_row(depth));
+                                            set_offline_only.set(offline);
+                                            set_readiness.set(loop_field::readiness_text(&needs));
                                             let load_id = id.clone();
                                             spawn_local(async move {
                                                 set_memory_mode_value.set(load_memory_mode(&load_id).await);
@@ -244,16 +252,19 @@ fn App() -> impl leptos::prelude::IntoView {
                     let model = model_name.get();
                     let depth = loop_depth.get();
                     let tool_text = tools.get();
+                    let offline_text = if offline_only.get() { "true" } else { "false" };
                     if let Err(err) = loop_field::parse_loop_field(&depth) {
                         set_run_error.set(err.to_string());
                         return;
                     }
                     spawn_local(async move {
-                        match save_profile(&id, &id, &kind, &model, &depth, &tool_text, "", "").await {
+                        match save_profile(&id, &id, &kind, &model, &depth, &tool_text, "", "", offline_text).await {
                             Ok(_) => {
                                 set_save_conflict.set(false);
                                 set_loop_depth.set(loop_field::depth_after_save_or_switch());
-                                set_saved.set(load_saved().await);
+                                let rows = load_saved().await;
+                                apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
+                                set_saved.set(rows);
                                 set_run_error.set(String::new());
                             }
                             Err(err) => {
@@ -280,12 +291,15 @@ fn App() -> impl leptos::prelude::IntoView {
                         let model = model_name.get();
                         let depth = loop_depth.get();
                         let tool_text = tools.get();
+                        let offline_text = if offline_only.get() { "true" } else { "false" };
                         spawn_local(async move {
-                            match save_profile(&id, &id, &kind, &model, &depth, &tool_text, "Keep mine", "").await {
+                            match save_profile(&id, &id, &kind, &model, &depth, &tool_text, "Keep mine", "", offline_text).await {
                                 Ok(_) => {
                                     set_save_conflict.set(false);
                                     set_loop_depth.set(loop_field::depth_after_save_or_switch());
-                                    set_saved.set(load_saved().await);
+                                    let rows = load_saved().await;
+                                    apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
+                                    set_saved.set(rows);
                                     set_run_error.set(String::new());
                                 }
                                 Err(err) => {
@@ -308,12 +322,15 @@ fn App() -> impl leptos::prelude::IntoView {
                         let model = model_name.get();
                         let depth = loop_depth.get();
                         let tool_text = tools.get();
+                        let offline_text = if offline_only.get() { "true" } else { "false" };
                         spawn_local(async move {
-                            match save_profile(&id, &id, &kind, &model, &depth, &tool_text, "Keep theirs", "").await {
+                            match save_profile(&id, &id, &kind, &model, &depth, &tool_text, "Keep theirs", "", offline_text).await {
                                 Ok(_) => {
                                     set_save_conflict.set(false);
                                     set_loop_depth.set(loop_field::depth_after_save_or_switch());
-                                    set_saved.set(load_saved().await);
+                                    let rows = load_saved().await;
+                                    apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
+                                    set_saved.set(rows);
                                     set_run_error.set(String::new());
                                 }
                                 Err(err) => {
@@ -339,11 +356,14 @@ fn App() -> impl leptos::prelude::IntoView {
                         let depth = loop_depth.get();
                         let tool_text = tools.get();
                         let copy_id = save_copy_id.get();
+                        let offline_text = if offline_only.get() { "true" } else { "false" };
                         spawn_local(async move {
-                            match save_profile(&id, &id, &kind, &model, &depth, &tool_text, "Save as copy", &copy_id).await {
+                            match save_profile(&id, &id, &kind, &model, &depth, &tool_text, "Save as copy", &copy_id, offline_text).await {
                                 Ok(_) => {
                                     set_save_conflict.set(false);
-                                    set_saved.set(load_saved().await);
+                                    let rows = load_saved().await;
+                                    apply_saved_offline(&copy_id, &rows, set_offline_only, set_readiness);
+                                    set_saved.set(rows);
                                     set_run_error.set(String::new());
                                 }
                                 Err(err) => {
@@ -498,6 +518,8 @@ fn App() -> impl leptos::prelude::IntoView {
                         }
                     });
                 }>"Copy"</button>
+                <h1>"Network needs"</h1>
+                <p id="offline-readiness">{move || readiness.get()}</p>
                 <label for="prompt">"Prompt"</label>
                 <input id="prompt" type="text" on:input=move |ev| set_prompt.set(event_target_value(&ev))/>
                 <button id="run-profile" on:click=move |_| {
@@ -713,7 +735,7 @@ fn App() -> impl leptos::prelude::IntoView {
                     });
                 }>"Delete notes"</button>
                 <label for="stay">{screen.controls[4].label}</label>
-                <input id="stay" type="checkbox" prop:checked=offline/>
+                <input id="stay" type="checkbox" prop:checked=move || offline_only.get() on:change=move |ev| set_offline_only.set(event_target_checked(&ev))/>
                 <p>{screen.controls[4].help}</p>
             </section>
             <p id="version">{version}</p>
@@ -861,6 +883,20 @@ async fn load_saved() -> Vec<loop_field::ListedProfile> {
     loop_field::rows_from_list(&text)
 }
 
+#[cfg(target_arch = "wasm32")]
+fn apply_saved_offline(
+    id: &str,
+    rows: &[loop_field::ListedProfile],
+    set_offline_only: leptos::prelude::WriteSignal<bool>,
+    set_readiness: leptos::prelude::WriteSignal<String>,
+) {
+    use leptos::prelude::Set;
+    if let Some(row) = rows.iter().find(|row| row.id == id) {
+        set_offline_only.set(row.offline_only);
+        set_readiness.set(loop_field::readiness_text(&row.needs_network));
+    }
+}
+
 /// Read-only fixture for the screen helper. The saved list comes from the shell.
 /// The shell saves through the profile store.
 struct PageProfiles;
@@ -917,6 +953,7 @@ mod tests {
             "toVersion",
             "saveChoice",
             "copyId",
+            "offlineOnly",
             "mode",
             "receiverId",
             "scope",
@@ -954,6 +991,10 @@ mod tests {
         assert!(page.contains("Export notes"));
         assert!(page.contains("Delete notes"));
         assert!(page.contains("These notes stay with this profile until you delete them."));
+        assert!(page.contains("Stay on this computer"));
+        assert!(page.contains("This blocks network access by the modules in this profile."));
+        assert!(page.contains("Network needs"));
+        assert!(page.contains("offline-readiness"));
         assert!(page.contains("A profile cannot share with itself."));
         assert!(page.contains("The profile lock is not allowed."));
         assert!(page.contains("the profile lock is not allowed"));
@@ -1004,6 +1045,7 @@ mod tests {
         assert!(source.contains("\"loopDepth\""));
         assert!(source.contains("\"saveChoice\""));
         assert!(source.contains("\"copyId\""));
+        assert!(source.contains("\"offlineOnly\""));
         assert!(!source.contains("\"save_choice\""));
         assert!(!source.contains("\"copy_id\""));
         assert!(source.contains("\"templateId\""));

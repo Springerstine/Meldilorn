@@ -143,6 +143,16 @@ pub enum CoreDeny {
     BadPath,
     DuplicatePath,
     EmptyManifest,
+    OfflineOnly,
+}
+
+/// WHILE a profile is offline only, a module network grant fails closed.
+pub fn check_network_grant(offline_only: bool) -> Result<(), CoreDeny> {
+    if offline_only {
+        Err(CoreDeny::OfflineOnly)
+    } else {
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,6 +205,7 @@ impl fmt::Display for CoreDeny {
             CoreDeny::BadPath => "bad granted path",
             CoreDeny::DuplicatePath => "the manifest repeats a path",
             CoreDeny::EmptyManifest => "the manifest is empty",
+            CoreDeny::OfflineOnly => "this profile stays on this computer",
         })
     }
 }

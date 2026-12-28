@@ -192,8 +192,10 @@ pub fn check_imported_profile(
         None
     };
     let local = owner_id_from_bytes(local_owner);
+    let offline_only = read_bundle_offline_only(fields)?;
     let profile = Profile::new_with_model(profile_id, &local, name, tools, model)
-        .map_err(|_| BundleError::BadName)?;
+        .map_err(|_| BundleError::BadName)?
+        .with_offline_only(offline_only);
     Ok(ImportedProfile {
         profile,
         modules,
@@ -255,6 +257,10 @@ fn bundle_value(profile: &Profile, pins: &[ModulePin], secret_names: &[&str]) ->
         ("tools".to_string(), JsonValue::Array(tools)),
         ("secret_names".to_string(), JsonValue::Array(names)),
         ("modules".to_string(), JsonValue::Array(modules)),
+        (
+            "offline_only".to_string(),
+            JsonValue::Bool(profile.offline_only()),
+        ),
     ];
     if let Some(model) = profile.model() {
         fields.push(("model".to_string(), super::codec::model_value(model)));
@@ -272,13 +278,33 @@ fn bundle_has_model(fields: &[(String, JsonValue)]) -> Result<bool, BundleError>
         "secret_names",
         "modules",
     ];
-    if super::codec::exact_keys(fields, &base).is_ok() {
+    if keys_match(fields, &base) {
         return Ok(false);
     }
     let mut with_model = base.to_vec();
     with_model.push("model");
-    super::codec::exact_keys(fields, &with_model).map_err(|_| BundleError::Codec)?;
-    Ok(true)
+    if keys_match(fields, &with_model) {
+        return Ok(true);
+    }
+    Err(BundleError::Codec)
+}
+
+fn keys_match(fields: &[(String, JsonValue)], base: &[&str]) -> bool {
+    if super::codec::exact_keys(fields, base).is_ok() {
+        return true;
+    }
+    let mut with_flag = base.to_vec();
+    with_flag.push("offline_only");
+    super::codec::exact_keys(fields, &with_flag).is_ok()
+}
+
+fn read_bundle_offline_only(fields: &[(String, JsonValue)]) -> Result<bool, BundleError> {
+    if fields.iter().all(|(key, _)| key != "offline_only") {
+        return Ok(false);
+    }
+    required(fields, "offline_only")?
+        .boolean()
+        .map_err(|_| BundleError::Codec)
 }
 
 fn read_bundle_model(value: &JsonValue) -> Result<ModelRef, BundleError> {
@@ -480,7 +506,9 @@ fn pin_list(value: &JsonValue) -> Result<Vec<ModulePin>, BundleError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_pin, export_profile, import_profile, pin_module, BundleError};
+    use super::{
+        check_imported_profile, check_pin, export_profile, import_profile, pin_module, BundleError,
+    };
     use crate::model::{LocalKind, LoopDepth, ModelRef};
     use crate::profile::Profile;
     use crate::safety::{AuditError, AuditPort, AuditRow};
@@ -755,5 +783,25 @@ mod tests {
                 assert!(export_profile(&profile, &[], &[], &[]).is_err());
             }
         }
+    }
+
+    #[test]
+    fn bundle_offline_only_round_trips_and_old_text_loads_as_false() {
+        let local = owner_id_from_bytes(&owner());
+        let other = [9u8; 16];
+        let mut audit = Rec(Vec::new());
+        let profile = Profile::new("home", &local, "Home", vec!["search".to_string()])
+            .expect("profile")
+            .with_offline_only(true);
+        let bytes = export_profile(&profile, &[], &[], &[]).expect("export");
+        let text = std::str::from_utf8(&bytes).expect("utf8");
+        assert!(text.contains("\"offline_only\":true"));
+        let loaded = import_profile(&bytes, &other, &[], &mut audit).expect("import");
+        assert!(loaded.profile.offline_only());
+        let old = br#"{"schema_version":0,"profile_id":"home","owner_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Home","tools":["search"],"secret_names":[],"modules":[]}"#;
+        let old_loaded = check_imported_profile(old, &other, &[]).expect("old");
+        assert!(!old_loaded.profile.offline_only());
+        let bad = text.replace("\"offline_only\":true", "\"offline_only\":\"true\"");
+        assert!(check_imported_profile(bad.as_bytes(), &other, &[]).is_err());
     }
 }

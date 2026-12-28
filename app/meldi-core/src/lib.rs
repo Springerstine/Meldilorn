@@ -27,6 +27,7 @@ mod hold;
 mod host_file;
 mod memory;
 mod model;
+mod offline;
 mod owner_fs;
 mod port;
 mod profile;
@@ -54,12 +55,18 @@ pub use bench::{
     SPARK_X26, STATUS_READ_CAP, WARMUP_MAX,
 };
 pub use contract::{ModuleContract, PermissionManifest, ACCEPTED_MAJOR, MODULE_TYPES};
-pub use grant::{Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest, OpenedGrant};
+pub use grant::{
+    check_network_grant, Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest,
+    OpenedGrant,
+};
 pub use hold::{HoldError, PathHold, PathHoldPlan, SandboxTier};
 pub use memory::{MemoryError, MemoryMode, MemoryPort, MemoryRow, MemoryStore};
 pub use model::{
     decode_run_view, encode_run_view, ClientError, LocalAnswer, LocalKind, LocalModelPort,
     LocalTarget, LoopDepth, LoopDepthStatus, ModelRef,
+};
+pub use offline::{
+    allow_model_call, allow_profile_run, modules_that_need_network, url_is_loopback,
 };
 pub use profile::{
     chat_stream_chunk, check_imported_profile, check_pin, export_profile, import_profile,

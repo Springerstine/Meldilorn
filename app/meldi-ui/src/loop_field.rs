@@ -43,8 +43,23 @@ pub fn display_run_error(raw: &str) -> String {
         "A pinned module is missing or changed.".to_string()
     } else if raw.contains("the profile lock is not allowed") {
         "The profile lock is not allowed.".to_string()
+    } else if raw.contains("this profile stays on this computer") {
+        "This profile stays on this computer.".to_string()
     } else {
         "The model did not answer.".to_string()
+    }
+}
+
+/// Plain readiness text. An empty list means no module needs the network.
+pub fn readiness_text(needs_network: &[String]) -> String {
+    if needs_network.is_empty() {
+        "No module in this profile needs the network.".to_string()
+    } else {
+        needs_network
+            .iter()
+            .map(|name| format!("{name} needs the network."))
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 }
 
@@ -71,6 +86,8 @@ pub struct ListedProfile {
     pub id: String,
     pub label: String,
     pub loop_depth: Option<u8>,
+    pub offline_only: bool,
+    pub needs_network: Vec<String>,
 }
 
 /// Parse the shell profile list with the core JSON parser.
@@ -84,6 +101,8 @@ pub fn listed_profiles(json: &str) -> Vec<ListedProfile> {
                 .loop_depth
                 .and_then(LoopDepth::new)
                 .map(|depth| depth.get()),
+            offline_only: row.offline_only,
+            needs_network: row.needs_network,
         })
         .collect()
 }
@@ -152,8 +171,8 @@ pub fn rows_from_list(json: &str) -> Vec<ListedProfile> {
 mod tests {
     use super::{
         depth_after_save_or_switch, depth_for_selected_row, depth_text, display_run_error,
-        labels_from_profile_list, listed_profiles, parse_loop_field, rows_from_list,
-        starters_from_list, status_label, LOOP_DEPTH_UNSUPPORTED,
+        labels_from_profile_list, listed_profiles, parse_loop_field, readiness_text,
+        rows_from_list, starters_from_list, status_label, LOOP_DEPTH_UNSUPPORTED,
     };
     use meldi_core::{decode_run_view, encode_run_view, LoopDepth};
 
@@ -287,6 +306,26 @@ mod tests {
         assert_ne!(
             depth_for_selected_row(rows[0].loop_depth),
             depth_after_save_or_switch()
+        );
+    }
+
+    #[test]
+    fn readiness_names_each_module_that_needs_the_network() {
+        assert_eq!(
+            readiness_text(&[]),
+            "No module in this profile needs the network."
+        );
+        assert_eq!(
+            readiness_text(&["fetch_page".to_string()]),
+            "fetch_page needs the network."
+        );
+        let list = r#"[{"id":"home","name":"Home","kind":"ollama","model":"llama3","version":1,"loop_depth":null,"offline_only":true,"needs_network":["fetch_page"]}]"#;
+        let rows = rows_from_list(list);
+        assert!(rows[0].offline_only);
+        assert_eq!(rows[0].needs_network, vec!["fetch_page".to_string()]);
+        assert_eq!(
+            display_run_error("this profile stays on this computer"),
+            "This profile stays on this computer."
         );
     }
 }

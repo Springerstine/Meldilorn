@@ -40,7 +40,7 @@ pub fn editor_controls() -> &'static [Control] {
         },
         Control {
             label: "Stay on this computer",
-            help: "This keeps the profile on this computer.",
+            help: "This blocks network access by the modules in this profile.",
         },
     ]
 }

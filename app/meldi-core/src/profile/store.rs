@@ -259,6 +259,7 @@ impl ProfileStore {
             profile.name(),
             profile.tools().to_vec(),
             profile.model().cloned(),
+            profile.offline_only(),
         )
         .map_err(|_| StoreError::BadId)?;
         let bytes = self

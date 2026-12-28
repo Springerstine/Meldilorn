@@ -723,7 +723,7 @@ fn codec_round_trips_a_profile() {
     assert!(back.model().is_none());
     assert_eq!(
         bytes,
-        br#"{"schema_version":0,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["planner"]}}"#
+        br#"{"schema_version":0,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["planner"]},"offline_only":false}"#
     );
     assert_eq!(codec.encode_lock(), b"{}");
     let reordered = br#"{"name":"work","modules":{"tools":["planner"]},"owner_id":"owner","profile_id":"p","schema_version":0}"#;
@@ -1021,4 +1021,101 @@ fn save_with_pins_rejects_duplicate_module_ids() {
     assert_eq!(err, StoreError::Codec);
     assert_eq!(scratch.store.history("p").expect("history").len(), 1);
     assert!(scratch.store.pins("p").expect("pins").is_empty());
+}
+
+#[test]
+fn a_missing_offline_only_field_loads_as_false() {
+    let codec = StrictJson;
+    let old = br#"{"schema_version":0,"profile_id":"p","owner_id":"o","name":"n","modules":{"tools":[]}}"#;
+    let loaded = codec.decode_profile(old).expect("old");
+    assert!(!loaded.offline_only());
+}
+
+#[test]
+fn offline_only_round_trips_and_rejects_a_bad_type() {
+    let codec = StrictJson;
+    let profile = sample("p", &["planner"]).with_offline_only(true);
+    let bytes = codec.encode_profile(&profile).expect("encode");
+    let text = std::str::from_utf8(&bytes).expect("utf8");
+    assert!(text.contains("\"offline_only\":true"));
+    assert!(codec.decode_profile(&bytes).expect("round").offline_only());
+    let bad = br#"{"schema_version":0,"profile_id":"p","owner_id":"o","name":"n","modules":{"tools":[]},"offline_only":"true"}"#;
+    assert!(codec.decode_profile(bad).is_err());
+}
+
+#[test]
+fn offline_only_survives_history_rollback_copy_and_save_choices() {
+    let mut scratch = Scratch::new();
+    let first = sample("p", &["planner"]).with_offline_only(true);
+    scratch.store.save(&first, None, None).expect("first");
+    let second = sample("p", &["planner", "calendar"]).with_offline_only(true);
+    scratch.store.save(&second, None, None).expect("second");
+    assert!(scratch.store.profile_at("p", 1).expect("v1").offline_only());
+    scratch.store.rollback("p", 1, None).expect("rollback");
+    assert!(scratch
+        .store
+        .profile_at("p", 3)
+        .expect("rolled")
+        .offline_only());
+    scratch.store.copy("p", "q").expect("copy");
+    assert!(scratch
+        .store
+        .profile_at("q", 1)
+        .expect("copy")
+        .offline_only());
+
+    write_outside(
+        &scratch.root,
+        "p",
+        r#"{"schema_version":0,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["theirs"]},"offline_only":true}"#,
+        "{}",
+    );
+    let mine = sample("p", &["mine"]).with_offline_only(true);
+    scratch
+        .store
+        .save(&mine, None, Some(SaveChoice::KeepMine))
+        .expect("keep mine");
+    assert!(scratch
+        .store
+        .profile_at("p", scratch.store.latest("p").expect("latest").id())
+        .expect("mine")
+        .offline_only());
+
+    write_outside(
+        &scratch.root,
+        "p",
+        r#"{"schema_version":0,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["theirs"]},"offline_only":true}"#,
+        "{}",
+    );
+    let caller = sample("p", &["caller"]).with_offline_only(false);
+    scratch
+        .store
+        .save(&caller, None, Some(SaveChoice::KeepTheirs))
+        .expect("keep theirs");
+    assert!(scratch
+        .store
+        .profile_at("p", scratch.store.latest("p").expect("latest").id())
+        .expect("theirs")
+        .offline_only());
+
+    write_outside(
+        &scratch.root,
+        "p",
+        r#"{"schema_version":0,"profile_id":"p","owner_id":"owner","name":"work","modules":{"tools":["disk"]},"offline_only":true}"#,
+        "{}",
+    );
+    let copy_src = sample("p", &["copy"]).with_offline_only(true);
+    scratch
+        .store
+        .save(
+            &copy_src,
+            None,
+            Some(SaveChoice::SaveAsCopy { new_id: "r" }),
+        )
+        .expect("save as copy");
+    assert!(scratch
+        .store
+        .profile_at("r", 1)
+        .expect("copied")
+        .offline_only());
 }
