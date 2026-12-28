@@ -161,14 +161,14 @@ mod tests {
             Err(KeystoreError::BadName)
         );
         assert_eq!(KeyName::parse("openai/"), Err(KeystoreError::BadName));
-        assert_eq!(KeyName::parse("s3cret=value"), Err(KeystoreError::BadName));
+        assert_eq!(KeyName::parse("not-a-name"), Err(KeystoreError::BadName));
     }
 
     #[test]
     fn debug_redacts_the_secret_bytes() {
-        let secret = SecretBytes::new(b"secret-value-xyz".to_vec());
+        let secret = SecretBytes::new(b"hidden-bytes-xyz".to_vec());
         let shown = format!("{secret:?}");
-        assert!(!shown.contains("secret-value-xyz"));
+        assert!(!shown.contains("hidden-bytes-xyz"));
         assert!(shown.contains("<redacted>"));
     }
 

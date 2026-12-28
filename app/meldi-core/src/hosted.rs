@@ -220,19 +220,19 @@ mod tests {
     fn debug_redacts_the_prompt_and_the_model() {
         let target = HostedTarget {
             kind: HostedKind::OpenAi,
-            model: "model-secret-xyz",
+            model: "hidden-model-xyz",
             key_name: "openai/home",
-            prompt: "prompt-secret-xyz",
+            prompt: "hidden-prompt-xyz",
         };
         let shown = format!("{target:?}");
-        assert!(!shown.contains("model-secret-xyz"));
-        assert!(!shown.contains("prompt-secret-xyz"));
+        assert!(!shown.contains("hidden-model-xyz"));
+        assert!(!shown.contains("hidden-prompt-xyz"));
         assert!(shown.contains("openai/home"));
         let answer = HostedAnswer {
-            text: "answer-secret-xyz".to_string(),
+            text: "hidden-answer-xyz".to_string(),
         };
         let shown = format!("{answer:?}");
-        assert!(!shown.contains("answer-secret-xyz"));
+        assert!(!shown.contains("hidden-answer-xyz"));
     }
 
     #[test]
