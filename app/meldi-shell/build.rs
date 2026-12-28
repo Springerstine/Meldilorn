@@ -28,6 +28,9 @@ fn main() {
             "start_share",
             "turn_off_share",
             "choose_share",
+            "list_memory",
+            "export_memory",
+            "delete_memory",
         ]);
         let attrs = tauri_build::Attributes::new().app_manifest(manifest);
         if let Err(error) = tauri_build::try_build(attrs) {

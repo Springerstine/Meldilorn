@@ -265,6 +265,24 @@ fn choose_share(
 }
 
 #[cfg(feature = "shell")]
+#[tauri::command]
+fn list_memory(state: tauri::State<'_, demo::Demo>, id: String) -> Result<String, String> {
+    demo::list_memory(state.owner_dir(), &id)
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn export_memory(state: tauri::State<'_, demo::Demo>, id: String) -> Result<String, String> {
+    demo::export_memory(state.owner_dir(), &id)
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn delete_memory(state: tauri::State<'_, demo::Demo>, id: String) -> Result<(), String> {
+    demo::delete_memory(state.owner_dir(), &id)
+}
+
+#[cfg(feature = "shell")]
 fn run_shell() {
     use tauri::Manager;
 
@@ -305,7 +323,10 @@ fn run_shell() {
             share_status,
             start_share,
             turn_off_share,
-            choose_share
+            choose_share,
+            list_memory,
+            export_memory,
+            delete_memory
         ])
         .build(tauri::generate_context!())
         .expect("meldi-shell failed");
@@ -392,6 +413,9 @@ mod tests {
             "allow-start-share",
             "allow-turn-off-share",
             "allow-choose-share",
+            "allow-list-memory",
+            "allow-export-memory",
+            "allow-delete-memory",
         ] {
             assert!(caps.contains(name), "{name}");
         }
@@ -416,6 +440,9 @@ mod tests {
         assert!(build.contains("\"start_share\""));
         assert!(build.contains("\"turn_off_share\""));
         assert!(build.contains("\"choose_share\""));
+        assert!(build.contains("\"list_memory\""));
+        assert!(build.contains("\"export_memory\""));
+        assert!(build.contains("\"delete_memory\""));
         assert!(!build.contains('*'));
         assert!(!build.contains("not_allowed"));
         assert!(!caps.contains("core:default"));
@@ -504,10 +531,10 @@ mod tests {
 #[cfg(all(test, feature = "shell-test"))]
 mod runtime {
     use super::{
-        app_version, choose_share, copy_profile, deny_profile, diff_versions, export_profile,
-        import_profile, list_profiles, list_templates, list_versions, memory_mode, pin_module,
-        rollback_profile, run_profile, save_profile, set_memory_mode, share_status,
-        start_from_template, start_share, turn_off_share,
+        app_version, choose_share, copy_profile, delete_memory, deny_profile, diff_versions,
+        export_memory, export_profile, import_profile, list_memory, list_profiles, list_templates,
+        list_versions, memory_mode, pin_module, rollback_profile, run_profile, save_profile,
+        set_memory_mode, share_status, start_from_template, start_share, turn_off_share,
     };
     use std::time::{Duration, Instant};
     use tauri::Manager;
@@ -593,7 +620,10 @@ mod runtime {
                 share_status,
                 start_share,
                 turn_off_share,
-                choose_share
+                choose_share,
+                list_memory,
+                export_memory,
+                delete_memory
             ])
             .build(tauri::generate_context!())
             .expect("mock app");
@@ -787,6 +817,35 @@ mod runtime {
         let mode_got = mode_got.expect("id is the page key for memory_mode");
         let mode_text = mode_got.deserialize::<String>().expect("mode text");
         assert_eq!(mode_text, "long-term");
+        let listed_notes = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "list_memory",
+                url.clone(),
+                serde_json::json!({ "id": "research" }),
+            ),
+        );
+        let listed_notes = listed_notes.expect("id is the page key for list_memory");
+        let listed_text = listed_notes.deserialize::<String>().expect("notes text");
+        assert_eq!(listed_text, "{\"notes\":[]}");
+        let exported_notes = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "export_memory",
+                url.clone(),
+                serde_json::json!({ "id": "research" }),
+            ),
+        );
+        exported_notes.expect("id is the page key for export_memory");
+        let deleted_notes = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "delete_memory",
+                url.clone(),
+                serde_json::json!({ "id": "research" }),
+            ),
+        );
+        deleted_notes.expect("id is the page key for delete_memory");
         let notes = tauri::test::get_ipc_response(
             &webview,
             invoke_args(

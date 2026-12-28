@@ -813,6 +813,9 @@ pub fn start_share(
     if !share_name_ok(id) || !share_name_ok(receiver_id) {
         return Err("the profile id is not allowed".to_string());
     }
+    if id == receiver_id {
+        return Err("a profile cannot share with itself".to_string());
+    }
     if parse_scope_name(scope).is_err() {
         return Err("the scope name is not allowed".to_string());
     }
@@ -864,6 +867,99 @@ fn parse_share_choice(choice: &str) -> Result<ShareChoice, String> {
         DECIDE_LATER => Ok(ShareChoice::NoAnswer),
         _ => Err("the share choice is not allowed".to_string()),
     }
+}
+
+/// List stored notes for one saved profile. Session notes are not stored.
+pub fn list_memory(owner_dir: &Path, id: &str) -> Result<String, String> {
+    stored_notes_json(
+        owner_dir,
+        id,
+        "memory-view",
+        "the stored notes were not read",
+    )
+}
+
+/// Export stored notes for one saved profile. The text matches the list.
+pub fn export_memory(owner_dir: &Path, id: &str) -> Result<String, String> {
+    stored_notes_json(
+        owner_dir,
+        id,
+        "memory-export",
+        "the stored notes were not exported",
+    )
+}
+
+/// Delete stored notes for one saved profile. The memory mode stays.
+pub fn delete_memory(owner_dir: &Path, id: &str) -> Result<(), String> {
+    let profile = require_readable_profile(owner_dir, id)?;
+    let allow = AuditRow::workflow_event(profile.owner_id(), Outcome::Allow, "memory-delete");
+    append_audit(owner_dir, allow)?;
+    let mut store = match open_memory(owner_dir) {
+        Ok(store) => store,
+        Err(err) => {
+            let deny = AuditRow::workflow_event(profile.owner_id(), Outcome::Deny, "memory-delete");
+            append_audit(owner_dir, deny)?;
+            return Err(err);
+        }
+    };
+    if store.delete_stored(id).is_err() {
+        let deny = AuditRow::workflow_event(profile.owner_id(), Outcome::Deny, "memory-delete");
+        append_audit(owner_dir, deny)?;
+        return Err("the stored notes were not deleted".to_string());
+    }
+    Ok(())
+}
+
+fn stored_notes_json(
+    owner_dir: &Path,
+    id: &str,
+    action: &'static str,
+    fail: &'static str,
+) -> Result<String, String> {
+    let profile = require_readable_profile(owner_dir, id)?;
+    let allow = AuditRow::workflow_event(profile.owner_id(), Outcome::Allow, action);
+    append_audit(owner_dir, allow)?;
+    let store = match open_memory(owner_dir) {
+        Ok(store) => store,
+        Err(_) => {
+            let deny = AuditRow::workflow_event(profile.owner_id(), Outcome::Deny, action);
+            append_audit(owner_dir, deny)?;
+            return Err(fail.to_string());
+        }
+    };
+    let rows = match store.stored_rows(id) {
+        Ok(rows) => rows,
+        Err(_) => {
+            let deny = AuditRow::workflow_event(profile.owner_id(), Outcome::Deny, action);
+            append_audit(owner_dir, deny)?;
+            return Err(fail.to_string());
+        }
+    };
+    match encode_notes(&rows) {
+        Ok(text) => Ok(text),
+        Err(_) => {
+            let deny = AuditRow::workflow_event(profile.owner_id(), Outcome::Deny, action);
+            append_audit(owner_dir, deny)?;
+            Err(fail.to_string())
+        }
+    }
+}
+
+fn encode_notes(rows: &[meldi_core::MemoryRow]) -> Result<String, String> {
+    let mut out = String::from("{\"notes\":[");
+    for (index, row) in rows.iter().enumerate() {
+        let text = std::str::from_utf8(row.bytes()).map_err(|_| "utf8".to_string())?;
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"scope\":");
+        push_json(&mut out, row.scope_name());
+        out.push_str(",\"text\":");
+        push_json(&mut out, text);
+        out.push('}');
+    }
+    out.push_str("]}");
+    Ok(out)
 }
 
 /// Apply one turn-off label.
@@ -1546,12 +1642,12 @@ fn listen_text(err: ListenError) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        choose_share, copy_profile, deny_profile, diff_versions, ensure_notes,
-        export_saved_profile, import_saved_profile, list_notes, list_profiles, list_templates,
-        list_versions, memory_mode, pin_saved_module, read_note, resume_profile_allowing,
-        rollback_profile, run_profile, run_profile_allowing, save_profile, save_profile_choice,
-        save_store_error, set_memory_mode, share_status, start_from_template, start_share,
-        turn_off_share, Demo, LoopDepthAudit, PageSave, OWNER_ID, TOOL_OUTPUT_CAP,
+        choose_share, copy_profile, delete_memory, deny_profile, diff_versions, ensure_notes,
+        export_memory, export_saved_profile, import_saved_profile, list_memory, list_notes,
+        list_profiles, list_templates, list_versions, memory_mode, pin_saved_module, read_note,
+        resume_profile_allowing, rollback_profile, run_profile, run_profile_allowing, save_profile,
+        save_profile_choice, save_store_error, set_memory_mode, share_status, start_from_template,
+        start_share, turn_off_share, Demo, LoopDepthAudit, PageSave, OWNER_ID, TOOL_OUTPUT_CAP,
     };
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -3116,6 +3212,174 @@ mod tests {
         assert!(page.contains("End with no copy"));
         assert!(page.contains("Turn sharing back on"));
         assert!(page.contains("Decide later"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_profile_cannot_share_with_itself() {
+        let root = private_dir("meldi-self-share");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        let refused = start_share(&root, "home", "home", "notes", "yes").expect_err("self");
+        assert_eq!(refused, "a profile cannot share with itself");
+        assert_eq!(
+            share_status(&root, "home").expect("none"),
+            "{\"state\":\"none\"}"
+        );
+        let page = include_str!("../../meldi-ui/src/main.rs");
+        assert!(page.contains("A profile cannot share with itself."));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn end_with_no_copy_ends_the_share() {
+        let root = private_dir("meldi-end-copy");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        save_profile(&root, "notes", "Notes", "ollama", "llama3", None, "").expect("save");
+        start_share(&root, "home", "notes", "notes", "yes").expect("share");
+        turn_off_share(&root, "home").expect("off");
+        choose_share(&root, "home", "End with no copy").expect("end");
+        assert_eq!(
+            share_status(&root, "home").expect("ended"),
+            "{\"state\":\"none\"}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_page_views_exports_and_deletes_stored_notes() {
+        let root = private_dir("meldi-memory-notes");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        assert_eq!(list_memory(&root, "home").expect("empty"), "{\"notes\":[]}");
+        set_memory_mode(&root, "home", "long-term").expect("long-term");
+        {
+            let mut store = meldi_store::open(&root).expect("open");
+            store.put("home", b"kept-note").expect("put");
+        }
+        let listed = list_memory(&root, "home").expect("list");
+        assert!(listed.contains("kept-note"));
+        assert_eq!(export_memory(&root, "home").expect("export"), listed);
+        set_memory_mode(&root, "home", "session").expect("session");
+        {
+            let mut store = meldi_store::open(&root).expect("open session");
+            store.put("home", b"session-note").expect("session put");
+        }
+        let after_session = list_memory(&root, "home").expect("stored only");
+        assert!(after_session.contains("kept-note"));
+        assert!(!after_session.contains("session-note"));
+        delete_memory(&root, "home").expect("delete");
+        assert_eq!(list_memory(&root, "home").expect("gone"), "{\"notes\":[]}");
+        assert_eq!(memory_mode(&root, "home").expect("mode"), "session");
+        set_memory_mode(&root, "home", "long-term").expect("long-term again");
+        {
+            let mut store = meldi_store::open(&root).expect("open again");
+            store.put("home", b"kept-note").expect("put again");
+        }
+        delete_memory(&root, "home").expect("delete long-term");
+        assert_eq!(list_memory(&root, "home").expect("gone"), "{\"notes\":[]}");
+        assert_eq!(memory_mode(&root, "home").expect("kept mode"), "long-term");
+        let missing = list_memory(&root, "absent").expect_err("missing");
+        assert_eq!(missing, "the profile was not found");
+        let missing_export = export_memory(&root, "absent").expect_err("missing export");
+        assert_eq!(missing_export, "the profile was not found");
+        let missing_delete = delete_memory(&root, "absent").expect_err("missing delete");
+        assert_eq!(missing_delete, "the profile was not found");
+        let page = include_str!("../../meldi-ui/src/main.rs");
+        assert!(page.contains("Show notes"));
+        assert!(page.contains("Export notes"));
+        assert!(page.contains("Delete notes"));
+        assert!(page.contains("These notes stay with this profile until you delete them."));
+        let bind = include_str!("../../meldi-ui/src/bind.rs");
+        assert!(bind.contains("list_memory"));
+        assert!(bind.contains("export_memory"));
+        assert!(bind.contains("delete_memory"));
+        assert!(bind.contains("\"id\""));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_note_that_is_not_utf8_is_refused() {
+        let root = private_dir("meldi-notes-utf8");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        set_memory_mode(&root, "home", "long-term").expect("long-term");
+        {
+            let mut store = meldi_store::open(&root).expect("open");
+            store.put("home", &[0xff, 0xfe]).expect("put");
+        }
+        let listed = list_memory(&root, "home").expect_err("utf8");
+        assert_eq!(listed, "the stored notes were not read");
+        let exported = export_memory(&root, "home").expect_err("utf8 export");
+        assert_eq!(exported, "the stored notes were not exported");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_legacy_id_can_view_export_and_delete_stored_notes() {
+        let root = private_dir("meldi-legacy-notes");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        let from = root.join("profiles").join("home");
+        let to = root.join("profiles").join("bad:id");
+        std::fs::rename(&from, &to).expect("rename");
+        for path in [
+            to.join("profile.json"),
+            to.join("versions").join("1").join("profile.json"),
+        ] {
+            let text = std::fs::read_to_string(&path).expect("read");
+            std::fs::write(
+                &path,
+                text.replace("\"profile_id\":\"home\"", "\"profile_id\":\"bad:id\""),
+            )
+            .expect("write");
+        }
+        set_memory_mode(&root, "bad:id", "long-term").expect("long-term");
+        {
+            let mut store = meldi_store::open(&root).expect("open");
+            store.put("bad:id", b"kept-note").expect("put");
+        }
+        let listed = list_memory(&root, "bad:id").expect("list");
+        assert!(listed.contains("kept-note"));
+        assert_eq!(export_memory(&root, "bad:id").expect("export"), listed);
+        delete_memory(&root, "bad:id").expect("delete");
+        assert_eq!(
+            list_memory(&root, "bad:id").expect("gone"),
+            "{\"notes\":[]}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_memory_notes_command_records_allow_and_deny() {
+        let root = private_dir("meldi-notes-audit");
+        save_profile(&root, "home", "Home", "ollama", "llama3", None, "").expect("save");
+        set_memory_mode(&root, "home", "long-term").expect("long-term");
+        {
+            let mut store = meldi_store::open(&root).expect("open");
+            store.put("home", b"kept-note").expect("put");
+        }
+        list_memory(&root, "home").expect("list");
+        export_memory(&root, "home").expect("export");
+        delete_memory(&root, "home").expect("delete");
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert_eq!(count_label_rows(&audit, "memory-view", "allow"), 1);
+        assert_eq!(count_label_rows(&audit, "memory-export", "allow"), 1);
+        assert_eq!(count_label_rows(&audit, "memory-delete", "allow"), 1);
+        assert!(!audit.contains("kept-note"));
+        let db = root.join("memory").join("home").join("memory.sqlite");
+        std::fs::remove_file(&db).expect("remove");
+        std::fs::create_dir(&db).expect("block");
+        let failed_list = list_memory(&root, "home").expect_err("deny list");
+        assert_eq!(failed_list, "the stored notes were not read");
+        let failed_export = export_memory(&root, "home").expect_err("deny export");
+        assert_eq!(failed_export, "the stored notes were not exported");
+        let failed_delete = delete_memory(&root, "home").expect_err("deny delete");
+        assert_eq!(failed_delete, "the stored notes were not deleted");
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert_eq!(count_label_rows(&audit, "memory-view", "allow"), 2);
+        assert_eq!(count_label_rows(&audit, "memory-view", "deny"), 1);
+        assert_eq!(count_label_rows(&audit, "memory-export", "allow"), 2);
+        assert_eq!(count_label_rows(&audit, "memory-export", "deny"), 1);
+        assert_eq!(count_label_rows(&audit, "memory-delete", "allow"), 2);
+        assert_eq!(count_label_rows(&audit, "memory-delete", "deny"), 1);
+        assert!(!audit.contains("kept-note"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

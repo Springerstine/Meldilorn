@@ -164,6 +164,18 @@ pub async fn choose_share(id: &str, choice: &str) -> Result<JsValue, JsValue> {
     invoke_args("choose_share", object(&[("id", id), ("choice", choice)])?).await
 }
 
+pub async fn list_memory(id: &str) -> Result<JsValue, JsValue> {
+    invoke_args("list_memory", object(&[("id", id)])?).await
+}
+
+pub async fn export_memory(id: &str) -> Result<JsValue, JsValue> {
+    invoke_args("export_memory", object(&[("id", id)])?).await
+}
+
+pub async fn delete_memory(id: &str) -> Result<JsValue, JsValue> {
+    invoke_args("delete_memory", object(&[("id", id)])?).await
+}
+
 fn object(pairs: &[(&str, &str)]) -> Result<JsValue, JsValue> {
     let object = js_sys::Object::new();
     for (key, value) in pairs {
