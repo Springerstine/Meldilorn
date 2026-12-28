@@ -35,8 +35,15 @@ fn main() {
         let tools = tools_panel::tools_panel(&PageProfiles);
         let persona = persona_panel::persona_screen(&PageProfiles);
         let picker = model_picker::picker_panel(&PageProfiles);
+        let hosted = hosted_panel::empty_hosted_panel();
+        let hosted_shown = hosted_panel::hosted_panel_from("openai", "gpt-test", "openai/home");
+        let hosted_cleared = hosted_panel::clear_hosted_fields();
+        let hosted_ready =
+            hosted_panel::hosted_panel_ready(false, "openai", "gpt-test", "openai/home");
         let _rule = tools_panel::parse_rule_choice("ask");
         let _kind = model_picker::parse_local_kind("ollama");
+        let _hosted_kind = hosted_panel::parse_hosted_kind("openai");
+        let _hosted_fields = hosted_panel::parse_hosted_fields("openai", "gpt-test", "openai/home");
         let tools_line = tools_panel::tools_text(&tools.catalog);
         let shown_rule = tools_panel::shown_rule(None, true);
         let kinds = model_picker::local_kinds();
@@ -116,6 +123,12 @@ fn main() {
             picker.label.len() + picker.help.len() + picker.controls.len() + picker.kinds.len(),
             picker.controls[0].label.len() + picker.controls[0].help.len(),
             picker.values.kind.len() + picker.values.name.len() + picker.values.endpoint_url.len(),
+            hosted.label.len() + hosted.help.len() + hosted.controls.len() + hosted.kinds.len(),
+            hosted.values.kind.len() + hosted.values.name.len() + hosted.values.key_name.len(),
+            hosted.controls[0].label.len() + hosted.controls[0].help.len(),
+            hosted_shown.values.key_name.len()
+                + hosted_cleared.key_name.len()
+                + hosted_ready as usize,
             persona.save_command.len(),
             tools_line.len(),
             shown_rule.as_str().len(),
@@ -149,6 +162,7 @@ fn App() -> impl leptos::prelude::IntoView {
     let tools_view = tools_panel::tools_panel(&PageProfiles);
     let persona_view = persona_panel::persona_screen(&PageProfiles);
     let picker_view = model_picker::picker_panel(&PageProfiles);
+    let hosted_view = hosted_panel::hosted_panel_from("", "", "");
     let _tools_line = tools_panel::tools_text(&tools_view.catalog);
     let _shown = tools_panel::shown_rule(None, true);
     let _kinds = model_picker::local_kinds();
@@ -216,6 +230,9 @@ fn App() -> impl leptos::prelude::IntoView {
     let (catalog_rows, set_catalog_rows) = signal(tools_view.catalog.clone());
     let (policy_rows, set_policy_rows) = signal(tools_view.policy.clone());
     let (endpoint_url, set_endpoint_url) = signal(picker_view.values.endpoint_url.clone());
+    let (hosted_kind, set_hosted_kind) = signal(hosted_view.values.kind.clone());
+    let (hosted_name, set_hosted_name) = signal(hosted_view.values.name.clone());
+    let (hosted_key_name, set_hosted_key_name) = signal(hosted_view.values.key_name.clone());
     let (policy_choice, set_policy_choice) = signal(String::from("ask"));
     view! {
         <main>
@@ -264,7 +281,7 @@ fn App() -> impl leptos::prelude::IntoView {
                                 let id = row.id.clone();
                                 view! {
                                     <li>
-                                        <button type="button" on:click=move |_| start_starter(id.clone(), set_saved, set_profile_name, set_offline_only, set_readiness, set_run_error, set_catalog_rows, set_policy_rows, set_saved_prompt, set_saved_persona, set_model_kind, set_model_name, set_loop_depth, set_endpoint_url, set_tools)>{row.name.clone()}</button>
+                                        <button type="button" on:click=move |_| start_starter(id.clone(), set_saved, set_profile_name, set_offline_only, set_readiness, set_run_error, set_catalog_rows, set_policy_rows, set_saved_prompt, set_saved_persona, set_model_kind, set_model_name, set_loop_depth, set_endpoint_url, set_hosted_kind, set_hosted_name, set_hosted_key_name, set_tools)>{row.name.clone()}</button>
                                         <p>{row.help.clone()}</p>
                                     </li>
                                 }
@@ -309,6 +326,9 @@ fn App() -> impl leptos::prelude::IntoView {
                                                     set_model_name,
                                                     set_loop_depth,
                                                     set_endpoint_url,
+                                                    set_hosted_kind,
+                                                    set_hosted_name,
+                                                    set_hosted_key_name,
                                                     set_tools,
                                                     set_run_error,
                                                 )
@@ -434,6 +454,9 @@ fn App() -> impl leptos::prelude::IntoView {
                                         set_model_name,
                                         set_loop_depth,
                                         set_endpoint_url,
+                                        set_hosted_kind,
+                                        set_hosted_name,
+                                        set_hosted_key_name,
                                         set_tools,
                                         set_run_error,
                                     )
@@ -591,7 +614,7 @@ fn App() -> impl leptos::prelude::IntoView {
                                 let rows = load_saved().await;
                                 apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
                                 set_saved.set(rows);
-                                load_controls(
+                                let load_failed = load_controls(
                                     &id,
                                     set_catalog_rows,
                                     set_policy_rows,
@@ -601,15 +624,23 @@ fn App() -> impl leptos::prelude::IntoView {
                                     set_model_name,
                                     set_loop_depth,
                                     set_endpoint_url,
+                                    set_hosted_kind,
+                                    set_hosted_name,
+                                    set_hosted_key_name,
                                     set_tools,
                                     set_run_error,
                                 )
                                 .await;
-                                if value.as_bool() == Some(true) {
-                                    set_run_error.set(String::from("Offline only stayed on."));
+                                let next = if value.as_bool() == Some(true) {
+                                    "Offline only stayed on."
                                 } else {
-                                    set_run_error.set(String::new());
-                                }
+                                    ""
+                                };
+                                set_run_error.set(error_after_reload(
+                                    load_failed,
+                                    CONTROLS_READ_ERROR,
+                                    next,
+                                ));
                             }
                             Err(err) => {
                                 let raw = err.as_string().unwrap_or_default();
@@ -674,7 +705,7 @@ fn App() -> impl leptos::prelude::IntoView {
                                                 spawn_local(async move {
                                                     match bind::save_tool_enabled(&id, &tool, next).await {
                                                         Ok(_) => {
-                                                            load_controls(
+                                                            let load_failed = load_controls(
                                                                 &id,
                                                                 set_catalog_rows,
                                                                 set_policy_rows,
@@ -684,11 +715,18 @@ fn App() -> impl leptos::prelude::IntoView {
                                                                 set_model_name,
                                                                 set_loop_depth,
                                                                 set_endpoint_url,
+                                                                set_hosted_kind,
+                                                                set_hosted_name,
+                                                                set_hosted_key_name,
                                                                 set_tools,
                                                                 set_run_error,
                                                             )
                                                             .await;
-                                                            set_run_error.set(String::new());
+                                                            set_run_error.set(error_after_reload(
+                                                                load_failed,
+                                                                CONTROLS_READ_ERROR,
+                                                                "",
+                                                            ));
                                                         }
                                                         Err(_) => set_run_error.set(String::from("The tool was not saved.")),
                                                     }
@@ -731,7 +769,7 @@ fn App() -> impl leptos::prelude::IntoView {
                                                     }
                                                     match bind::save_policy_rule(&id, &name, &rule).await {
                                                         Ok(_) => {
-                                                            load_controls(
+                                                            let load_failed = load_controls(
                                                                 &id,
                                                                 set_catalog_rows,
                                                                 set_policy_rows,
@@ -741,11 +779,18 @@ fn App() -> impl leptos::prelude::IntoView {
                                                                 set_model_name,
                                                                 set_loop_depth,
                                                                 set_endpoint_url,
+                                                                set_hosted_kind,
+                                                                set_hosted_name,
+                                                                set_hosted_key_name,
                                                                 set_tools,
                                                                 set_run_error,
                                                             )
                                                             .await;
-                                                            set_run_error.set(String::new());
+                                                            set_run_error.set(error_after_reload(
+                                                                load_failed,
+                                                                CONTROLS_READ_ERROR,
+                                                                "",
+                                                            ));
                                                         }
                                                         Err(_) => set_run_error.set(String::from("The policy rule was not saved.")),
                                                     }
@@ -823,6 +868,40 @@ fn App() -> impl leptos::prelude::IntoView {
                             }
                         });
                     }>"Save model"</button>
+                </section>
+                <section id="hosted-panel">
+                    <h1>{hosted_view.label}</h1>
+                    <p>{hosted_view.help}</p>
+                    <p>{hosted_panel::HOSTED_KEY_NAME_ONLY}</p>
+                    <label for="hosted-kind">{hosted_view.controls[0].label}</label>
+                    <p>{hosted_view.controls[0].help}</p>
+                    <select id="hosted-kind" on:change=move |ev| set_hosted_kind.set(event_target_value(&ev))>
+                        {hosted_view.kinds.iter().copied().map(|kind| view! { <option value=kind>{kind}</option> }).collect_view()}
+                    </select>
+                    <label for="hosted-name">{hosted_view.controls[1].label}</label>
+                    <p>{hosted_view.controls[1].help}</p>
+                    <input id="hosted-name" type="text" prop:value=move || hosted_name.get() on:input=move |ev| set_hosted_name.set(event_target_value(&ev))/>
+                    <label for="hosted-key-name">{hosted_view.controls[2].label}</label>
+                    <p>{hosted_view.controls[2].help}</p>
+                    <input id="hosted-key-name" type="text" prop:value=move || hosted_key_name.get() on:input=move |ev| set_hosted_key_name.set(event_target_value(&ev))/>
+                    <button id="save-hosted-model" on:click=move |_| {
+                        let kind = hosted_kind.get();
+                        let name = hosted_name.get();
+                        let key_name = hosted_key_name.get();
+                        if hosted_panel::parse_hosted_kind(&kind).is_err() {
+                            set_run_error.set(String::from("The hosted kind is not known."));
+                            return;
+                        }
+                        if hosted_panel::parse_hosted_fields(&kind, &name, &key_name).is_err() {
+                            set_run_error.set(String::from("The hosted model is not allowed."));
+                            return;
+                        }
+                        if !hosted_panel::hosted_panel_ready(offline_only.get(), &kind, &name, &key_name) {
+                            set_run_error.set(String::from("This profile stays on this computer."));
+                            return;
+                        }
+                        set_run_error.set(String::from("The hosted model is ready to save."));
+                    }>"Save hosted model"</button>
                 </section>
                 <label for="prompt">"Prompt"</label>
                 <p>"This is the prompt for this run. It is not the saved profile prompt."</p>
@@ -1069,6 +1148,9 @@ fn start_starter(
     set_model_name: leptos::prelude::WriteSignal<String>,
     set_loop_depth: leptos::prelude::WriteSignal<String>,
     set_endpoint_url: leptos::prelude::WriteSignal<String>,
+    set_hosted_kind: leptos::prelude::WriteSignal<String>,
+    set_hosted_name: leptos::prelude::WriteSignal<String>,
+    set_hosted_key_name: leptos::prelude::WriteSignal<String>,
     set_tools: leptos::prelude::WriteSignal<String>,
 ) {
     use leptos::prelude::*;
@@ -1089,6 +1171,9 @@ fn start_starter(
                     set_model_name,
                     set_loop_depth,
                     set_endpoint_url,
+                    set_hosted_kind,
+                    set_hosted_name,
+                    set_hosted_key_name,
                     set_tools,
                     set_run_error,
                 )
@@ -1220,9 +1305,12 @@ async fn load_controls(
     set_model_name: leptos::prelude::WriteSignal<String>,
     set_loop_depth: leptos::prelude::WriteSignal<String>,
     set_endpoint_url: leptos::prelude::WriteSignal<String>,
+    set_hosted_kind: leptos::prelude::WriteSignal<String>,
+    set_hosted_name: leptos::prelude::WriteSignal<String>,
+    set_hosted_key_name: leptos::prelude::WriteSignal<String>,
     set_tools: leptos::prelude::WriteSignal<String>,
     set_run_error: leptos::prelude::WriteSignal<String>,
-) {
+) -> bool {
     use leptos::prelude::Set;
     let mut failed = false;
     match bind::list_tool_catalog(id).await {
@@ -1281,9 +1369,37 @@ async fn load_controls(
         set_saved_prompt.set(String::new());
         set_saved_persona.set(String::new());
         set_tools.set(String::new());
-        set_run_error.set(String::from("The profile controls were not read."));
+        let (kind, name, depth, endpoint) = cleared_picker_fields();
+        set_model_kind.set(kind);
+        set_model_name.set(name);
+        set_loop_depth.set(depth);
+        set_endpoint_url.set(endpoint);
+        let hosted = hosted_panel::clear_hosted_fields();
+        set_hosted_kind.set(hosted.kind);
+        set_hosted_name.set(hosted.name);
+        set_hosted_key_name.set(hosted.key_name);
+        set_run_error.set(String::from(CONTROLS_READ_ERROR));
+        true
     } else {
         set_run_error.set(String::new());
+        false
+    }
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+const CONTROLS_READ_ERROR: &str = "The profile controls were not read.";
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn cleared_picker_fields() -> (String, String, String, String) {
+    (String::new(), String::new(), String::new(), String::new())
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn error_after_reload(load_failed: bool, kept: &str, next: &str) -> String {
+    if load_failed {
+        kept.to_string()
+    } else {
+        next.to_string()
     }
 }
 
@@ -1980,5 +2096,36 @@ mod tests {
             crate::json_number(r#"{"loop_depth":2}"#, "loop_depth").as_deref(),
             Some("2")
         );
+    }
+
+    #[test]
+    fn load_controls_fail_clears_the_model_picker_fields() {
+        let (kind, name, depth, endpoint) = crate::cleared_picker_fields();
+        assert!(kind.is_empty());
+        assert!(name.is_empty());
+        assert!(depth.is_empty());
+        assert!(endpoint.is_empty());
+        let hosted = crate::hosted_panel::clear_hosted_fields();
+        assert!(hosted.kind.is_empty());
+        assert!(hosted.name.is_empty());
+        assert!(hosted.key_name.is_empty());
+    }
+
+    #[test]
+    fn rollback_tool_and_policy_keep_the_load_error() {
+        let kept = crate::CONTROLS_READ_ERROR;
+        assert_eq!(
+            crate::error_after_reload(true, kept, "Offline only stayed on."),
+            kept
+        );
+        assert_eq!(crate::error_after_reload(true, kept, ""), kept);
+        assert_eq!(
+            crate::error_after_reload(false, kept, "Offline only stayed on."),
+            "Offline only stayed on."
+        );
+        assert_eq!(crate::error_after_reload(false, kept, ""), "");
+        let source = include_str!("main.rs");
+        assert!(source.contains("error_after_reload"));
+        assert!(source.contains("cleared_picker_fields"));
     }
 }

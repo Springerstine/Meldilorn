@@ -72,6 +72,9 @@ impl ProfileStore {
         if pins_have_duplicate_ids(pins) {
             return Err(StoreError::Codec);
         }
+        if profile.hosted_model().is_some() && profile.offline_only() {
+            return Err(StoreError::BadModel);
+        }
         if self.outside_edit(profile.id())? {
             return self.resolve_outside_edit(profile, pins, note, choice);
         }
@@ -123,6 +126,17 @@ impl ProfileStore {
                 .map_err(|_| StoreError::Codec)?;
             if !old.offline_only() {
                 let kept = old.with_offline_only(true);
+                let bytes = self
+                    .codec
+                    .encode_profile(&kept)
+                    .map_err(|_| StoreError::Codec)?;
+                return self.commit_bytes(id, &bytes, &lock_bytes, note);
+            }
+            if old.hosted_model().is_some() {
+                let kept = old
+                    .with_hosted_model(None)
+                    .map_err(|_| StoreError::BadModel)?
+                    .with_offline_only(true);
                 let bytes = self
                     .codec
                     .encode_profile(&kept)
