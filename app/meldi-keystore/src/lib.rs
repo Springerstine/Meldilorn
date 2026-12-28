@@ -2,22 +2,28 @@
 
 #![forbid(unsafe_code)]
 
-//! OS password store. Wave 0 freezes the backends and the redaction rule.
+//! OS password store.
 //! Linux: Secret Service. Windows: Credential Manager. macOS: Keychain.
 //! This crate does not write a secret to a profile file or a log.
-//! Wave 2-A fills the backends.
 //!
 //! OS keychain crates may need `unsafe` inside those third-party crates.
-//! Keep that dependency in this crate only. Do not add custom `unsafe`.
+//! Linux uses `secret-service` 6.0.0. Windows and macOS use `keyring` 4.2.0.
+//! Keep those dependencies in this crate only. Do not add custom `unsafe`.
 //! `meldi-core` must not depend on this crate.
+//! The later merge adds the new crates to `app/Cargo.lock`.
 
 mod contract;
 mod linux_secret_service;
 mod macos_keychain;
+mod memory;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+mod os_store;
 mod redact;
 mod windows_credential_manager;
+mod wipe;
 
 pub use contract::{KeyName, KeystoreError, KeystorePort, SecretBytes};
+pub use memory::MemoryKeystore;
 pub use redact::redact_secret;
 
 /// Active backend name for this compile target.
@@ -40,7 +46,7 @@ pub fn backend_name() -> &'static str {
     }
 }
 
-/// Wave 0 stub store. Wave 2-A fills the OS backends.
+/// OS password store for this compile target.
 pub struct OsKeystore;
 
 impl KeystorePort for OsKeystore {
@@ -120,7 +126,8 @@ fn dispatch_delete(name: &KeyName) -> Result<(), KeystoreError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        backend_name, redact_secret, KeyName, KeystoreError, KeystorePort, OsKeystore, SecretBytes,
+        backend_name, redact_secret, KeyName, KeystoreError, KeystorePort, MemoryKeystore,
+        SecretBytes,
     };
 
     #[test]
@@ -134,20 +141,58 @@ mod tests {
     }
 
     #[test]
-    fn stub_store_fails_closed_and_redacts() {
+    fn memory_store_round_trip_and_redacts() {
         let name = KeyName::parse("openai/home").expect("name");
         let bytes = SecretBytes::new(b"hidden-bytes-xyz".to_vec());
-        let mut store = OsKeystore;
-        assert_eq!(store.put(&name, &bytes), Err(KeystoreError::Stub));
-        assert_eq!(store.get(&name), Err(KeystoreError::Stub));
-        let shown = redact_secret(&bytes);
+        let mut store = MemoryKeystore::new();
+        store.put(&name, &bytes).expect("put");
+        let got = store.get(&name).expect("get");
+        assert_eq!(got.as_bytes(), b"hidden-bytes-xyz");
+        let shown = redact_secret(&got);
         assert!(!shown.contains("hidden-bytes-xyz"));
         assert_eq!(shown, "<redacted>");
+        store.delete(&name).expect("delete");
+        assert_eq!(store.get(&name), Err(KeystoreError::Missing));
     }
 
     #[test]
     fn crate_forbids_unsafe() {
         let lib = include_str!("lib.rs");
         assert!(lib.contains("#![forbid(unsafe_code)]"));
+    }
+
+    #[test]
+    fn crate_sources_contain_no_custom_unsafe() {
+        let sources = [
+            include_str!("contract.rs"),
+            include_str!("redact.rs"),
+            include_str!("wipe.rs"),
+            include_str!("memory.rs"),
+            include_str!("linux_secret_service.rs"),
+            include_str!("windows_credential_manager.rs"),
+            include_str!("macos_keychain.rs"),
+            include_str!("os_store.rs"),
+        ];
+        for source in sources {
+            assert!(!source.contains("unsafe {"));
+            assert!(!source.contains("unsafe{"));
+            assert!(!source.contains("unsafe fn"));
+            assert!(!source.contains("unsafe impl"));
+            assert!(!source.contains("unsafe trait"));
+        }
+    }
+
+    #[test]
+    fn crate_does_not_list_zeroize() {
+        let cargo = include_str!("../Cargo.toml");
+        assert!(!cargo.contains("zeroize"));
+    }
+
+    #[test]
+    fn publish_is_false() {
+        let cargo = include_str!("../Cargo.toml");
+        assert!(cargo.contains("publish.workspace = true"));
+        let workspace = include_str!("../../Cargo.toml");
+        assert!(workspace.contains("publish = false"));
     }
 }
