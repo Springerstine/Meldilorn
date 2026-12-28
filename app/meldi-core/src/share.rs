@@ -676,6 +676,37 @@ impl ShareGate {
         self.pending.is_some()
     }
 
+    pub fn owner_id(&self) -> &str {
+        &self.owner_id
+    }
+
+    pub fn source_id(&self) -> &str {
+        &self.source_profile
+    }
+
+    pub fn shared_scope(&self) -> &str {
+        &self.scope
+    }
+
+    pub fn share_is_live(&self) -> bool {
+        self.approved && self.live && self.pending.is_none()
+    }
+
+    pub fn first_receiver_id(&self) -> &str {
+        if let Some(pending) = &self.pending {
+            pending
+                .receivers
+                .first()
+                .map(|party| party.profile.as_str())
+                .unwrap_or("")
+        } else {
+            self.receivers
+                .first()
+                .map(|party| party.profile.as_str())
+                .unwrap_or("")
+        }
+    }
+
     pub fn confirm_lines(&self) -> Vec<String> {
         let parties = self
             .pending
@@ -1289,6 +1320,17 @@ mod tests {
 
     fn oid(bytes: &[u8; 16]) -> String {
         owner_id_from_bytes(bytes)
+    }
+
+    #[test]
+    fn the_gate_names_the_source_scope_and_live_state() {
+        let gate = opened();
+        assert_eq!(gate.source_id(), "source");
+        assert_eq!(gate.shared_scope(), "notes");
+        assert_eq!(gate.first_receiver_id(), "receiver");
+        assert!(gate.share_is_live());
+        assert!(!gate.pending_open());
+        assert_eq!(gate.owner_id(), oid(&owner()));
     }
 
     #[test]

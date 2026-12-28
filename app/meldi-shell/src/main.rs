@@ -231,6 +231,40 @@ fn set_memory_mode(
 }
 
 #[cfg(feature = "shell")]
+#[tauri::command]
+fn share_status(state: tauri::State<'_, demo::Demo>, id: String) -> Result<String, String> {
+    demo::share_status(state.owner_dir(), &id)
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn start_share(
+    state: tauri::State<'_, demo::Demo>,
+    id: String,
+    receiver_id: String,
+    scope: String,
+    confirm: String,
+) -> Result<(), String> {
+    demo::start_share(state.owner_dir(), &id, &receiver_id, &scope, &confirm)
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn turn_off_share(state: tauri::State<'_, demo::Demo>, id: String) -> Result<(), String> {
+    demo::turn_off_share(state.owner_dir(), &id)
+}
+
+#[cfg(feature = "shell")]
+#[tauri::command]
+fn choose_share(
+    state: tauri::State<'_, demo::Demo>,
+    id: String,
+    choice: String,
+) -> Result<(), String> {
+    demo::choose_share(state.owner_dir(), &id, &choice)
+}
+
+#[cfg(feature = "shell")]
 fn run_shell() {
     use tauri::Manager;
 
@@ -267,7 +301,11 @@ fn run_shell() {
             rollback_profile,
             copy_profile,
             memory_mode,
-            set_memory_mode
+            set_memory_mode,
+            share_status,
+            start_share,
+            turn_off_share,
+            choose_share
         ])
         .build(tauri::generate_context!())
         .expect("meldi-shell failed");
@@ -350,6 +388,10 @@ mod tests {
             "allow-copy-profile",
             "allow-memory-mode",
             "allow-set-memory-mode",
+            "allow-share-status",
+            "allow-start-share",
+            "allow-turn-off-share",
+            "allow-choose-share",
         ] {
             assert!(caps.contains(name), "{name}");
         }
@@ -370,6 +412,10 @@ mod tests {
         assert!(build.contains("\"copy_profile\""));
         assert!(build.contains("\"memory_mode\""));
         assert!(build.contains("\"set_memory_mode\""));
+        assert!(build.contains("\"share_status\""));
+        assert!(build.contains("\"start_share\""));
+        assert!(build.contains("\"turn_off_share\""));
+        assert!(build.contains("\"choose_share\""));
         assert!(!build.contains('*'));
         assert!(!build.contains("not_allowed"));
         assert!(!caps.contains("core:default"));
@@ -395,6 +441,10 @@ mod tests {
         assert!(body.contains("deny_profile"));
         assert!(body.contains("export_profile"));
         assert!(body.contains("import_profile"));
+        assert!(body.contains("share_status"));
+        assert!(body.contains("start_share"));
+        assert!(body.contains("turn_off_share"));
+        assert!(body.contains("choose_share"));
         assert!(!body.contains("not_allowed"));
         let cargo = include_str!("../Cargo.toml");
         let shell = cargo
@@ -454,9 +504,10 @@ mod tests {
 #[cfg(all(test, feature = "shell-test"))]
 mod runtime {
     use super::{
-        app_version, copy_profile, deny_profile, diff_versions, export_profile, import_profile,
-        list_profiles, list_templates, list_versions, memory_mode, pin_module, rollback_profile,
-        run_profile, save_profile, set_memory_mode, start_from_template,
+        app_version, choose_share, copy_profile, deny_profile, diff_versions, export_profile,
+        import_profile, list_profiles, list_templates, list_versions, memory_mode, pin_module,
+        rollback_profile, run_profile, save_profile, set_memory_mode, share_status,
+        start_from_template, start_share, turn_off_share,
     };
     use std::time::{Duration, Instant};
     use tauri::Manager;
@@ -538,7 +589,11 @@ mod runtime {
                 rollback_profile,
                 copy_profile,
                 memory_mode,
-                set_memory_mode
+                set_memory_mode,
+                share_status,
+                start_share,
+                turn_off_share,
+                choose_share
             ])
             .build(tauri::generate_context!())
             .expect("mock app");
@@ -732,6 +787,85 @@ mod runtime {
         let mode_got = mode_got.expect("id is the page key for memory_mode");
         let mode_text = mode_got.deserialize::<String>().expect("mode text");
         assert_eq!(mode_text, "long-term");
+        let notes = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "save_profile",
+                url.clone(),
+                serde_json::json!({
+                    "id": "notes",
+                    "name": "Notes",
+                    "kind": "ollama",
+                    "modelName": "llama3",
+                    "loopDepth": "",
+                    "tools": "",
+                    "saveChoice": "",
+                    "copyId": ""
+                }),
+            ),
+        );
+        notes.expect("notes profile");
+        let refused = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "start_share",
+                url.clone(),
+                serde_json::json!({
+                    "id": "research",
+                    "receiverId": "notes",
+                    "scope": "notes",
+                    "confirm": "no"
+                }),
+            ),
+        );
+        let refused = refused.expect_err("confirm is required");
+        assert!(refused.to_string().contains("sharing needs a confirm"));
+        let started = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "start_share",
+                url.clone(),
+                serde_json::json!({
+                    "id": "research",
+                    "receiverId": "notes",
+                    "scope": "notes",
+                    "confirm": "yes"
+                }),
+            ),
+        );
+        started.expect("receiverId, scope, and confirm are the page keys");
+        let status = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "share_status",
+                url.clone(),
+                serde_json::json!({ "id": "research" }),
+            ),
+        );
+        let status = status.expect("id is the page key for share_status");
+        let status_text = status.deserialize::<String>().expect("share text");
+        assert!(status_text.contains("\"state\":\"live\""));
+        let turned = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "turn_off_share",
+                url.clone(),
+                serde_json::json!({ "id": "research" }),
+            ),
+        );
+        turned.expect("id is the page key for turn_off_share");
+        let chosen = tauri::test::get_ipc_response(
+            &webview,
+            invoke_args(
+                "choose_share",
+                url.clone(),
+                serde_json::json!({
+                    "id": "research",
+                    "choice": "Turn sharing back on"
+                }),
+            ),
+        );
+        chosen.expect("choice is the page key");
         let after = tauri::test::get_ipc_response(
             &webview,
             invoke_args(

@@ -24,6 +24,10 @@ fn main() {
             "copy_profile",
             "memory_mode",
             "set_memory_mode",
+            "share_status",
+            "start_share",
+            "turn_off_share",
+            "choose_share",
         ]);
         let attrs = tauri_build::Attributes::new().app_manifest(manifest);
         if let Err(error) = tauri_build::try_build(attrs) {

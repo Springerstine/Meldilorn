@@ -99,4 +99,36 @@ WHEN Keep mine or Keep theirs fails because the profile lock is not allowed, THE
 - THEN the shell error is `the profile lock is not allowed`
 - AND the page maps that error to `The profile lock is not allowed.`
 
+### Requirement: Legacy memory mode
+WHEN a profile id fails `saved_profile_id_ok` AND that profile still lists, loads, and runs, THE SYSTEM SHALL read and save the memory mode for that id.
+
+#### Scenario: Legacy id keeps a mode
+- WHEN a saved profile is moved to id `bad:id`
+- AND the owner saves `session` for `bad:id`
+- THEN the stored mode is `session`
+
+### Requirement: Copy and import have no stored mode
+WHEN copy or import creates a new profile id, THE SYSTEM SHALL leave that id with no stored memory mode. WHEN the page reads that missing mode, THE SYSTEM SHALL show Session.
+
+#### Scenario: Copy has no mode
+- WHEN the owner copies `home` to `home-copy`
+- THEN the memory mode read for `home-copy` is an empty string
+
+### Requirement: Rollback keeps the memory mode
+WHEN the owner rolls back a profile, THE SYSTEM SHALL leave the stored memory mode unchanged.
+
+#### Scenario: Rollback keeps session
+- WHEN the owner saves `session`
+- AND then rolls back to an earlier version
+- THEN the stored mode stays `session`
+
+### Requirement: Memory mode audit rows
+WHEN a memory mode write succeeds, THE SYSTEM SHALL record one Allow row with action `memory-mode`. WHEN a memory mode write fails after that Allow row, THE SYSTEM SHALL record one Deny row with action `memory-mode`.
+
+#### Scenario: Allow then Deny
+- WHEN the owner saves `session`
+- THEN the audit holds one Allow `memory-mode` row
+- WHEN a later save fails after the Allow row
+- THEN the audit holds one Deny `memory-mode` row
+
 ## REMOVED Requirements

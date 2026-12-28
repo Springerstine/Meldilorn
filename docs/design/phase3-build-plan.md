@@ -228,6 +228,12 @@ The order follows the PRD. Spikes S1 and S2 are recorded. Spike S3 is still a sp
 - This slice does not add MCP. Phase 3 Q13 stays.
 - Exit test: the rows in `../changes/memory-mode-page/specs/memory-mode-page/spec.md`.
 
+### P3-10h. Memory sharing on the page
+
+- Scope: the page shares one memory scope after an extra confirm step. The owner can turn sharing off. The turn-off labels are the phase 3 Q9 strings. The change folder is `../changes/memory-share-page/`. A legacy id can still read and save a memory mode. Copy and import leave no stored mode. Rollback does not change the mode.
+- This slice does not add MCP. Phase 3 Q13 stays.
+- Exit test: the rows in `../changes/memory-share-page/specs/memory-share-page/spec.md`.
+
 ### P3-11. Other P1 product work
 
 

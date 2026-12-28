@@ -135,6 +135,10 @@ fn App() -> impl leptos::prelude::IntoView {
     let model = screen.values.model_name.clone();
     let (tools, set_tools) = signal(screen.values.tools.clone());
     let (memory_mode_value, set_memory_mode_value) = signal(screen.values.memory_mode.clone());
+    let (share_receiver, set_share_receiver) = signal(String::new());
+    let (share_scope, set_share_scope) = signal(String::new());
+    let (share_confirm, set_share_confirm) = signal(false);
+    let (share_state, set_share_state) = signal(String::from("none"));
     let offline = screen.values.offline_only;
     view! {
         <main>
@@ -212,6 +216,7 @@ fn App() -> impl leptos::prelude::IntoView {
                                             let load_id = id.clone();
                                             spawn_local(async move {
                                                 set_memory_mode_value.set(load_memory_mode(&load_id).await);
+                                                set_share_state.set(load_share_state(&load_id).await);
                                             });
                                         }>{label}</button>
                                     </li>
@@ -624,6 +629,47 @@ fn App() -> impl leptos::prelude::IntoView {
                         }
                     });
                 }>"Save memory"</button>
+                <p id="share-state">{move || share_state.get()}</p>
+                <label for="share-receiver">"Share with"</label>
+                <input id="share-receiver" type="text" prop:value=move || share_receiver.get() on:input=move |ev| set_share_receiver.set(event_target_value(&ev))/>
+                <label for="share-scope">"Share scope"</label>
+                <input id="share-scope" type="text" prop:value=move || share_scope.get() on:input=move |ev| set_share_scope.set(event_target_value(&ev))/>
+                <label for="share-confirm">"Confirm share"</label>
+                <input id="share-confirm" type="checkbox" prop:checked=move || share_confirm.get() on:change=move |ev| set_share_confirm.set(event_target_checked(&ev))/>
+                <p>"This shares one memory scope with another profile after you confirm."</p>
+                <button id="start-share" on:click=move |_| {
+                    let id = profile_name.get();
+                    let receiver = share_receiver.get();
+                    let scope = share_scope.get();
+                    let confirm = if share_confirm.get() { "yes" } else { "no" };
+                    spawn_local(async move {
+                        match bind::start_share(&id, &receiver, &scope, confirm).await {
+                            Ok(_) => {
+                                set_run_error.set(String::new());
+                                set_share_state.set(load_share_state(&id).await);
+                            }
+                            Err(err) => set_run_error.set(share_error_text(&err)),
+                        }
+                    });
+                }>"Share memory"</button>
+                <button id="stop-share" on:click=move |_| {
+                    let id = profile_name.get();
+                    spawn_local(async move {
+                        match bind::turn_off_share(&id).await {
+                            Ok(_) => {
+                                set_run_error.set(String::new());
+                                set_share_state.set(load_share_state(&id).await);
+                            }
+                            Err(err) => set_run_error.set(share_error_text(&err)),
+                        }
+                    });
+                }>"Stop sharing"</button>
+                <Show when=move || share_state.get() == "pending">
+                    <button id="give-copy" on:click=move |_| choose_share_label("Give a copy", profile_name, set_share_state, set_run_error)>"Give a copy"</button>
+                    <button id="end-copy" on:click=move |_| choose_share_label("End with no copy", profile_name, set_share_state, set_run_error)>"End with no copy"</button>
+                    <button id="share-back" on:click=move |_| choose_share_label("Turn sharing back on", profile_name, set_share_state, set_run_error)>"Turn sharing back on"</button>
+                    <button id="decide-later" on:click=move |_| choose_share_label("Decide later", profile_name, set_share_state, set_run_error)>"Decide later"</button>
+                </Show>
                 <label for="stay">{screen.controls[4].label}</label>
                 <input id="stay" type="checkbox" prop:checked=offline/>
                 <p>{screen.controls[4].help}</p>
@@ -669,6 +715,66 @@ async fn load_starters() -> Vec<loop_field::ListedStarter> {
         return Vec::new();
     };
     loop_field::starters_from_list(&text)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[cfg(target_arch = "wasm32")]
+fn share_error_text(err: &wasm_bindgen::JsValue) -> String {
+    let raw = err.as_string().unwrap_or_default();
+    if raw.contains("sharing needs a confirm") {
+        String::from("Sharing needs a confirm.")
+    } else if raw.contains("the profile was not found") {
+        String::from("The profile was not found.")
+    } else if raw.contains("the profile id is not allowed") {
+        String::from("The profile id is not allowed.")
+    } else if raw.contains("the scope name is not allowed") {
+        String::from("The scope name is not allowed.")
+    } else if raw.contains("sharing is already on") {
+        String::from("Sharing is already on.")
+    } else if raw.contains("sharing is not on") {
+        String::from("Sharing is not on.")
+    } else if raw.contains("the share choice is not allowed") {
+        String::from("The share choice is not allowed.")
+    } else {
+        String::from("The share was not saved.")
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn choose_share_label(
+    choice: &'static str,
+    profile_name: leptos::prelude::ReadSignal<String>,
+    set_share_state: leptos::prelude::WriteSignal<String>,
+    set_run_error: leptos::prelude::WriteSignal<String>,
+) {
+    use leptos::prelude::*;
+    wasm_bindgen_futures::spawn_local(async move {
+        let id = profile_name.get();
+        match bind::choose_share(&id, choice).await {
+            Ok(_) => {
+                set_run_error.set(String::new());
+                set_share_state.set(load_share_state(&id).await);
+            }
+            Err(err) => set_run_error.set(share_error_text(&err)),
+        }
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn load_share_state(id: &str) -> String {
+    let Ok(value) = bind::share_status(id).await else {
+        return String::from("none");
+    };
+    let Some(text) = value.as_string() else {
+        return String::from("none");
+    };
+    if text.contains("\"state\":\"pending\"") {
+        String::from("pending")
+    } else if text.contains("\"state\":\"live\"") {
+        String::from("live")
+    } else {
+        String::from("none")
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -755,6 +861,10 @@ mod tests {
             "saveChoice",
             "copyId",
             "mode",
+            "receiverId",
+            "scope",
+            "confirm",
+            "choice",
         ] {
             assert!(bind.contains(&format!("\"{key}\"")), "{key}");
         }
@@ -773,6 +883,16 @@ mod tests {
         assert!(page.contains("Session"));
         assert!(page.contains("Long-term"));
         assert!(page.contains("This chooses what the profile remembers."));
+        assert!(page.contains("Share memory"));
+        assert!(page.contains("Confirm share"));
+        assert!(page.contains("Stop sharing"));
+        assert!(
+            page.contains("This shares one memory scope with another profile after you confirm.")
+        );
+        assert!(page.contains("Give a copy"));
+        assert!(page.contains("End with no copy"));
+        assert!(page.contains("Turn sharing back on"));
+        assert!(page.contains("Decide later"));
         assert!(page.contains("The profile lock is not allowed."));
         assert!(page.contains("the profile lock is not allowed"));
     }
@@ -796,8 +916,17 @@ mod tests {
         assert!(source.contains("copy_profile"));
         assert!(source.contains("memory_mode"));
         assert!(source.contains("set_memory_mode"));
+        assert!(source.contains("share_status"));
+        assert!(source.contains("start_share"));
+        assert!(source.contains("turn_off_share"));
+        assert!(source.contains("choose_share"));
         assert!(source.contains("\"id\""));
         assert!(source.contains("\"mode\""));
+        assert!(source.contains("\"receiverId\""));
+        assert!(source.contains("\"scope\""));
+        assert!(source.contains("\"confirm\""));
+        assert!(source.contains("\"choice\""));
+        assert!(!source.contains("receiver_id"));
         assert!(!source.contains("memoryMode"));
         assert!(source.contains("\"fromId\""));
         assert!(source.contains("\"toId\""));
