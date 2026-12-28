@@ -25,7 +25,9 @@ fn main() {
             loop_field::depth_for_selected_row(saved.first().and_then(|row| row.loop_depth));
         let shown = loop_field::display_run_error(loop_field::LOOP_DEPTH_UNSUPPORTED);
         let ready = loop_field::readiness_text(&[]);
-        let typed = loop_field::offline_view_for_name("", &[], false, false);
+        let typed = loop_field::offline_view_for_name("", &[], None);
+        let hand_cleared = loop_field::clear_hand_flag();
+        let unsaved = loop_field::unsaved_readiness();
         let graph = advanced::page_graph();
         let rows = advanced::large_diff_fixture();
         let advanced = advanced::advanced_screen(&graph, &rows, 0, 24);
@@ -69,6 +71,8 @@ fn main() {
             shown.len(),
             ready.len(),
             typed.1.len(),
+            hand_cleared.is_none() as usize,
+            unsaved.len(),
         );
         println!("meldi-ui: build this crate for wasm32-unknown-unknown.");
     }
@@ -146,9 +150,8 @@ fn App() -> impl leptos::prelude::IntoView {
     let (memory_notes, set_memory_notes) = signal(String::from("{\"notes\":[]}"));
     let (memory_export, set_memory_export) = signal(String::new());
     let (offline_only, set_offline_only) = signal(screen.values.offline_only);
-    let (flag_from_saved, set_flag_from_saved) = signal(false);
-    let (readiness, set_readiness) =
-        signal(String::from("No module in this profile needs the network."));
+    let (hand_flag, set_hand_flag) = signal(None::<bool>);
+    let (readiness, set_readiness) = signal(loop_field::unsaved_readiness());
     view! {
         <main>
             <button id="mode" on:click=move |_| set_advanced.update(|on| *on = !*on)>
@@ -196,7 +199,7 @@ fn App() -> impl leptos::prelude::IntoView {
                                 let id = row.id.clone();
                                 view! {
                                     <li>
-                                        <button type="button" on:click=move |_| start_starter(id.clone(), set_saved, set_profile_name, set_offline_only, set_readiness, set_flag_from_saved, set_run_error)>{row.name.clone()}</button>
+                                        <button type="button" on:click=move |_| start_starter(id.clone(), set_saved, set_profile_name, set_offline_only, set_readiness, set_run_error)>{row.name.clone()}</button>
                                         <p>{row.help.clone()}</p>
                                     </li>
                                 }
@@ -225,7 +228,7 @@ fn App() -> impl leptos::prelude::IntoView {
                                             set_profile_name.set(id.clone());
                                             set_loop_depth.set(loop_field::depth_for_selected_row(depth));
                                             set_offline_only.set(offline);
-                                            set_flag_from_saved.set(true);
+                                            set_hand_flag.set(loop_field::clear_hand_flag());
                                             set_readiness.set(loop_field::readiness_text(&needs));
                                             let load_id = id.clone();
                                             spawn_local(async move {
@@ -244,15 +247,10 @@ fn App() -> impl leptos::prelude::IntoView {
                 <label for="profile-name">"Name"</label>
                 <input id="profile-name" type="text" prop:value=move || profile_name.get() on:input=move |ev| {
                     let name = event_target_value(&ev);
-                    let (flag, text, from_saved) = loop_field::offline_view_for_name(
-                        &name,
-                        &saved.get(),
-                        offline_only.get(),
-                        flag_from_saved.get(),
-                    );
+                    let (flag, text) =
+                        loop_field::offline_view_for_name(&name, &saved.get(), hand_flag.get());
                     set_profile_name.set(name);
                     set_offline_only.set(flag);
-                    set_flag_from_saved.set(from_saved);
                     set_readiness.set(text);
                 }/>
                 <label for="model-kind">"Model kind"</label>
@@ -279,7 +277,7 @@ fn App() -> impl leptos::prelude::IntoView {
                                 set_save_conflict.set(false);
                                 set_loop_depth.set(loop_field::depth_after_save_or_switch());
                                 let rows = load_saved().await;
-                                apply_saved_offline(&id, &rows, set_offline_only, set_readiness, set_flag_from_saved);
+                                apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
                                 set_saved.set(rows);
                                 set_run_error.set(String::new());
                             }
@@ -314,7 +312,7 @@ fn App() -> impl leptos::prelude::IntoView {
                                     set_save_conflict.set(false);
                                     set_loop_depth.set(loop_field::depth_after_save_or_switch());
                                     let rows = load_saved().await;
-                                    apply_saved_offline(&id, &rows, set_offline_only, set_readiness, set_flag_from_saved);
+                                    apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
                                     set_saved.set(rows);
                                     set_run_error.set(String::new());
                                 }
@@ -345,7 +343,7 @@ fn App() -> impl leptos::prelude::IntoView {
                                     set_save_conflict.set(false);
                                     set_loop_depth.set(loop_field::depth_after_save_or_switch());
                                     let rows = load_saved().await;
-                                    apply_saved_offline(&id, &rows, set_offline_only, set_readiness, set_flag_from_saved);
+                                    apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
                                     set_saved.set(rows);
                                     set_run_error.set(String::new());
                                 }
@@ -378,7 +376,7 @@ fn App() -> impl leptos::prelude::IntoView {
                                 Ok(_) => {
                                     set_save_conflict.set(false);
                                     let rows = load_saved().await;
-                                    apply_saved_offline(&copy_id, &rows, set_offline_only, set_readiness, set_flag_from_saved);
+                                    apply_saved_offline(&copy_id, &rows, set_offline_only, set_readiness);
                                     set_saved.set(rows);
                                     set_run_error.set(String::new());
                                 }
@@ -421,7 +419,7 @@ fn App() -> impl leptos::prelude::IntoView {
                             Ok(_) => {
                                 let rows = load_saved().await;
                                 let id = profile_name.get();
-                                apply_saved_offline(&id, &rows, set_offline_only, set_readiness, set_flag_from_saved);
+                                apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
                                 set_saved.set(rows);
                                 set_run_error.set(String::new());
                             }
@@ -499,7 +497,7 @@ fn App() -> impl leptos::prelude::IntoView {
                         match rollback_profile(&id, &version).await {
                             Ok(value) => {
                                 let rows = load_saved().await;
-                                apply_saved_offline(&id, &rows, set_offline_only, set_readiness, set_flag_from_saved);
+                                apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
                                 set_saved.set(rows);
                                 if value.as_bool() == Some(true) {
                                     set_run_error.set(String::from("Offline only stayed on."));
@@ -528,7 +526,7 @@ fn App() -> impl leptos::prelude::IntoView {
                         match copy_profile(&from, &to).await {
                             Ok(_) => {
                                 let rows = load_saved().await;
-                                apply_saved_offline(&from, &rows, set_offline_only, set_readiness, set_flag_from_saved);
+                                apply_saved_offline(&from, &rows, set_offline_only, set_readiness);
                                 set_saved.set(rows);
                                 set_run_error.set(String::new());
                             }
@@ -763,8 +761,9 @@ fn App() -> impl leptos::prelude::IntoView {
                 }>"Delete notes"</button>
                 <label for="stay">{screen.controls[4].label}</label>
                 <input id="stay" type="checkbox" prop:checked=move || offline_only.get() on:change=move |ev| {
-                    set_offline_only.set(event_target_checked(&ev));
-                    set_flag_from_saved.set(false);
+                    let checked = event_target_checked(&ev);
+                    set_offline_only.set(checked);
+                    set_hand_flag.set(Some(checked));
                 }/>
                 <p>{screen.controls[4].help}</p>
             </section>
@@ -780,7 +779,6 @@ fn start_starter(
     set_profile_name: leptos::prelude::WriteSignal<String>,
     set_offline_only: leptos::prelude::WriteSignal<bool>,
     set_readiness: leptos::prelude::WriteSignal<String>,
-    set_flag_from_saved: leptos::prelude::WriteSignal<bool>,
     set_run_error: leptos::prelude::WriteSignal<String>,
 ) {
     use leptos::prelude::*;
@@ -789,13 +787,7 @@ fn start_starter(
             Ok(_) => {
                 set_profile_name.set(template_id.clone());
                 let rows = load_saved().await;
-                apply_saved_offline(
-                    &template_id,
-                    &rows,
-                    set_offline_only,
-                    set_readiness,
-                    set_flag_from_saved,
-                );
+                apply_saved_offline(&template_id, &rows, set_offline_only, set_readiness);
                 set_saved.set(rows);
                 set_run_error.set(String::from("Add a model and save."));
             }
@@ -930,13 +922,11 @@ fn apply_saved_offline(
     rows: &[loop_field::ListedProfile],
     set_offline_only: leptos::prelude::WriteSignal<bool>,
     set_readiness: leptos::prelude::WriteSignal<String>,
-    set_flag_from_saved: leptos::prelude::WriteSignal<bool>,
 ) {
     use leptos::prelude::Set;
     if let Some(row) = rows.iter().find(|row| row.id == id) {
         set_offline_only.set(row.offline_only);
         set_readiness.set(loop_field::readiness_text(&row.needs_network));
-        set_flag_from_saved.set(true);
     }
 }
 
@@ -1039,11 +1029,11 @@ mod tests {
         assert!(page.contains("Network needs"));
         assert!(page.contains("offline-readiness"));
         assert!(page.contains("offline_view_for_name"));
+        assert!(page.contains("clear_hand_flag"));
+        assert!(page.contains("unsaved_readiness"));
         assert!(page.contains("Offline only stayed on."));
-        assert!(page.contains(
-            "apply_saved_offline(&id, &rows, set_offline_only, set_readiness, set_flag_from_saved)"
-        ));
-        assert!(page.contains("apply_saved_offline(&from, &rows, set_offline_only, set_readiness, set_flag_from_saved)"));
+        assert!(page.contains("apply_saved_offline(&id, &rows, set_offline_only, set_readiness)"));
+        assert!(page.contains("apply_saved_offline(&from, &rows, set_offline_only, set_readiness)"));
         assert!(page.contains("A profile cannot share with itself."));
         assert!(page.contains("The profile lock is not allowed."));
         assert!(page.contains("the profile lock is not allowed"));

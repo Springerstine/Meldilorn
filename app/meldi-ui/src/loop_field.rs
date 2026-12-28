@@ -52,22 +52,24 @@ pub fn display_run_error(raw: &str) -> String {
 
 /// Flag and readiness for a typed name.
 /// A saved row returns that row's flag and readiness.
-/// A new name keeps a tick the owner set by hand.
-/// A new name drops a flag that came from a saved profile.
+/// A new name shows the hand-set value when the owner set one, else off.
+/// Passing through a saved name does not clear the hand-set value.
 /// The readiness list for a new name appears after a save.
 pub fn offline_view_for_name(
     name: &str,
     rows: &[ListedProfile],
-    current_flag: bool,
-    from_saved: bool,
-) -> (bool, String, bool) {
+    hand: Option<bool>,
+) -> (bool, String) {
     if let Some(row) = rows.iter().find(|row| row.id == name) {
-        (row.offline_only, readiness_text(&row.needs_network), true)
-    } else if from_saved {
-        (false, unsaved_readiness(), false)
+        (row.offline_only, readiness_text(&row.needs_network))
     } else {
-        (current_flag, unsaved_readiness(), false)
+        (hand.unwrap_or(false), unsaved_readiness())
     }
+}
+
+/// Opening a profile from the list clears the hand-set value.
+pub fn clear_hand_flag() -> Option<bool> {
+    None
 }
 
 /// Readiness text before the profile is saved.
@@ -195,9 +197,10 @@ pub fn rows_from_list(json: &str) -> Vec<ListedProfile> {
 #[cfg(test)]
 mod tests {
     use super::{
-        depth_after_save_or_switch, depth_for_selected_row, depth_text, display_run_error,
-        labels_from_profile_list, listed_profiles, offline_view_for_name, parse_loop_field,
-        readiness_text, rows_from_list, starters_from_list, status_label, LOOP_DEPTH_UNSUPPORTED,
+        clear_hand_flag, depth_after_save_or_switch, depth_for_selected_row, depth_text,
+        display_run_error, labels_from_profile_list, listed_profiles, offline_view_for_name,
+        parse_loop_field, readiness_text, rows_from_list, starters_from_list, status_label,
+        unsaved_readiness, LOOP_DEPTH_UNSUPPORTED,
     };
     use meldi_core::{decode_run_view, encode_run_view, LoopDepth};
 
@@ -358,28 +361,66 @@ mod tests {
     fn a_typed_saved_name_shows_that_row_and_a_new_name_starts_off() {
         let list = r#"[{"id":"home","name":"Home","kind":"ollama","model":"llama3","version":1,"loop_depth":null,"offline_only":true,"needs_network":["fetch_page"]}]"#;
         let rows = rows_from_list(list);
-        let (flag, text, from_saved) = offline_view_for_name("home", &rows, false, false);
+        let (flag, text) = offline_view_for_name("home", &rows, None);
         assert!(flag);
-        assert!(from_saved);
         assert_eq!(text, "fetch_page needs the network.");
-        let (kept, kept_text, kept_saved) = offline_view_for_name("away", &rows, true, false);
+        let (kept, kept_text) = offline_view_for_name("away", &rows, Some(true));
         assert!(kept);
-        assert!(!kept_saved);
         assert_eq!(kept_text, "The network list appears after a save.");
-        let (dropped, dropped_text, dropped_saved) =
-            offline_view_for_name("away", &rows, true, true);
-        assert!(!dropped);
-        assert!(!dropped_saved);
-        assert_eq!(dropped_text, "The network list appears after a save.");
+        let (off, off_text) = offline_view_for_name("away", &rows, None);
+        assert!(!off);
+        assert_eq!(off_text, "The network list appears after a save.");
+    }
+
+    #[test]
+    fn a_hand_tick_survives_typing_through_a_saved_name() {
+        let list = r#"[{"id":"home","name":"Home","kind":"ollama","model":"llama3","version":1,"loop_depth":null,"offline_only":false,"needs_network":[]}]"#;
+        let rows = rows_from_list(list);
+        let hand = Some(true);
+        let mut shown = false;
+        for name in ["h", "ho", "hom", "home", "home2"] {
+            let (flag, _) = offline_view_for_name(name, &rows, hand);
+            shown = flag;
+            if name == "home" {
+                assert!(!flag);
+            }
+        }
+        assert!(shown);
+    }
+
+    #[test]
+    fn typing_after_opening_an_offline_profile_ends_off() {
+        let list = r#"[{"id":"home","name":"Home","kind":"ollama","model":"llama3","version":1,"loop_depth":null,"offline_only":true,"needs_network":[]}]"#;
+        let rows = rows_from_list(list);
+        let hand = clear_hand_flag();
+        let mut shown = true;
+        for name in ["h", "ho", "hom", "home", "home2"] {
+            let (flag, _) = offline_view_for_name(name, &rows, hand);
+            shown = flag;
+            if name == "home" {
+                assert!(flag);
+            }
+        }
+        assert!(!shown);
+    }
+
+    #[test]
+    fn opening_a_profile_clears_a_hand_tick() {
+        let hand = Some(true);
+        assert_eq!(hand, Some(true));
+        assert_eq!(clear_hand_flag(), None);
+        let (flag, text) = offline_view_for_name("home2", &[], clear_hand_flag());
+        assert!(!flag);
+        assert_eq!(text, unsaved_readiness());
     }
 
     #[test]
     fn a_restored_row_replaces_the_shown_flag() {
         let before = r#"[{"id":"home","name":"Home","kind":"ollama","model":"llama3","version":2,"loop_depth":null,"offline_only":true,"needs_network":[]}]"#;
         let after = r#"[{"id":"home","name":"Home","kind":"ollama","model":"llama3","version":3,"loop_depth":null,"offline_only":false,"needs_network":[]}]"#;
-        let (shown, _, _) = offline_view_for_name("home", &rows_from_list(before), false, false);
+        let (shown, _) = offline_view_for_name("home", &rows_from_list(before), None);
         assert!(shown);
-        let (restored, text, _) = offline_view_for_name("home", &rows_from_list(after), true, true);
+        let (restored, text) = offline_view_for_name("home", &rows_from_list(after), None);
         assert!(!restored);
         assert_eq!(text, "No module in this profile needs the network.");
     }

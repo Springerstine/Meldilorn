@@ -53,7 +53,7 @@ WHILE a profile is offline only, WHEN a run calls a local model on loopback, THE
 - THEN the run is not refused for network access
 
 ### Requirement: Page shows the saved flag
-WHEN a rollback, a copy, or an import finishes, THE SYSTEM SHALL show the saved flag and the readiness of the open name. WHEN the owner types a name that matches a saved row, THE SYSTEM SHALL show that row's saved flag and readiness. WHEN the typed name is not a saved row AND the shown flag came from a saved profile, THE SYSTEM SHALL set the flag off. WHEN the typed name is not a saved row AND the owner ticked the box by hand, THE SYSTEM SHALL keep that tick. WHEN the typed name is not a saved row, THE SYSTEM SHALL say that the network list appears after a save.
+WHEN a rollback, a copy, or an import finishes, THE SYSTEM SHALL show the saved flag and the readiness of the open name. WHEN the owner types a name that matches a saved row, THE SYSTEM SHALL show that row's saved flag and readiness. WHEN the typed name is not a saved row AND the owner set the box by hand, THE SYSTEM SHALL show that hand-set value. WHEN the typed name is not a saved row AND the owner did not set the box by hand, THE SYSTEM SHALL show the flag off. WHEN the owner opens a profile from the list, THE SYSTEM SHALL clear the hand-set value. WHEN the typed name is not a saved row, THE SYSTEM SHALL say that the network list appears after a save. WHEN the page loads and no profile is open, THE SYSTEM SHALL say that the network list appears after a save.
 
 #### Scenario: Typed saved name
 - WHEN the saved list holds `home` with offline only true
@@ -69,6 +69,17 @@ WHEN a rollback, a copy, or an import finishes, THE SYSTEM SHALL show the saved 
 - WHEN the owner opens a saved profile whose flag is true
 - AND the owner types a name that is not saved
 - THEN the shown flag is false
+
+#### Scenario: Hand tick through a saved name
+- WHEN the saved list holds `home` with offline only false
+- AND the owner ticks Stay on this computer
+- AND the owner types `h`, `ho`, `hom`, `home`, `home2`
+- THEN the shown flag at `home` is false
+- AND the shown flag at `home2` is true
+
+#### Scenario: Page load readiness
+- WHEN the page loads and no profile is open
+- THEN the readiness text says that the network list appears after a save
 
 ### Requirement: Readiness before a run
 WHEN the owner opens a profile, THE SYSTEM SHALL show each module that needs the network in plain words before a run.
