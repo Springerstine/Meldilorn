@@ -4,7 +4,7 @@
 //! This module does not open a socket.
 //! Wave 2-B fills the fail-closed TLS check and the offline gate.
 //! The adapter in `meldi-local` opens the hosted socket.
-//! The later merge re-exports these items from `lib.rs`.
+//! `lib.rs` re-exports these items.
 
 use crate::hosted_profile::HostedKind;
 

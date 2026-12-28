@@ -3,7 +3,7 @@
 //! Key-store port. The core sees names and a port.
 //! The OS password store lives in `meldi-keystore`.
 //! This module does not open a store. It does not hold a secret value.
-//! The later merge re-exports these items from `lib.rs`.
+//! `lib.rs` re-exports these items.
 //! `SecretBytes` wipes its bytes on drop. Debug never prints those bytes.
 
 /// First-slice providers. Bedrock stays later.
@@ -15,7 +15,7 @@ pub const HOSTED_PROVIDERS: [&str; 2] = ["openai", "anthropic"];
 pub struct KeyName(String);
 
 /// A secret value that Debug never prints.
-/// Drop and `zeroize` overwrite the bytes. The later merge keeps this type off logs and profile files.
+/// Drop and `zeroize` overwrite the bytes. Logs and profile files do not hold this type.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SecretBytes(Vec<u8>);
 

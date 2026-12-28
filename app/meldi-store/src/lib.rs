@@ -7,7 +7,6 @@
 
 mod audit_file;
 mod host_fs;
-mod hosted;
 mod local_endpoint;
 mod owner_id;
 mod private_file;
@@ -16,10 +15,6 @@ mod sqlite;
 mod stage_host;
 
 pub use audit_file::FileAudit;
-pub use hosted::{
-    hosted_kind_ok, hosted_profile_ready, key_name_ok, parse_store_hosted, read_hosted_model,
-    save_hosted_model,
-};
 pub use local_endpoint::{EndpointError, LocalEndpointConfig, DEFAULT_PORTS};
 
 /// Accept one owner directory. It must be a real directory, mode `0700`, owned by this user.

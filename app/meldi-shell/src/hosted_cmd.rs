@@ -6,7 +6,8 @@
 use std::path::Path;
 
 use meldi_core::hosted_profile::parse_hosted_model;
-use meldi_core::{saved_profile_id_ok, Profile, ProfileStore};
+use meldi_core::{saved_profile_id_ok, AuditPort, AuditRow, Outcome, Profile, ProfileStore};
+use meldi_store::FileAudit;
 
 /// One hosted picker view. The key name is shown. The key is not.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +45,7 @@ pub fn save_hosted_picker(
     }
     let saved = load_profile(owner_dir, id)?;
     if saved.offline_only() {
+        audit_hosted_save(owner_dir, &saved, Outcome::Deny, kind, key_name)?;
         return Err("this profile stays on this computer".to_string());
     }
     let model = parse_hosted_model(kind, name, key_name)
@@ -55,7 +57,30 @@ pub fn save_hosted_picker(
         .with_saved_controls(&saved);
     write_profile(owner_dir, &profile)?;
     clear_held(owner_dir, id);
+    audit_hosted_save(owner_dir, &profile, Outcome::Allow, kind, key_name)?;
     Ok(())
+}
+
+fn audit_hosted_save(
+    owner_dir: &Path,
+    profile: &Profile,
+    outcome: Outcome,
+    kind: &str,
+    key_name: &str,
+) -> Result<(), String> {
+    let row = AuditRow::hosted_event(
+        profile.owner_id(),
+        profile.id(),
+        outcome,
+        "hosted-save",
+        kind,
+        key_name,
+    );
+    let mut audit = FileAudit::open(&owner_dir.join("audit.jsonl"))
+        .map_err(|_| "the audit row was not written".to_string())?;
+    audit
+        .append(row)
+        .map_err(|_| "the audit row was not written".to_string())
 }
 
 fn clear_held(owner_dir: &Path, id: &str) {
@@ -185,6 +210,11 @@ mod tests {
         let profile = store.profile_at("home", latest.id()).expect("profile");
         assert_eq!(profile.prompt(), "Say the note.");
         assert_eq!(profile.persona(), "A quiet clerk.");
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert!(audit.contains("hosted-save"));
+        assert!(audit.contains("openai/home"));
+        assert!(!audit.contains("hidden-bytes-xyz"));
+        assert!(!audit.contains("api_key"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

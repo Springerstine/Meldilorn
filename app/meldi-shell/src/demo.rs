@@ -27,6 +27,7 @@ use meldi_local::health_is_pq;
 use meldi_local::{read_answer_text, HostedClient, ListenError, LocalClient, LoopbackListener};
 use meldi_store::{FileAudit, LocalEndpointConfig};
 use std::io::Read;
+use std::sync::Mutex as HostedErrorSlot;
 
 const OWNER_ID: &str = "local-owner";
 
@@ -1705,9 +1706,8 @@ fn hosted_client(offline_only: bool) -> HostedClient {
 
 fn map_hosted_error(err: HostedClientError) -> ClientError {
     match err {
-        HostedClientError::TlsFailed | HostedClientError::ClassicalFallback => {
-            ClientError::TlsFailed
-        }
+        HostedClientError::TlsFailed => ClientError::TlsFailed,
+        HostedClientError::ClassicalFallback => ClientError::TlsFailed,
         HostedClientError::BadAnswer => ClientError::BadAnswer,
         HostedClientError::OfflineOnly
         | HostedClientError::MissingKey
@@ -1716,9 +1716,14 @@ fn map_hosted_error(err: HostedClientError) -> ClientError {
     }
 }
 
+fn hosted_error_text(err: HostedClientError) -> String {
+    err.to_string()
+}
+
 struct HostedPlainModel<'a> {
     client: &'a HostedClient,
     hosted: &'a HostedModelRef,
+    last_error: HostedErrorSlot<Option<HostedClientError>>,
 }
 
 impl LocalModelPort for HostedPlainModel<'_> {
@@ -1729,14 +1734,45 @@ impl LocalModelPort for HostedPlainModel<'_> {
             key_name: self.hosted.key_name.as_str(),
             prompt: target.prompt,
         };
-        let answer =
-            HostedModelPort::complete(self.client, &hosted_target).map_err(map_hosted_error)?;
-        Ok(LocalAnswer {
-            text: answer.text,
-            used_fallback: false,
-            loop_depth_status: LoopDepthStatus::RuntimeDefault,
-        })
+        match HostedModelPort::complete(self.client, &hosted_target) {
+            Ok(answer) => Ok(LocalAnswer {
+                text: answer.text,
+                used_fallback: false,
+                loop_depth_status: LoopDepthStatus::RuntimeDefault,
+            }),
+            Err(err) => {
+                if let Ok(mut slot) = self.last_error.lock() {
+                    *slot = Some(err);
+                }
+                Err(map_hosted_error(err))
+            }
+        }
     }
+}
+
+fn take_hosted_error(model: &HostedPlainModel<'_>) -> Option<HostedClientError> {
+    model
+        .last_error
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take())
+}
+
+fn audit_hosted_run(
+    owner_dir: &Path,
+    profile: &Profile,
+    hosted: &HostedModelRef,
+    outcome: Outcome,
+) -> Result<(), String> {
+    let row = AuditRow::hosted_event(
+        profile.owner_id(),
+        profile.id(),
+        outcome,
+        "hosted-run",
+        hosted.kind.as_str(),
+        hosted.key_name.as_str(),
+    );
+    append_audit(owner_dir, row)
 }
 
 fn refuse_hosted_offline(owner_dir: &Path, profile: &Profile) -> Result<(), String> {
@@ -1790,6 +1826,7 @@ fn run_hosted_loaded(owner_dir: &Path, id: &str, prompt: &str) -> Result<Profile
     let plain = HostedPlainModel {
         client: &client,
         hosted: &hosted,
+        last_error: HostedErrorSlot::new(None),
     };
     match run_tool_loop(
         meldi_core::LoopCall {
@@ -1803,9 +1840,11 @@ fn run_hosted_loaded(owner_dir: &Path, id: &str, prompt: &str) -> Result<Profile
         &ProfilePolicy(&profile),
     ) {
         Ok(LoopResult::Answer { text, status }) => {
+            audit_hosted_run(owner_dir, &profile, &hosted, Outcome::Allow)?;
             Ok(answered(text, LoopDepthAudit::from_status(status)))
         }
         Ok(LoopResult::Paused { token }) => {
+            audit_hosted_run(owner_dir, &profile, &hosted, Outcome::Allow)?;
             let shown = paused_run(&token);
             *pending()
                 .lock()
@@ -1820,7 +1859,13 @@ fn run_hosted_loaded(owner_dir: &Path, id: &str, prompt: &str) -> Result<Profile
             });
             Ok(shown)
         }
-        Err(err) => Err(err.to_string()),
+        Err(err) => {
+            audit_hosted_run(owner_dir, &profile, &hosted, Outcome::Deny)?;
+            if let Some(hosted_err) = take_hosted_error(&plain) {
+                return Err(hosted_error_text(hosted_err));
+            }
+            Err(err.to_string())
+        }
     }
 }
 
@@ -1859,6 +1904,7 @@ fn resume_hosted(owner_dir: &Path, id: &str) -> Result<ProfileRun, String> {
     let plain = HostedPlainModel {
         client: &client,
         hosted: &hosted,
+        last_error: HostedErrorSlot::new(None),
     };
     match resume_tool_loop(
         meldi_core::LoopCall {
@@ -1873,9 +1919,11 @@ fn resume_hosted(owner_dir: &Path, id: &str) -> Result<ProfileRun, String> {
         &ProfilePolicy(&profile),
     ) {
         Ok(LoopResult::Answer { text, status }) => {
+            audit_hosted_run(owner_dir, &profile, &hosted, Outcome::Allow)?;
             Ok(answered(text, LoopDepthAudit::from_status(status)))
         }
         Ok(LoopResult::Paused { token }) => {
+            audit_hosted_run(owner_dir, &profile, &hosted, Outcome::Allow)?;
             let shown = paused_run(&token);
             *pending()
                 .lock()
@@ -1890,7 +1938,13 @@ fn resume_hosted(owner_dir: &Path, id: &str) -> Result<ProfileRun, String> {
             });
             Ok(shown)
         }
-        Err(err) => Err(err.to_string()),
+        Err(err) => {
+            audit_hosted_run(owner_dir, &profile, &hosted, Outcome::Deny)?;
+            if let Some(hosted_err) = take_hosted_error(&plain) {
+                return Err(hosted_error_text(hosted_err));
+            }
+            Err(err.to_string())
+        }
     }
 }
 
@@ -4413,8 +4467,13 @@ mod tests {
         crate::hosted_cmd::save_hosted_picker(&root, "home", "openai", "gpt-test", "openai/home")
             .expect("hosted");
         let err = run_profile(&root, "home", "Say the note.").expect_err("missing key");
+        assert_eq!(err, "the key name is not in the store");
         assert!(!err.contains("hidden-bytes-xyz"));
         assert!(!err.contains("api_key"));
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).expect("audit");
+        assert!(audit.contains("hosted-run"));
+        assert!(audit.contains("openai/home"));
+        assert!(!audit.contains("hidden-bytes-xyz"));
         let view = crate::hosted_cmd::read_hosted_picker(&root, "home").expect("read");
         assert_eq!(view.key_name, "openai/home");
         let json = crate::hosted_cmd::hosted_view_json(&view);

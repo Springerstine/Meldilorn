@@ -42,11 +42,16 @@ const ANTHROPIC_VERSION: &str = "2026-10-21";
 /// Anthropic requires `max_tokens`. Source: the Messages API create page.
 const ANTHROPIC_MAX_TOKENS: u32 = 1024;
 
+/// Linux PEM roots. This client reads only these three files.
+/// It does not load the native OS trust store.
+/// If none of these files exists, TLS fails closed.
 const CA_BUNDLES: &[&str] = &[
     "/etc/ssl/certs/ca-certificates.crt",
     "/etc/pki/tls/certs/ca-bundle.crt",
     "/etc/ssl/cert.pem",
 ];
+/// Cap one HTTP header block.
+const HEADER_LIMIT: usize = 8192;
 
 /// One hosted HTTP reply. Debug redacts the body.
 #[derive(Clone, PartialEq, Eq)]
@@ -76,8 +81,16 @@ pub trait HostedTransport {
         port: u16,
         path: &str,
         headers: &[(String, String)],
+        auth: HostedAuth<'_>,
         body: &str,
     ) -> Result<HostedHttpReply, HostedClientError>;
+}
+
+/// Auth header source. The key bytes stay in `SecretBytes`.
+#[derive(Clone, Copy)]
+pub enum HostedAuth<'a> {
+    Bearer(&'a SecretBytes),
+    ApiKey(&'a SecretBytes),
 }
 
 /// Live HTTPS transport. It offers TLS 1.3 and `X25519MLKEM768` only.
@@ -123,9 +136,10 @@ impl HostedTransport for LiveHostedTransport {
         port: u16,
         path: &str,
         headers: &[(String, String)],
+        auth: HostedAuth<'_>,
         body: &str,
     ) -> Result<HostedHttpReply, HostedClientError> {
-        live_post(&self.roots, host, port, path, headers, body)
+        live_post(&self.roots, host, port, path, headers, auth, body)
     }
 }
 
@@ -180,6 +194,7 @@ impl HostedClient {
     }
 
     /// Test hook. Production calls keep port 443 and the provider host.
+    #[cfg(test)]
     pub fn with_endpoint(mut self, host: &str, port: u16) -> Self {
         self.host_override = Some(host.to_string());
         self.port = port;
@@ -220,11 +235,11 @@ impl HostedModelPort for HostedClient {
     fn complete(&self, target: &HostedTarget<'_>) -> Result<HostedAnswer, HostedClientError> {
         allow_hosted_call(self.offline_only)?;
         let held = load_key_bytes(self.store.as_deref(), target)?;
-        let (path, headers, body) = build_request(target, &held)?;
+        let (path, headers, body, auth) = build_request(target, &held)?;
         let host = self.host_for(target.kind);
         let reply = self
             .transport
-            .post_json(host, self.port, path, &headers, &body)?;
+            .post_json(host, self.port, path, &headers, auth, &body)?;
         require_hosted_tls(reply.tls13, reply.group.as_deref())?;
         if reply.status != 200 {
             return Err(HostedClientError::Unreachable);
@@ -243,6 +258,7 @@ impl HostedTransport for ClosedTransport {
         _port: u16,
         _path: &str,
         _headers: &[(String, String)],
+        _auth: HostedAuth<'_>,
         _body: &str,
     ) -> Result<HostedHttpReply, HostedClientError> {
         Err(HostedClientError::TlsFailed)
@@ -267,15 +283,17 @@ fn map_store_error(_err: KeystoreError) -> HostedClientError {
     HostedClientError::MissingKey
 }
 
-type HostedRequest = (&'static str, Vec<(String, String)>, String);
+type HostedRequest<'a> = (&'static str, Vec<(String, String)>, String, HostedAuth<'a>);
 
-fn build_request(
+fn header_bytes_ok(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && bytes.iter().all(|byte| !byte.is_ascii_control())
+}
+
+fn build_request<'a>(
     target: &HostedTarget<'_>,
-    held: &SecretBytes,
-) -> Result<HostedRequest, HostedClientError> {
-    let header_text =
-        std::str::from_utf8(held.as_bytes()).map_err(|_| HostedClientError::MissingKey)?;
-    if header_text.is_empty() {
+    held: &'a SecretBytes,
+) -> Result<HostedRequest<'a>, HostedClientError> {
+    if std::str::from_utf8(held.as_bytes()).is_err() || !header_bytes_ok(held.as_bytes()) {
         return Err(HostedClientError::MissingKey);
     }
     let model = json_string(target.model);
@@ -284,26 +302,61 @@ fn build_request(
         HostedKind::OpenAi => {
             let body =
                 format!(r#"{{"model":{model},"messages":[{{"role":"user","content":{prompt}}}]}}"#);
-            let headers = vec![
-                ("Authorization".to_string(), format!("Bearer {header_text}")),
-                ("Content-Type".to_string(), "application/json".to_string()),
-            ];
-            Ok(("/v1/chat/completions", headers, body))
+            let headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+            Ok((
+                "/v1/chat/completions",
+                headers,
+                body,
+                HostedAuth::Bearer(held),
+            ))
         }
         HostedKind::Anthropic => {
             let body = format!(
                 r#"{{"model":{model},"max_tokens":{ANTHROPIC_MAX_TOKENS},"messages":[{{"role":"user","content":{prompt}}}]}}"#
             );
             let headers = vec![
-                ("x-api-key".to_string(), header_text.to_string()),
                 (
                     "anthropic-version".to_string(),
                     ANTHROPIC_VERSION.to_string(),
                 ),
                 ("Content-Type".to_string(), "application/json".to_string()),
             ];
-            Ok(("/v1/messages", headers, body))
+            Ok(("/v1/messages", headers, body, HostedAuth::ApiKey(held)))
         }
+    }
+}
+
+/// Request bytes that wipe on drop and on every explicit wipe.
+struct WipeBuf {
+    bytes: Vec<u8>,
+}
+
+impl WipeBuf {
+    fn new() -> Self {
+        Self { bytes: Vec::new() }
+    }
+
+    fn extend(&mut self, bytes: &[u8]) {
+        self.bytes.extend_from_slice(bytes);
+    }
+
+    fn push_str(&mut self, text: &str) {
+        self.extend(text.as_bytes());
+    }
+
+    fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    fn wipe(&mut self) {
+        self.bytes.fill(0);
+        std::hint::black_box(&self.bytes);
+    }
+}
+
+impl Drop for WipeBuf {
+    fn drop(&mut self) {
+        self.wipe();
     }
 }
 
@@ -331,6 +384,8 @@ fn json_string(text: &str) -> String {
     out
 }
 
+/// Load PEM roots from the three Linux bundle paths only.
+/// A host with no file at those paths cannot open a hosted TLS session.
 fn load_system_roots() -> Result<RootCertStore, HostedClientError> {
     for path in CA_BUNDLES {
         let Ok(bytes) = std::fs::read(path) else {
@@ -356,6 +411,7 @@ fn live_post(
     port: u16,
     path: &str,
     headers: &[(String, String)],
+    auth: HostedAuth<'_>,
     body: &str,
 ) -> Result<HostedHttpReply, HostedClientError> {
     let mut config = ClientConfig::builder_with_provider(Arc::new(local_provider()))
@@ -388,11 +444,14 @@ fn live_post(
         .negotiated_key_exchange_group()
         .map(|item| group_label(item.name()).to_string());
     require_hosted_tls(tls13, group.as_deref())?;
-    let request = http_request(host, path, headers, body);
+    let mut request = http_request(host, path, headers, auth, body);
     let mut tls = StreamOwned::new(conn, sock);
-    tls.write_all(request.as_bytes())
-        .map_err(|_| HostedClientError::Unreachable)?;
-    tls.flush().map_err(|_| HostedClientError::Unreachable)?;
+    let wrote = tls
+        .write_all(request.as_bytes())
+        .and_then(|()| tls.flush())
+        .map_err(|_| HostedClientError::Unreachable);
+    request.wipe();
+    wrote?;
     let raw = read_http_body(&mut tls)?;
     Ok(HostedHttpReply {
         status: raw.0,
@@ -445,9 +504,33 @@ fn group_label(group: rustls::NamedGroup) -> &'static str {
     }
 }
 
-fn http_request(host: &str, path: &str, headers: &[(String, String)], body: &str) -> String {
-    let mut out = format!("POST {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
-    out.push_str(&format!("Content-Length: {}\r\n", body.len()));
+fn http_request(
+    host: &str,
+    path: &str,
+    headers: &[(String, String)],
+    auth: HostedAuth<'_>,
+    body: &str,
+) -> WipeBuf {
+    let mut out = WipeBuf::new();
+    out.push_str("POST ");
+    out.push_str(path);
+    out.push_str(" HTTP/1.1\r\nHost: ");
+    out.push_str(host);
+    out.push_str("\r\nConnection: close\r\nContent-Length: ");
+    out.push_str(&body.len().to_string());
+    out.push_str("\r\n");
+    match auth {
+        HostedAuth::Bearer(secret) => {
+            out.push_str("Authorization: Bearer ");
+            out.extend(secret.as_bytes());
+            out.push_str("\r\n");
+        }
+        HostedAuth::ApiKey(secret) => {
+            out.push_str("x-api-key: ");
+            out.extend(secret.as_bytes());
+            out.push_str("\r\n");
+        }
+    }
     for (name, value) in headers {
         out.push_str(name);
         out.push_str(": ");
@@ -459,60 +542,208 @@ fn http_request(host: &str, path: &str, headers: &[(String, String)], body: &str
     out
 }
 
-fn read_http_body(
-    tls: &mut StreamOwned<ClientConnection, TcpStream>,
-) -> Result<(u16, String), HostedClientError> {
+fn read_http_body<R: Read>(io: &mut R) -> Result<(u16, String), HostedClientError> {
     let mut buf = Vec::new();
-    let mut tmp = [0u8; 4096];
-    loop {
-        if buf.len() > BODY_LIMIT + 8192 {
+    let split = read_until_headers(io, &mut buf)?;
+    let header = std::str::from_utf8(&buf[..split]).map_err(|_| HostedClientError::BadAnswer)?;
+    let status = parse_status(header)?;
+    let body_start = split.checked_add(4).ok_or(HostedClientError::BadAnswer)?;
+    if transfer_chunked(header) {
+        let body = read_chunked_body(io, &mut buf, body_start)?;
+        return Ok((status, body));
+    }
+    if let Some(len) = content_length(header)? {
+        if len > BODY_LIMIT {
             return Err(HostedClientError::BadAnswer);
         }
-        let n = tls
+        let end = body_start
+            .checked_add(len)
+            .ok_or(HostedClientError::BadAnswer)?;
+        read_exact_buf(io, &mut buf, end)?;
+        let body = std::str::from_utf8(
+            buf.get(body_start..end)
+                .ok_or(HostedClientError::BadAnswer)?,
+        )
+        .map_err(|_| HostedClientError::BadAnswer)?
+        .to_string();
+        return Ok((status, body));
+    }
+    read_until_close(io, &mut buf)?;
+    let body_bytes = buf.get(body_start..).ok_or(HostedClientError::BadAnswer)?;
+    if body_bytes.len() > BODY_LIMIT {
+        return Err(HostedClientError::BadAnswer);
+    }
+    let body = std::str::from_utf8(body_bytes)
+        .map_err(|_| HostedClientError::BadAnswer)?
+        .to_string();
+    Ok((status, body))
+}
+
+fn read_until_headers<R: Read>(io: &mut R, buf: &mut Vec<u8>) -> Result<usize, HostedClientError> {
+    let mut tmp = [0u8; 4096];
+    loop {
+        if let Some(split) = find_header_end(buf) {
+            if split > HEADER_LIMIT {
+                return Err(HostedClientError::BadAnswer);
+            }
+            return Ok(split);
+        }
+        if buf.len() > HEADER_LIMIT {
+            return Err(HostedClientError::BadAnswer);
+        }
+        let n = io
             .read(&mut tmp)
             .map_err(|_| HostedClientError::Unreachable)?;
         if n == 0 {
-            break;
+            return Err(HostedClientError::BadAnswer);
+        }
+        let next = buf
+            .len()
+            .checked_add(n)
+            .ok_or(HostedClientError::BadAnswer)?;
+        if next > HEADER_LIMIT + 4 {
+            return Err(HostedClientError::BadAnswer);
         }
         buf.extend_from_slice(&tmp[..n]);
-        if let Some(split) = find_header_end(&buf) {
-            let header =
-                std::str::from_utf8(&buf[..split]).map_err(|_| HostedClientError::BadAnswer)?;
-            let status = parse_status(header)?;
-            let body_start = split + 4;
-            if let Some(len) = content_length(header) {
-                while buf.len() < body_start + len {
-                    if buf.len() > BODY_LIMIT + 8192 {
-                        return Err(HostedClientError::BadAnswer);
-                    }
-                    let n = tls
-                        .read(&mut tmp)
-                        .map_err(|_| HostedClientError::Unreachable)?;
-                    if n == 0 {
-                        break;
-                    }
-                    buf.extend_from_slice(&tmp[..n]);
-                }
-                if buf.len() < body_start + len {
-                    return Err(HostedClientError::BadAnswer);
-                }
-                let body = std::str::from_utf8(&buf[body_start..body_start + len])
-                    .map_err(|_| HostedClientError::BadAnswer)?
-                    .to_string();
-                return Ok((status, body));
-            }
+    }
+}
+
+fn read_exact_buf<R: Read>(
+    io: &mut R,
+    buf: &mut Vec<u8>,
+    end: usize,
+) -> Result<(), HostedClientError> {
+    let mut tmp = [0u8; 4096];
+    while buf.len() < end {
+        let n = io
+            .read(&mut tmp)
+            .map_err(|_| HostedClientError::Unreachable)?;
+        if n == 0 {
+            return Err(HostedClientError::BadAnswer);
+        }
+        let next = buf
+            .len()
+            .checked_add(n)
+            .ok_or(HostedClientError::BadAnswer)?;
+        buf.extend_from_slice(&tmp[..n]);
+        if next > end.saturating_add(HEADER_LIMIT) {
+            return Err(HostedClientError::BadAnswer);
         }
     }
-    let split = find_header_end(&buf).ok_or(HostedClientError::BadAnswer)?;
-    let header = std::str::from_utf8(&buf[..split]).map_err(|_| HostedClientError::BadAnswer)?;
-    let status = parse_status(header)?;
-    let body = std::str::from_utf8(&buf[split + 4..])
-        .map_err(|_| HostedClientError::BadAnswer)?
-        .to_string();
-    if body.len() > BODY_LIMIT {
+    Ok(())
+}
+
+fn read_until_close<R: Read>(io: &mut R, buf: &mut Vec<u8>) -> Result<(), HostedClientError> {
+    let mut tmp = [0u8; 4096];
+    loop {
+        let n = io
+            .read(&mut tmp)
+            .map_err(|_| HostedClientError::Unreachable)?;
+        if n == 0 {
+            return Ok(());
+        }
+        let next = buf
+            .len()
+            .checked_add(n)
+            .ok_or(HostedClientError::BadAnswer)?;
+        if next > HEADER_LIMIT + BODY_LIMIT + 4 {
+            return Err(HostedClientError::BadAnswer);
+        }
+        buf.extend_from_slice(&tmp[..n]);
+    }
+}
+
+fn read_chunked_body<R: Read>(
+    io: &mut R,
+    buf: &mut Vec<u8>,
+    mut cursor: usize,
+) -> Result<String, HostedClientError> {
+    let mut decoded = Vec::new();
+    loop {
+        let line_end = loop {
+            if let Some(rel) = find_crlf(buf.get(cursor..).unwrap_or(&[])) {
+                break cursor
+                    .checked_add(rel)
+                    .ok_or(HostedClientError::BadAnswer)?;
+            }
+            read_more(io, buf)?;
+            if buf.len() > HEADER_LIMIT + BODY_LIMIT + HEADER_LIMIT {
+                return Err(HostedClientError::BadAnswer);
+            }
+        };
+        let line = std::str::from_utf8(
+            buf.get(cursor..line_end)
+                .ok_or(HostedClientError::BadAnswer)?,
+        )
+        .map_err(|_| HostedClientError::BadAnswer)?;
+        let size_text = line.split(';').next().unwrap_or("").trim();
+        let size =
+            usize::from_str_radix(size_text, 16).map_err(|_| HostedClientError::BadAnswer)?;
+        cursor = line_end
+            .checked_add(2)
+            .ok_or(HostedClientError::BadAnswer)?;
+        if size == 0 {
+            break;
+        }
+        if size > BODY_LIMIT {
+            return Err(HostedClientError::BadAnswer);
+        }
+        let next_len = decoded
+            .len()
+            .checked_add(size)
+            .ok_or(HostedClientError::BadAnswer)?;
+        if next_len > BODY_LIMIT {
+            return Err(HostedClientError::BadAnswer);
+        }
+        let data_end = cursor
+            .checked_add(size)
+            .ok_or(HostedClientError::BadAnswer)?;
+        let chunk_end = data_end
+            .checked_add(2)
+            .ok_or(HostedClientError::BadAnswer)?;
+        read_exact_buf(io, buf, chunk_end)?;
+        if buf.get(data_end..chunk_end) != Some(b"\r\n") {
+            return Err(HostedClientError::BadAnswer);
+        }
+        decoded.extend_from_slice(
+            buf.get(cursor..data_end)
+                .ok_or(HostedClientError::BadAnswer)?,
+        );
+        cursor = chunk_end;
+    }
+    String::from_utf8(decoded).map_err(|_| HostedClientError::BadAnswer)
+}
+
+fn read_more<R: Read>(io: &mut R, buf: &mut Vec<u8>) -> Result<(), HostedClientError> {
+    let mut tmp = [0u8; 4096];
+    let n = io
+        .read(&mut tmp)
+        .map_err(|_| HostedClientError::Unreachable)?;
+    if n == 0 {
         return Err(HostedClientError::BadAnswer);
     }
-    Ok((status, body))
+    buf.extend_from_slice(&tmp[..n]);
+    Ok(())
+}
+
+fn find_crlf(buf: &[u8]) -> Option<usize> {
+    buf.windows(2).position(|window| window == b"\r\n")
+}
+
+fn transfer_chunked(header: &str) -> bool {
+    for line in header.lines().skip(1) {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case("transfer-encoding")
+            && value
+                .split(',')
+                .any(|part| part.trim().eq_ignore_ascii_case("chunked"))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {
@@ -530,16 +761,20 @@ fn parse_status(header: &str) -> Result<u16, HostedClientError> {
     code.parse().map_err(|_| HostedClientError::BadAnswer)
 }
 
-fn content_length(header: &str) -> Option<usize> {
+fn content_length(header: &str) -> Result<Option<usize>, HostedClientError> {
     for line in header.lines().skip(1) {
         let Some((name, value)) = line.split_once(':') else {
             continue;
         };
         if name.eq_ignore_ascii_case("content-length") {
-            return value.trim().parse().ok();
+            let len = value
+                .trim()
+                .parse()
+                .map_err(|_| HostedClientError::BadAnswer)?;
+            return Ok(Some(len));
         }
     }
-    None
+    Ok(None)
 }
 
 fn anthropic_text(body: &str) -> Option<String> {
@@ -815,10 +1050,14 @@ impl Parser<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{HostedClient, HostedHttpReply, HostedTransport};
+    use super::{
+        build_request, http_request, read_http_body, HostedAuth, HostedClient, HostedHttpReply,
+        HostedTransport,
+    };
     use meldi_core::hosted::{HostedClientError, HostedModelPort, HostedTarget, REQUIRED_KX_GROUP};
     use meldi_core::hosted_profile::HostedKind;
     use meldi_core::keystore::{KeyName, KeystoreError, KeystorePort, SecretBytes};
+    use std::io::Cursor;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
@@ -887,16 +1126,18 @@ mod tests {
             _port: u16,
             path: &str,
             headers: &[(String, String)],
+            auth: super::HostedAuth<'_>,
             _body: &str,
         ) -> Result<HostedHttpReply, HostedClientError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             *self.last_path.lock().expect("path") = path.to_string();
             *self.last_host.lock().expect("host") = host.to_string();
-            let saw = headers.iter().any(|(name, value)| {
-                (name.eq_ignore_ascii_case("authorization")
-                    || name.eq_ignore_ascii_case("x-api-key"))
-                    && !value.is_empty()
-            });
+            let _ = headers;
+            let saw = match auth {
+                super::HostedAuth::Bearer(secret) | super::HostedAuth::ApiKey(secret) => {
+                    !secret.as_bytes().is_empty()
+                }
+            };
             *self.saw_auth_header.lock().expect("auth") = saw;
             Ok(HostedHttpReply {
                 status: self.status,
@@ -916,9 +1157,10 @@ mod tests {
             port: u16,
             path: &str,
             headers: &[(String, String)],
+            auth: super::HostedAuth<'_>,
             body: &str,
         ) -> Result<HostedHttpReply, HostedClientError> {
-            self.0.post_json(host, port, path, headers, body)
+            self.0.post_json(host, port, path, headers, auth, body)
         }
     }
 
@@ -1160,5 +1402,74 @@ mod tests {
             let _ = tls.write_all(reply.as_bytes());
         });
         port
+    }
+
+    #[test]
+    fn header_text_rejects_crlf_and_control_bytes() {
+        let target = target();
+        for bytes in [
+            b"abc\r\nX: 1".as_slice(),
+            b"abc\ndef".as_slice(),
+            b"abc\tdef".as_slice(),
+            b"abc\x7f".as_slice(),
+            b"".as_slice(),
+        ] {
+            let held = SecretBytes::new(bytes.to_vec());
+            assert_eq!(
+                build_request(&target, &held).err(),
+                Some(HostedClientError::MissingKey)
+            );
+        }
+        let held = SecretBytes::new(b"hidden-bytes-xyz".to_vec());
+        assert!(build_request(&target, &held).is_ok());
+    }
+
+    #[test]
+    fn request_buffer_wipes_the_api_key() {
+        let held = SecretBytes::new(b"hidden-bytes-xyz".to_vec());
+        let headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+        let mut request = http_request(
+            "api.openai.com",
+            "/v1/chat/completions",
+            &headers,
+            HostedAuth::Bearer(&held),
+            "{}",
+        );
+        assert!(request
+            .as_bytes()
+            .windows(b"hidden-bytes-xyz".len())
+            .any(|window| window == b"hidden-bytes-xyz"));
+        request.wipe();
+        assert!(request.as_bytes().iter().all(|byte| *byte == 0));
+        assert!(!request
+            .as_bytes()
+            .windows(b"hidden-bytes-xyz".len())
+            .any(|window| window == b"hidden-bytes-xyz"));
+    }
+
+    #[test]
+    fn content_length_over_the_body_limit_is_refused() {
+        let raw = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+            super::BODY_LIMIT + 1
+        );
+        let mut io = Cursor::new(raw.into_bytes());
+        assert_eq!(read_http_body(&mut io), Err(HostedClientError::BadAnswer));
+    }
+
+    #[test]
+    fn chunked_body_decodes_under_the_body_limit() {
+        let raw = concat!(
+            "HTTP/1.1 200 OK\r\n",
+            "Transfer-Encoding: chunked\r\n",
+            "\r\n",
+            "5\r\nhello\r\n",
+            "6\r\n world\r\n",
+            "0\r\n\r\n"
+        );
+        let mut io = Cursor::new(raw.as_bytes());
+        let (status, body) = read_http_body(&mut io).expect("chunked");
+        assert_eq!(status, 200);
+        assert_eq!(body, "hello world");
     }
 }

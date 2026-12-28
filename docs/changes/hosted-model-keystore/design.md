@@ -10,7 +10,7 @@
 
 Wave 0 freezes the contracts. Wave 2-A fills `meldi-keystore`. Wave 2-B fills the hosted client, the fail-closed TLS check, and the `offline_only` gate. Wave 2-C fills the hosted model kind on the profile, the shell, and the UI controls, plus DA-P51-10.
 
-`meldi-core` owns the ports and the DTOs. `meldi-keystore` owns the OS backends. `meldi-local` owns the hosted client. `meldi-store` owns the hosted profile store stub. The shell is the later composition root. The page does not link the password store.
+`meldi-core` owns the ports and the DTOs. `meldi-keystore` owns the OS backends. `meldi-local` owns the hosted client. The shell is the composition root. The page does not link the password store.
 
 ### 4.3 Interfaces and contracts
 
@@ -50,4 +50,6 @@ Each EARS criterion in `specs/hosted-model-keystore/spec.md` has a Wave 0 test o
 
 ## 8. Risks and open questions
 
-The later merge re-exports the core ports from `lib.rs` and wires `demo.rs` and the page.
+The merge re-exports the core ports from `lib.rs` and wires `demo.rs` and the page.
+
+Linux hosted TLS loads PEM roots only from `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`, and `/etc/ssl/cert.pem`. If none of those files exists, the hosted call fails closed. This client does not load the native OS trust store.

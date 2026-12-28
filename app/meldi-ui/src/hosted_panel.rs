@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Hosted model panel. The page stores the key name only.
-//! The later merge mounts this module. This panel asks for no API key.
+//! `main.rs` mounts this module. This panel asks for no API key.
 //! Bedrock stays out.
 
 use meldi_core::hosted_profile::{parse_hosted_model, HostedKind, HostedModelRef};

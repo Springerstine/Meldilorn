@@ -4,7 +4,7 @@
 //! `LocalKind` stays `ollama` and `llama_cpp`.
 //! Bedrock stays later. This module does not open a socket.
 //! The profile stores the key name. It does not store the key.
-//! Wave 2-C writes the codec and the store. The later merge re-exports these items.
+//! The codec and the store keep the hosted model. `lib.rs` re-exports these items.
 
 use crate::keystore::KeyName;
 use crate::model::model_name_ok;

@@ -907,6 +907,12 @@ fn App() -> impl leptos::prelude::IntoView {
                                     let rows = load_saved().await;
                                     apply_saved_offline(&id, &rows, set_offline_only, set_readiness);
                                     set_saved.set(rows);
+                                    let (local_kind, local_name, depth, endpoint) =
+                                        cleared_picker_fields();
+                                    set_model_kind.set(local_kind);
+                                    set_model_name.set(local_name);
+                                    set_loop_depth.set(depth);
+                                    set_endpoint_url.set(endpoint);
                                     set_run_error.set(String::new());
                                 }
                                 Err(_) => set_run_error.set(String::from("The hosted model was not saved.")),
@@ -2171,5 +2177,11 @@ mod tests {
         let source = include_str!("main.rs");
         assert!(source.contains("error_after_reload"));
         assert!(source.contains("cleared_picker_fields"));
+        assert!(source.contains("save_hosted_picker"));
+        let hosted_save = source
+            .split("id=\"save-hosted-model\"")
+            .nth(1)
+            .expect("hosted save");
+        assert!(hosted_save.contains("cleared_picker_fields"));
     }
 }

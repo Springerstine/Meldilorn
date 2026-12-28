@@ -132,17 +132,6 @@ impl ProfileStore {
                     .map_err(|_| StoreError::Codec)?;
                 return self.commit_bytes(id, &bytes, &lock_bytes, note);
             }
-            if old.hosted_model().is_some() {
-                let kept = old
-                    .with_hosted_model(None)
-                    .map_err(|_| StoreError::BadModel)?
-                    .with_offline_only(true);
-                let bytes = self
-                    .codec
-                    .encode_profile(&kept)
-                    .map_err(|_| StoreError::Codec)?;
-                return self.commit_bytes(id, &bytes, &lock_bytes, note);
-            }
         }
         self.commit_bytes(id, &profile_bytes, &lock_bytes, note)
     }

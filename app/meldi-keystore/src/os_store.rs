@@ -8,7 +8,6 @@
 #![allow(dead_code)]
 
 use crate::contract::{KeyName, KeystoreError, SecretBytes};
-use crate::wipe::wipe_vec;
 
 /// Service label in the OS store. The user name is the key name.
 pub const SERVICE: &str = "meldilorn";
@@ -23,11 +22,7 @@ pub fn put(name: &KeyName, secret: &SecretBytes) -> Result<(), KeystoreError> {
 pub fn get(name: &KeyName) -> Result<SecretBytes, KeystoreError> {
     let entry = entry(name)?;
     match entry.get_secret() {
-        Ok(mut bytes) => {
-            let secret = SecretBytes::new(bytes.clone());
-            wipe_vec(&mut bytes);
-            Ok(secret)
-        }
+        Ok(bytes) => Ok(SecretBytes::new(bytes)),
         Err(err) => Err(map_keyring_error(err)),
     }
 }

@@ -10,7 +10,7 @@
 //! Linux uses `secret-service` 6.0.0. Windows and macOS use `keyring` 4.2.0.
 //! Keep those dependencies in this crate only. Do not add custom `unsafe`.
 //! `meldi-core` must not depend on this crate.
-//! The later merge adds the new crates to `app/Cargo.lock`.
+//! `app/Cargo.lock` pins the password-store crates.
 
 mod contract;
 mod linux_secret_service;

@@ -62,12 +62,16 @@ pub fn tool_is_local(name: &str) -> bool {
 }
 
 /// Names of modules that need the network. Local models and note tools stay off the list.
+/// A hosted provider needs the network. The name is the provider, such as `openai`.
 pub fn modules_that_need_network(profile: &Profile) -> Vec<String> {
     let mut names = Vec::new();
     for tool in profile.tools() {
         if !tool_is_local(tool) {
             names.push(tool.clone());
         }
+    }
+    if let Some(hosted) = profile.hosted_model() {
+        names.push(hosted.kind.as_str().to_string());
     }
     names
 }
@@ -184,5 +188,19 @@ mod tests {
             .expect("profile")
             .with_offline_only(true);
         assert_eq!(allow_profile_run(&profile), Err(CoreDeny::OfflineOnly));
+    }
+
+    #[test]
+    fn a_hosted_provider_needs_the_network() {
+        let hosted = crate::hosted_profile::parse_hosted_model("openai", "gpt-test", "openai/home")
+            .expect("hosted");
+        let profile = Profile::new("home", "owner", "Home", vec!["read_note".to_string()])
+            .expect("profile")
+            .with_hosted_model(Some(hosted))
+            .expect("hosted");
+        assert_eq!(
+            modules_that_need_network(&profile),
+            vec!["openai".to_string()]
+        );
     }
 }

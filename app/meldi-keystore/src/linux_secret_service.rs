@@ -26,7 +26,6 @@ mod linux {
 
     use super::{APPLICATION, ATTR_APPLICATION, ATTR_KEY_NAME};
     use crate::contract::{KeyName, KeystoreError, SecretBytes};
-    use crate::wipe::wipe_vec;
 
     pub fn put(name: &KeyName, secret: &SecretBytes) -> Result<(), KeystoreError> {
         let ss = connect()?;
@@ -47,10 +46,8 @@ mod linux {
 
     pub fn get(name: &KeyName) -> Result<SecretBytes, KeystoreError> {
         with_item(name, |item| {
-            let mut bytes = item.get_secret().map_err(map_ss_error)?;
-            let secret = SecretBytes::new(bytes.clone());
-            wipe_vec(&mut bytes);
-            Ok(secret)
+            let bytes = item.get_secret().map_err(map_ss_error)?;
+            Ok(SecretBytes::new(bytes))
         })
     }
 
