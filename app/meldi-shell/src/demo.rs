@@ -417,7 +417,7 @@ pub fn diff_versions(
 }
 
 /// Restore an earlier version as a new version. Later versions stay.
-pub fn rollback_profile(owner_dir: &Path, id: &str, version: &str) -> Result<(), String> {
+pub fn rollback_profile(owner_dir: &Path, id: &str, version: &str) -> Result<bool, String> {
     let version = parse_version(version)?;
     let mut store = ProfileStore::open(&owner_dir.join("profiles"))
         .map_err(|_| "the profile store did not open".to_string())?;
@@ -425,6 +425,10 @@ pub fn rollback_profile(owner_dir: &Path, id: &str, version: &str) -> Result<(),
     let profile = store
         .profile_at(id, latest.id())
         .map_err(|_| "the profile was not read".to_string())?;
+    let old = store
+        .profile_at(id, version)
+        .map_err(|_| "the profile was not read".to_string())?;
+    let kept = profile.offline_only() && !old.offline_only();
     let allow = AuditRow::workflow_event(profile.owner_id(), Outcome::Allow, "profile-rollback");
     append_audit(owner_dir, allow)?;
     if store.rollback(id, version, None).is_err() {
@@ -432,7 +436,7 @@ pub fn rollback_profile(owner_dir: &Path, id: &str, version: &str) -> Result<(),
         append_audit(owner_dir, deny)?;
         return Err(rollback_error(&store, id, version));
     }
-    Ok(())
+    Ok(kept)
 }
 
 /// Copy one profile to a new id. The copy keeps the pins.

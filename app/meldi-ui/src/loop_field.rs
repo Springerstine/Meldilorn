@@ -52,13 +52,27 @@ pub fn display_run_error(raw: &str) -> String {
 
 /// Flag and readiness for a typed name.
 /// A saved row returns that row's flag and readiness.
-/// A new name starts with the flag off. It does not keep the last opened flag.
-pub fn offline_view_for_name(name: &str, rows: &[ListedProfile]) -> (bool, String) {
+/// A new name keeps a tick the owner set by hand.
+/// A new name drops a flag that came from a saved profile.
+/// The readiness list for a new name appears after a save.
+pub fn offline_view_for_name(
+    name: &str,
+    rows: &[ListedProfile],
+    current_flag: bool,
+    from_saved: bool,
+) -> (bool, String, bool) {
     if let Some(row) = rows.iter().find(|row| row.id == name) {
-        (row.offline_only, readiness_text(&row.needs_network))
+        (row.offline_only, readiness_text(&row.needs_network), true)
+    } else if from_saved {
+        (false, unsaved_readiness(), false)
     } else {
-        (false, readiness_text(&[]))
+        (current_flag, unsaved_readiness(), false)
     }
+}
+
+/// Readiness text before the profile is saved.
+pub fn unsaved_readiness() -> String {
+    "The network list appears after a save.".to_string()
 }
 
 /// Plain readiness text. An empty list means no module needs the network.
@@ -344,21 +358,28 @@ mod tests {
     fn a_typed_saved_name_shows_that_row_and_a_new_name_starts_off() {
         let list = r#"[{"id":"home","name":"Home","kind":"ollama","model":"llama3","version":1,"loop_depth":null,"offline_only":true,"needs_network":["fetch_page"]}]"#;
         let rows = rows_from_list(list);
-        let (flag, text) = offline_view_for_name("home", &rows);
+        let (flag, text, from_saved) = offline_view_for_name("home", &rows, false, false);
         assert!(flag);
+        assert!(from_saved);
         assert_eq!(text, "fetch_page needs the network.");
-        let (new_flag, new_text) = offline_view_for_name("away", &rows);
-        assert!(!new_flag);
-        assert_eq!(new_text, "No module in this profile needs the network.");
+        let (kept, kept_text, kept_saved) = offline_view_for_name("away", &rows, true, false);
+        assert!(kept);
+        assert!(!kept_saved);
+        assert_eq!(kept_text, "The network list appears after a save.");
+        let (dropped, dropped_text, dropped_saved) =
+            offline_view_for_name("away", &rows, true, true);
+        assert!(!dropped);
+        assert!(!dropped_saved);
+        assert_eq!(dropped_text, "The network list appears after a save.");
     }
 
     #[test]
     fn a_restored_row_replaces_the_shown_flag() {
         let before = r#"[{"id":"home","name":"Home","kind":"ollama","model":"llama3","version":2,"loop_depth":null,"offline_only":true,"needs_network":[]}]"#;
         let after = r#"[{"id":"home","name":"Home","kind":"ollama","model":"llama3","version":3,"loop_depth":null,"offline_only":false,"needs_network":[]}]"#;
-        let (shown, _) = offline_view_for_name("home", &rows_from_list(before));
+        let (shown, _, _) = offline_view_for_name("home", &rows_from_list(before), false, false);
         assert!(shown);
-        let (restored, text) = offline_view_for_name("home", &rows_from_list(after));
+        let (restored, text, _) = offline_view_for_name("home", &rows_from_list(after), true, true);
         assert!(!restored);
         assert_eq!(text, "No module in this profile needs the network.");
     }

@@ -6,9 +6,9 @@ The profile file holds `offline_only`. The codec sits behind the port. ADR-0012 
 
 Copy, Save as copy, and export copy the flag from the loaded profile. Keep theirs writes the outside file after the codec accepts it. Keep mine writes the page value.
 
-Rollback restores the bytes of the earlier version. If that version has `offline_only` false, or has no field, the restored profile is not offline only. A current true does not stay on. This fix does not change that rollback rule.
+Rollback restores the earlier version in the core. WHEN the current flag is true AND the old flag is false or missing, the new version writes `offline_only` true. Every other restored field stays as in the old version. The lock bytes stay exact. In every other case the restored tree stays byte-equal to the old one. WHEN the current flag cannot be read, the rollback stops. Only the owner turns the flag off, by clearing the checkbox and saving. WHEN this rule keeps the flag on, the page says `Offline only stayed on.`
 
-After a save, a rollback, a copy, or an import, the page reads the saved list again and shows the flag and the readiness of the open name. WHEN the owner types a name that matches a saved row, the page shows that row's saved flag and readiness. WHEN the typed name is not a saved row, the page sets the flag off and shows the empty readiness text. A new name does not keep the flag of the last opened profile.
+After a save, a rollback, a copy, or an import, the page reads the saved list again and shows the flag and the readiness of the open name. WHEN the owner types a name that matches a saved row, the page shows that row's saved flag and readiness. WHEN the typed name is not a saved row AND the shown flag came from a saved profile, the page sets the flag off. WHEN the typed name is not a saved row AND the owner ticked the box by hand, the page keeps that tick. A name that is not saved shows `The network list appears after a save.`
 
 Loopback calls to Ollama and llama-server are local model calls. Sources: https://ollama.com/ and https://github.com/ggml-org/llama.cpp. R-OFF-1 and R-NFR-1 require those calls to work with no internet. The local client already allows only `127.0.0.1` and `::1`. WHILE a profile is offline only, a local loopback call still runs. A host that is not loopback is refused on run and on resume.
 

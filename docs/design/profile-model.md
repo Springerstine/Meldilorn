@@ -76,7 +76,7 @@ WHEN the owner saves, the profile engine writes the files and creates a version 
 
 The diff view uses plain words, not a raw patch, for the simple UI (PRD R-PROF-2). Phase 3 Q22 (Zachary, 2026-12-05): the plain-language dictionary is closed and versioned. The decision does not list the words. Advanced mode has the control "Show the text change".
 
-Rollback restores an old tree as a new version. It does not delete later versions (PRD R-PROF-3).
+Rollback restores an old tree as a new version. It does not delete later versions (PRD R-PROF-3). One exception: WHEN the current profile is offline only AND the chosen version has `offline_only` false or no `offline_only` field, the new version keeps `offline_only` true. Every other restored field stays as in the old tree. The lock bytes stay exact. In every other case the restored tree stays byte-equal to the old tree.
 
 Copy writes a new profile id and a new history (PRD R-PROF-4).
 
@@ -108,7 +108,7 @@ ADR-0002 already compared Git files, database rows, and a lockfile. This design 
 |---|---|
 | R-PROF-1 | Save twice. Assert two versions. The second has a timestamp. The note is present only when set. |
 | R-PROF-2 | Two fixtures differ by one tool. The plain diff names that tool. |
-| R-PROF-3 | Roll back. Assert a new version whose tree equals the old tree, and assert the later version still exists. |
+| R-PROF-3 | Roll back. Assert a new version whose tree equals the old tree, and assert the later version still exists. One exception: when the current profile is offline only and the old flag is false or missing, the new version keeps `offline_only` true and keeps every other restored field. The lock bytes stay exact. |
 | R-PROF-4 | Copy. Assert a new id and a history of one version. |
 | R-PROF-5 | Export a profile that references a secret by name. Assert the name is present and the value is absent. |
 | R-PROF-6 | The lockfile hash matches the module bytes for the pinned version. |

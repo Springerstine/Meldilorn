@@ -213,7 +213,7 @@ fn rollback_profile(
     state: tauri::State<'_, demo::Demo>,
     id: String,
     version: String,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     demo::rollback_profile(state.owner_dir(), &id, &version)
 }
 

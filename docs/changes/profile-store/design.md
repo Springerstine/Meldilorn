@@ -29,7 +29,7 @@ The profile file and the lockfile use the same codec. ADR-0012 accepts that spli
 
 `ProfileStore::diff` compares two versions. The result names each tool that is not in both lists. This slice does not add words from a dictionary. Phase 3 Q22 does not list the words. The result is not a raw patch.
 
-`ProfileStore::rollback` appends a new version. The new tree bytes equal the chosen version. Later versions stay. A dirty head stops the rollback. The store writes nothing in that case.
+`ProfileStore::rollback` appends a new version. The new tree bytes equal the chosen version. Later versions stay. A dirty head stops the rollback. The store writes nothing in that case. One exception: WHEN the current profile is offline only AND the chosen version has `offline_only` false or no `offline_only` field, THE SYSTEM writes `offline_only` true. Every other restored field stays as in the chosen version. The lock bytes stay exact. In every other case the restored tree stays byte-equal to the chosen version. If the current flag cannot be read, the rollback stops and writes nothing.
 
 `ProfileStore::copy` writes a new profile id and one version. The new history does not keep the source history. The same id is refused. An id that is already in the store returns `ProfileExists`.
 
