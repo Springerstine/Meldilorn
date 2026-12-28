@@ -4,6 +4,7 @@
 //! The OS password store lives in `meldi-keystore`.
 //! This module does not open a store. It does not hold a secret value.
 //! The later merge re-exports these items from `lib.rs`.
+//! `SecretBytes` wipes its bytes on drop. Debug never prints those bytes.
 
 /// First-slice providers. Bedrock stays later.
 pub const HOSTED_PROVIDERS: [&str; 2] = ["openai", "anthropic"];
@@ -14,7 +15,7 @@ pub const HOSTED_PROVIDERS: [&str; 2] = ["openai", "anthropic"];
 pub struct KeyName(String);
 
 /// A secret value that Debug never prints.
-/// The later merge keeps this type off logs and profile files.
+/// Drop and `zeroize` overwrite the bytes. The later merge keeps this type off logs and profile files.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SecretBytes(Vec<u8>);
 
@@ -87,6 +88,17 @@ impl SecretBytes {
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
+
+    /// Overwrite the secret bytes with zeros. Keep the length.
+    pub fn zeroize(&mut self) {
+        wipe_bytes(&mut self.0);
+    }
+}
+
+impl Drop for SecretBytes {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
 }
 
 impl std::fmt::Debug for SecretBytes {
@@ -110,6 +122,11 @@ impl std::fmt::Display for KeystoreError {
     }
 }
 
+fn wipe_bytes(bytes: &mut [u8]) {
+    bytes.fill(0);
+    std::hint::black_box(bytes);
+}
+
 fn profile_part_ok(profile: &str) -> bool {
     let bytes = profile.as_bytes();
     !bytes.is_empty()
@@ -122,7 +139,7 @@ fn profile_part_ok(profile: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-/// Wave 0 stub. Wave 2-A fills a fake for tests.
+/// Wave 0 stub. Wave 2-A fills a fake for tests in `meldi-keystore`.
 pub struct StubKeystore;
 
 impl KeystorePort for StubKeystore {
@@ -173,6 +190,17 @@ mod tests {
     }
 
     #[test]
+    fn zeroize_overwrites_the_secret_bytes() {
+        let mut bytes = SecretBytes::new(b"hidden-bytes-xyz".to_vec());
+        bytes.zeroize();
+        assert!(bytes.as_bytes().iter().all(|byte| *byte == 0));
+        assert_eq!(bytes.as_bytes().len(), b"hidden-bytes-xyz".len());
+        let shown = format!("{bytes:?}");
+        assert!(!shown.contains("hidden-bytes-xyz"));
+        assert!(shown.contains("<redacted>"));
+    }
+
+    #[test]
     fn the_stub_port_fails_closed() {
         let name = KeyName::parse("openai/home").expect("name");
         let bytes = SecretBytes::new(b"x".to_vec());
@@ -186,5 +214,12 @@ mod tests {
     fn core_does_not_depend_on_the_keystore_crate() {
         let cargo = include_str!("../Cargo.toml");
         assert!(!cargo.contains("meldi-keystore"));
+    }
+
+    #[test]
+    fn error_display_holds_no_secret_bytes() {
+        let shown = format!("{}", KeystoreError::Backend);
+        assert!(!shown.contains("hidden-bytes-xyz"));
+        assert_eq!(shown, "the password store failed");
     }
 }
