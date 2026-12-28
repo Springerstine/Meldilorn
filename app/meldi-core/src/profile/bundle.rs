@@ -186,7 +186,7 @@ pub fn check_imported_profile(
             return Err(BundleError::BadName);
         }
     }
-    let model = if has_model {
+    let stored = if has_model {
         Some(read_bundle_model(required(fields, "model")?)?)
     } else {
         None
@@ -202,9 +202,19 @@ pub fn check_imported_profile(
     policy.retain(|tool, rule| {
         *rule != crate::safety::Rule::Allow || tools.iter().any(|name| name == tool)
     });
+    let (model, hosted) = match stored {
+        Some(BundleModel::Local(model)) => (Some(model), None),
+        Some(BundleModel::Hosted(hosted)) => (None, Some(hosted)),
+        None => (None, None),
+    };
+    if hosted.is_some() && offline_only {
+        return Err(BundleError::BadName);
+    }
     let profile = Profile::new_with_model(profile_id, &local, name, tools, model)
         .map_err(|_| BundleError::BadName)?
         .with_offline_only(offline_only)
+        .with_hosted_model(hosted)
+        .map_err(|_| BundleError::BadName)?
         .with_prompt(&prompt)
         .with_persona(&persona)
         .with_policy(policy);
@@ -294,7 +304,9 @@ fn bundle_value(profile: &Profile, pins: &[ModulePin], secret_names: &[&str]) ->
             ),
         ),
     ];
-    if let Some(model) = profile.model() {
+    if let Some(hosted) = profile.hosted_model() {
+        fields.push(("model".to_string(), super::codec::hosted_model_json(hosted)));
+    } else if let Some(model) = profile.model() {
         fields.push(("model".to_string(), super::codec::model_value(model)));
     }
     JsonValue::Object(fields)
@@ -368,13 +380,50 @@ fn read_bundle_offline_only(fields: &[(String, JsonValue)]) -> Result<bool, Bund
         .map_err(|_| BundleError::Codec)
 }
 
-fn read_bundle_model(value: &JsonValue) -> Result<ModelRef, BundleError> {
+enum BundleModel {
+    Local(ModelRef),
+    Hosted(crate::hosted_profile::HostedModelRef),
+}
+
+fn read_bundle_model(value: &JsonValue) -> Result<BundleModel, BundleError> {
     let fields = value.object().map_err(|_| BundleError::Codec)?;
+    let kind = fields
+        .iter()
+        .find(|(name, _)| name == "kind")
+        .ok_or(BundleError::Codec)?
+        .1
+        .string()
+        .map_err(|_| BundleError::Codec)?;
+    if crate::hosted_profile::HostedKind::parse(kind).is_some() {
+        return hosted_bundle_model(fields).map(BundleModel::Hosted);
+    }
     match super::codec::model_from_fields(fields) {
-        Ok(model) => Ok(model),
+        Ok(model) => Ok(BundleModel::Local(model)),
         Err(super::codec::ModelFieldError::BadName) => Err(BundleError::BadName),
         Err(super::codec::ModelFieldError::Codec) => Err(BundleError::Codec),
     }
+}
+
+fn hosted_bundle_model(
+    fields: &[(String, JsonValue)],
+) -> Result<crate::hosted_profile::HostedModelRef, BundleError> {
+    super::codec::exact_keys(fields, &crate::hosted_profile::HOSTED_MODEL_KEYS)
+        .map_err(|_| BundleError::Codec)?;
+    let kind = required_text(fields, "kind")?;
+    let name = required_text(fields, "name")?;
+    let key_name = required_text(fields, "key_name")?;
+    crate::hosted_profile::parse_hosted_model(&kind, &name, &key_name).ok_or(BundleError::BadName)
+}
+
+fn required_text(fields: &[(String, JsonValue)], key: &str) -> Result<String, BundleError> {
+    fields
+        .iter()
+        .find(|(name, _)| name == key)
+        .ok_or(BundleError::Codec)?
+        .1
+        .string()
+        .map(str::to_string)
+        .map_err(|_| BundleError::Codec)
 }
 
 fn checked_profile(profile: &Profile) -> Result<(), BundleError> {
@@ -392,6 +441,20 @@ fn checked_profile(profile: &Profile) -> Result<(), BundleError> {
     }
     if let Some(model) = profile.model() {
         if ModelRef::new(model.kind, &model.name).is_none() {
+            return Err(BundleError::BadName);
+        }
+    }
+    if let Some(hosted) = profile.hosted_model() {
+        if crate::hosted_profile::HostedModelRef::new(
+            hosted.kind,
+            &hosted.name,
+            hosted.key_name.as_str(),
+        )
+        .is_none()
+        {
+            return Err(BundleError::BadName);
+        }
+        if profile.offline_only() {
             return Err(BundleError::BadName);
         }
     }
@@ -905,5 +968,28 @@ mod tests {
             loaded.profile.loop_rule("list_notes"),
             crate::safety::Rule::Deny
         );
+    }
+
+    #[test]
+    fn a_hosted_bundle_round_trips_the_key_name_only() {
+        let local = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let other = [9u8; 16];
+        let hosted = crate::hosted_profile::parse_hosted_model("openai", "gpt-test", "openai/home")
+            .expect("hosted");
+        let profile = Profile::new("home", local, "Home", vec!["read_note".to_string()])
+            .expect("profile")
+            .with_hosted_model(Some(hosted.clone()))
+            .expect("hosted");
+        let exported = export_profile(&profile, &[], &[], &[]).expect("export");
+        let text = std::str::from_utf8(&exported).expect("utf8");
+        assert!(text.contains("\"key_name\":\"openai/home\""));
+        assert!(!text.contains("api_key"));
+        let loaded = check_imported_profile(&exported, &other, &[]).expect("import");
+        assert_eq!(loaded.profile.hosted_model(), Some(&hosted));
+        assert!(loaded.profile.hosted_ready());
+        let offline = br#"{"schema_version":0,"profile_id":"home","owner_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Home","tools":["read_note"],"secret_names":[],"modules":[],"model":{"kind":"openai","name":"gpt-test","key_name":"openai/home"},"offline_only":true}"#;
+        assert!(check_imported_profile(offline, &other, &[]).is_err());
+        let bedrock = br#"{"schema_version":0,"profile_id":"home","owner_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Home","tools":["read_note"],"secret_names":[],"modules":[],"model":{"kind":"bedrock","name":"bedrock-test","key_name":"openai/home"}}"#;
+        assert!(check_imported_profile(bedrock, &other, &[]).is_err());
     }
 }
