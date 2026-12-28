@@ -136,11 +136,11 @@ mod tests {
     #[test]
     fn stub_store_fails_closed_and_redacts() {
         let name = KeyName::parse("openai/home").expect("name");
-        let secret = SecretBytes::new(b"hidden-bytes-xyz".to_vec());
+        let bytes = SecretBytes::new(b"hidden-bytes-xyz".to_vec());
         let mut store = OsKeystore;
-        assert_eq!(store.put(&name, &secret), Err(KeystoreError::Stub));
+        assert_eq!(store.put(&name, &bytes), Err(KeystoreError::Stub));
         assert_eq!(store.get(&name), Err(KeystoreError::Stub));
-        let shown = redact_secret(&secret);
+        let shown = redact_secret(&bytes);
         assert!(!shown.contains("hidden-bytes-xyz"));
         assert_eq!(shown, "<redacted>");
     }

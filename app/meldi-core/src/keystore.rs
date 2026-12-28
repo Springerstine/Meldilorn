@@ -166,8 +166,8 @@ mod tests {
 
     #[test]
     fn debug_redacts_the_secret_bytes() {
-        let secret = SecretBytes::new(b"hidden-bytes-xyz".to_vec());
-        let shown = format!("{secret:?}");
+        let bytes = SecretBytes::new(b"hidden-bytes-xyz".to_vec());
+        let shown = format!("{bytes:?}");
         assert!(!shown.contains("hidden-bytes-xyz"));
         assert!(shown.contains("<redacted>"));
     }
@@ -175,9 +175,9 @@ mod tests {
     #[test]
     fn the_stub_port_fails_closed() {
         let name = KeyName::parse("openai/home").expect("name");
-        let secret = SecretBytes::new(b"x".to_vec());
+        let bytes = SecretBytes::new(b"x".to_vec());
         let mut store = StubKeystore;
-        assert_eq!(store.put(&name, &secret), Err(KeystoreError::Stub));
+        assert_eq!(store.put(&name, &bytes), Err(KeystoreError::Stub));
         assert_eq!(store.get(&name), Err(KeystoreError::Stub));
         assert_eq!(store.delete(&name), Err(KeystoreError::Stub));
     }
