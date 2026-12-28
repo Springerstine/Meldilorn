@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+[package]
+name = "meldi-keystore"
+version = "0.0.0"
+edition.workspace = true
+license = "Apache-2.0 OR MIT"
+publish.workspace = true
+rust-version.workspace = true
+description = "Meldilorn OS password store. Linux Secret Service, Windows Credential Manager, macOS Keychain."
+
+[dependencies]
+meldi-core = { path = "../meldi-core" }
+
+# Linux Secret Service. The crate uses zbus. zbus uses unsafe inside that crate.
+# This project crate keeps #![forbid(unsafe_code)] and adds no custom unsafe.
+# Later merge: add this crate to app/Cargo.lock. This wave does not edit the lockfile.
+[target.'cfg(target_os = "linux")'.dependencies]
+secret-service = { version = "=6.0.0", default-features = false, features = ["crypto-rust", "rt-default"] }
+
+# Windows Credential Manager and macOS Keychain through keyring 4.2.0 v1.
+# Those OS crates use unsafe inside the dependency. This crate adds no custom unsafe.
+# Later merge: add this crate to app/Cargo.lock. This wave does not edit the lockfile.
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+keyring = { version = "=4.2.0", default-features = false, features = ["v1"] }
+
+[lints]
+workspace = true

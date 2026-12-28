@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Hosted model client port.
+//! This module does not open a socket.
+//! Wave 2-B fills the fail-closed TLS check and the offline gate.
+//! The adapter in `meldi-local` opens the hosted socket.
+//! `lib.rs` re-exports these items.
+
+use crate::hosted_profile::HostedKind;
+
+/// IANA name of the required key exchange. RFC 10024.
+pub const REQUIRED_KX_GROUP: &str = "X25519MLKEM768";
+
+/// One hosted call. Debug output redacts the model name and the prompt.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct HostedTarget<'a> {
+    pub kind: HostedKind,
+    pub model: &'a str,
+    pub key_name: &'a str,
+    pub prompt: &'a str,
+}
+
+/// The text from the hosted provider. Debug output redacts the text.
+#[derive(Clone, PartialEq, Eq)]
+pub struct HostedAnswer {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostedClientError {
+    OfflineOnly,
+    MissingKey,
+    TlsFailed,
+    ClassicalFallback,
+    Unreachable,
+    BadAnswer,
+    Stub,
+}
+
+/// The hosted model adapter implements this port.
+pub trait HostedModelPort {
+    fn complete(&self, target: &HostedTarget<'_>) -> Result<HostedAnswer, HostedClientError>;
+}
+
+impl std::fmt::Debug for HostedTarget<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostedTarget")
+            .field("kind", &self.kind)
+            .field("model", &"<redacted>")
+            .field("key_name", &self.key_name)
+            .field("prompt", &"<redacted>")
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for HostedAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostedAnswer")
+            .field("text", &"<redacted>")
+            .finish()
+    }
+}
+
+impl std::fmt::Display for HostedClientError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OfflineOnly => f.write_str("the profile is offline only"),
+            Self::MissingKey => f.write_str("the key name is not in the store"),
+            Self::TlsFailed => f.write_str("tls negotiation failed"),
+            Self::ClassicalFallback => f.write_str("the provider does not offer X25519MLKEM768"),
+            Self::Unreachable => f.write_str("the hosted model is unreachable"),
+            Self::BadAnswer => f.write_str("the model answer is missing"),
+            Self::Stub => f.write_str("the hosted client is not filled"),
+        }
+    }
+}
+
+/// WHILE a profile is offline only, refuse a hosted model call.
+pub fn allow_hosted_call(offline_only: bool) -> Result<(), HostedClientError> {
+    if offline_only {
+        Err(HostedClientError::OfflineOnly)
+    } else {
+        Ok(())
+    }
+}
+
+/// Fail closed unless the session is TLS 1.3 and the group is `X25519MLKEM768`.
+/// There is no classical fallback.
+pub fn require_hosted_tls(tls13: bool, group: Option<&str>) -> Result<(), HostedClientError> {
+    if !tls13 {
+        return Err(HostedClientError::TlsFailed);
+    }
+    match group {
+        Some(REQUIRED_KX_GROUP) => Ok(()),
+        Some(_) => Err(HostedClientError::ClassicalFallback),
+        None => Err(HostedClientError::ClassicalFallback),
+    }
+}
+
+/// Run the offline gate, then the TLS gate. A hosted call uses this order.
+pub fn ready_hosted_call(
+    offline_only: bool,
+    tls13: bool,
+    group: Option<&str>,
+) -> Result<(), HostedClientError> {
+    allow_hosted_call(offline_only)?;
+    require_hosted_tls(tls13, group)
+}
+
+/// Core stub. The filled client lives in `meldi-local`.
+pub struct StubHostedClient;
+
+impl HostedModelPort for StubHostedClient {
+    fn complete(&self, _target: &HostedTarget<'_>) -> Result<HostedAnswer, HostedClientError> {
+        Err(HostedClientError::Stub)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        allow_hosted_call, ready_hosted_call, require_hosted_tls, HostedAnswer, HostedClientError,
+        HostedModelPort, HostedTarget, StubHostedClient, REQUIRED_KX_GROUP,
+    };
+    use crate::hosted_profile::HostedKind;
+
+    #[test]
+    fn offline_only_blocks_a_hosted_call() {
+        assert_eq!(allow_hosted_call(true), Err(HostedClientError::OfflineOnly));
+        assert_eq!(allow_hosted_call(false), Ok(()));
+    }
+
+    #[test]
+    fn tls_check_fails_closed_without_the_pq_group() {
+        assert_eq!(require_hosted_tls(true, Some(REQUIRED_KX_GROUP)), Ok(()));
+        assert_eq!(
+            require_hosted_tls(true, Some("X25519")),
+            Err(HostedClientError::ClassicalFallback)
+        );
+        assert_eq!(
+            require_hosted_tls(true, None),
+            Err(HostedClientError::ClassicalFallback)
+        );
+        assert_eq!(
+            require_hosted_tls(false, Some(REQUIRED_KX_GROUP)),
+            Err(HostedClientError::TlsFailed)
+        );
+    }
+
+    #[test]
+    fn offline_only_runs_before_the_tls_check() {
+        assert_eq!(
+            ready_hosted_call(true, false, Some("X25519")),
+            Err(HostedClientError::OfflineOnly)
+        );
+        assert_eq!(
+            ready_hosted_call(false, true, Some(REQUIRED_KX_GROUP)),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn debug_redacts_the_prompt_and_the_model() {
+        let target = HostedTarget {
+            kind: HostedKind::OpenAi,
+            model: "hidden-model-xyz",
+            key_name: "openai/home",
+            prompt: "hidden-prompt-xyz",
+        };
+        let shown = format!("{target:?}");
+        assert!(!shown.contains("hidden-model-xyz"));
+        assert!(!shown.contains("hidden-prompt-xyz"));
+        assert!(shown.contains("openai/home"));
+        let answer = HostedAnswer {
+            text: "hidden-answer-xyz".to_string(),
+        };
+        let shown = format!("{answer:?}");
+        assert!(!shown.contains("hidden-answer-xyz"));
+        let err = HostedClientError::ClassicalFallback.to_string();
+        assert!(!err.contains("hidden-model-xyz"));
+        assert!(err.contains("X25519MLKEM768"));
+    }
+
+    #[test]
+    fn the_stub_client_fails_closed() {
+        let target = HostedTarget {
+            kind: HostedKind::Anthropic,
+            model: "claude-test",
+            key_name: "anthropic/home",
+            prompt: "hi",
+        };
+        assert_eq!(
+            StubHostedClient.complete(&target),
+            Err(HostedClientError::Stub)
+        );
+    }
+
+    #[test]
+    fn hosted_kinds_stay_openai_and_anthropic() {
+        assert_eq!(HostedKind::OpenAi.as_str(), "openai");
+        assert_eq!(HostedKind::Anthropic.as_str(), "anthropic");
+        assert!(HostedKind::parse("bedrock").is_none());
+    }
+}

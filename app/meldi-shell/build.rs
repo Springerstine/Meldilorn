@@ -39,6 +39,8 @@ fn main() {
             "save_persona",
             "read_model_picker",
             "save_model_picker",
+            "read_hosted_picker",
+            "save_hosted_picker",
         ]);
         let attrs = tauri_build::Attributes::new().app_manifest(manifest);
         if let Err(error) = tauri_build::try_build(attrs) {

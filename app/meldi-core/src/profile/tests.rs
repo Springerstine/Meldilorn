@@ -1315,3 +1315,94 @@ fn copy_and_save_keep_prompt_persona_and_policy() {
         Some(&crate::safety::Rule::Ask)
     );
 }
+
+#[test]
+fn a_hosted_model_round_trips_kind_name_and_key_name() {
+    let codec = StrictJson;
+    let hosted = crate::hosted_profile::HostedModelRef::new(
+        crate::hosted_profile::HostedKind::OpenAi,
+        "gpt-test",
+        "openai/home",
+    )
+    .expect("hosted");
+    let profile = sample("p", &["planner"])
+        .with_hosted_model(Some(hosted.clone()))
+        .expect("hosted profile");
+    let bytes = codec.encode_profile(&profile).expect("encode");
+    let text = std::str::from_utf8(&bytes).expect("utf8");
+    assert!(text.contains("\"kind\":\"openai\""));
+    assert!(text.contains("\"name\":\"gpt-test\""));
+    assert!(text.contains("\"key_name\":\"openai/home\""));
+    assert!(!text.contains("loop_depth"));
+    let back = codec.decode_profile(&bytes).expect("decode");
+    assert_eq!(back.hosted_model(), Some(&hosted));
+    assert!(back.model().is_none());
+    assert!(back.hosted_ready());
+}
+
+#[test]
+fn the_codec_refuses_bedrock_a_secret_field_and_offline_hosted() {
+    let codec = StrictJson;
+    let bedrock =
+        model_profile_json(r#"{"kind":"bedrock","name":"bedrock-test","key_name":"openai/home"}"#);
+    assert!(codec.decode_profile(&bedrock).is_err());
+    let extra_field = ["api", "_key"].concat();
+    let extra_json = format!(
+        "{{\"kind\":\"openai\",\"name\":\"gpt-test\",\"key_name\":\"openai/home\",\"{extra_field}\":\"not-a-name\"}}"
+    );
+    let secret_field = model_profile_json(&extra_json);
+    assert!(codec.decode_profile(&secret_field).is_err());
+    let local_keys = model_profile_json(r#"{"kind":"openai","name":"gpt-test"}"#);
+    assert!(codec.decode_profile(&local_keys).is_err());
+    let mismatch =
+        model_profile_json(r#"{"kind":"openai","name":"gpt-test","key_name":"anthropic/home"}"#);
+    assert!(codec.decode_profile(&mismatch).is_err());
+    let hosted =
+        crate::hosted_profile::parse_hosted_model("anthropic", "claude-test", "anthropic/home")
+            .expect("hosted");
+    let offline = sample("p", &[])
+        .with_hosted_model(Some(hosted))
+        .expect("hosted")
+        .with_offline_only(true);
+    assert!(offline.hosted_model().is_none());
+    assert!(!offline.hosted_ready());
+    let raw = br#"{"schema_version":0,"profile_id":"p","owner_id":"o","name":"n","modules":{"tools":[],"model":{"kind":"openai","name":"gpt-test","key_name":"openai/home"}},"offline_only":true}"#;
+    assert!(codec.decode_profile(raw).is_err());
+}
+
+#[test]
+fn the_store_saves_a_hosted_model_and_refuses_offline_ready() {
+    let mut scratch = Scratch::new();
+    let hosted = crate::hosted_profile::parse_hosted_model("openai", "gpt-test", "openai/home")
+        .expect("hosted");
+    let profile = sample("home", &["read_note"])
+        .with_hosted_model(Some(hosted.clone()))
+        .expect("hosted");
+    scratch.store.save(&profile, None, None).expect("save");
+    let loaded = scratch.store.profile_at("home", 1).expect("load");
+    assert_eq!(loaded.hosted_model(), Some(&hosted));
+    assert!(loaded.hosted_ready());
+    scratch.store.copy("home", "away").expect("copy");
+    let copied = scratch.store.profile_at("away", 1).expect("copy");
+    assert_eq!(copied.hosted_model(), Some(&hosted));
+    let offline = sample("offline", &[]).with_offline_only(true);
+    assert!(offline.with_hosted_model(Some(hosted)).is_err());
+}
+
+#[test]
+fn rollback_that_keeps_offline_only_drops_a_hosted_model() {
+    let mut scratch = Scratch::new();
+    let hosted = crate::hosted_profile::parse_hosted_model("openai", "gpt-test", "openai/home")
+        .expect("hosted");
+    let first = sample("home", &["read_note"])
+        .with_hosted_model(Some(hosted))
+        .expect("hosted");
+    scratch.store.save(&first, None, None).expect("first");
+    let second = sample("home", &["read_note"]).with_offline_only(true);
+    scratch.store.save(&second, None, None).expect("second");
+    scratch.store.rollback("home", 1, None).expect("rollback");
+    let rolled = scratch.store.profile_at("home", 3).expect("rolled");
+    assert!(rolled.offline_only());
+    assert!(rolled.hosted_model().is_none());
+    assert!(!rolled.hosted_ready());
+}

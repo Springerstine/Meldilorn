@@ -2,10 +2,12 @@
 
 //! Strict JSON codec for profile files.
 //! RFC 8259 allows one syntax. This codec rejects duplicate keys.
+//! A hosted model uses kind, name, and key_name. Local kinds stay local.
 
 use std::collections::BTreeMap;
 
 use super::Profile;
+use crate::hosted_profile::{parse_hosted_model, HostedKind, HostedModelRef, HOSTED_MODEL_KEYS};
 use crate::model::{LocalKind, LoopDepth, ModelRef};
 use crate::safety::Rule;
 
@@ -28,6 +30,9 @@ pub(crate) struct StrictJson;
 
 impl ProfileCodec for StrictJson {
     fn encode_profile(&self, profile: &Profile) -> Result<Vec<u8>, CodecError> {
+        if profile.hosted_model().is_some() && profile.offline_only() {
+            return Err(CodecError::Rejected);
+        }
         Ok(encode(&profile_value(profile)))
     }
 
@@ -73,7 +78,9 @@ fn profile_value(profile: &Profile) -> JsonValue {
         .map(|tool| JsonValue::String(tool.clone()))
         .collect();
     let mut modules = vec![("tools".to_string(), JsonValue::Array(tools))];
-    if let Some(model) = profile.model() {
+    if let Some(hosted) = profile.hosted_model() {
+        modules.push(("model".to_string(), hosted_model_json(hosted)));
+    } else if let Some(model) = profile.model() {
         modules.push(("model".to_string(), model_value(model)));
     }
     JsonValue::Object(vec![
@@ -115,6 +122,14 @@ fn policy_value(policy: &BTreeMap<String, Rule>) -> JsonValue {
     JsonValue::Object(fields)
 }
 
+pub(crate) fn hosted_model_json(model: &HostedModelRef) -> JsonValue {
+    let fields = crate::hosted_profile::hosted_model_value(model)
+        .into_iter()
+        .map(|(key, value)| (key.to_string(), JsonValue::String(value)))
+        .collect();
+    JsonValue::Object(fields)
+}
+
 pub(crate) fn model_value(model: &ModelRef) -> JsonValue {
     let mut fields = vec![(
         "kind".to_string(),
@@ -140,7 +155,7 @@ fn profile_from_value(value: &JsonValue) -> Result<Profile, CodecError> {
     let owner_id = field(fields, "owner_id")?.string()?;
     let name = field(fields, "name")?.string()?;
     let modules = field(fields, "modules")?.object()?;
-    let model = read_model(modules)?;
+    let stored = read_model(modules)?;
     let tools_value = field(modules, "tools")?.array()?;
     let mut tools = Vec::with_capacity(tools_value.len());
     for tool in tools_value {
@@ -150,14 +165,27 @@ fn profile_from_value(value: &JsonValue) -> Result<Profile, CodecError> {
         return Err(CodecError::Rejected);
     }
     let policy = strip_undeclared_allow(&tools, extra.policy);
+    let (model, hosted) = match stored {
+        StoredModel::None => (None, None),
+        StoredModel::Local(model) => (Some(model), None),
+        StoredModel::Hosted(hosted) => (None, Some(hosted)),
+    };
+    if hosted.is_some() && extra.offline_only {
+        return Err(CodecError::Rejected);
+    }
     Profile::from_parts(id, owner_id, name, tools, model, extra.offline_only)
+        .map_err(|_| CodecError::Rejected)
+        .and_then(|profile| {
+            profile
+                .with_hosted_model(hosted)
+                .map_err(|_| CodecError::Rejected)
+        })
         .map(|profile| {
             profile
                 .with_prompt(&extra.prompt)
                 .with_persona(&extra.persona)
                 .with_policy(policy)
         })
-        .map_err(|_| CodecError::Rejected)
 }
 
 fn strip_undeclared_allow(
@@ -253,18 +281,36 @@ pub(crate) fn keys_are_allowed(
     Ok(())
 }
 
-fn read_model(modules: &[(String, JsonValue)]) -> Result<Option<ModelRef>, CodecError> {
+enum StoredModel {
+    None,
+    Local(ModelRef),
+    Hosted(HostedModelRef),
+}
+
+fn read_model(modules: &[(String, JsonValue)]) -> Result<StoredModel, CodecError> {
     let has_model = modules.iter().any(|(key, _)| key == "model");
     if has_model {
         exact_keys(modules, &["model", "tools"])?;
     } else {
         exact_keys(modules, &["tools"])?;
-        return Ok(None);
+        return Ok(StoredModel::None);
     }
     let fields = field(modules, "model")?.object()?;
+    let kind = field(fields, "kind")?.string()?;
+    if HostedKind::parse(kind).is_some() {
+        return hosted_from_fields(fields).map(StoredModel::Hosted);
+    }
     model_from_fields(fields)
-        .map(Some)
+        .map(StoredModel::Local)
         .map_err(|_| CodecError::Rejected)
+}
+
+fn hosted_from_fields(fields: &[(String, JsonValue)]) -> Result<HostedModelRef, CodecError> {
+    exact_keys(fields, &HOSTED_MODEL_KEYS)?;
+    let kind = field(fields, "kind")?.string()?;
+    let name = field(fields, "name")?.string()?;
+    let key_name = field(fields, "key_name")?.string()?;
+    parse_hosted_model(kind, name, key_name).ok_or(CodecError::Rejected)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

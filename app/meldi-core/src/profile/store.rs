@@ -72,6 +72,9 @@ impl ProfileStore {
         if pins_have_duplicate_ids(pins) {
             return Err(StoreError::Codec);
         }
+        if profile.hosted_model().is_some() && profile.offline_only() {
+            return Err(StoreError::BadModel);
+        }
         if self.outside_edit(profile.id())? {
             return self.resolve_outside_edit(profile, pins, note, choice);
         }

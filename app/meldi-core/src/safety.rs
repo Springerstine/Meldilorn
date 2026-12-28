@@ -293,6 +293,40 @@ impl AuditRow {
         Self::from_profile(owner_id, outcome, label)
     }
 
+    /// One hosted save or run. The row stores the key name. It stores no key value.
+    pub fn hosted_event(
+        owner_id: &str,
+        profile_id: &str,
+        outcome: Outcome,
+        label: &'static str,
+        kind: &str,
+        key_name: &str,
+    ) -> Self {
+        let stored = match label {
+            "hosted-save" | "hosted-run" => label,
+            _ => REJECTED_LABEL,
+        };
+        let mut row = Self::from_profile(owner_id, outcome, stored);
+        row.profile_id = Some(if crate::profile::valid_profile_id(profile_id) {
+            profile_id.to_string()
+        } else {
+            "rejected-profile".to_string()
+        });
+        row.model_kind = Some(
+            if crate::hosted_profile::HostedKind::parse(kind).is_some() {
+                kind.to_string()
+            } else {
+                "rejected-kind".to_string()
+            },
+        );
+        row.model_name = Some(if crate::keystore::KeyName::parse(key_name).is_ok() {
+            key_name.to_string()
+        } else {
+            "rejected-name".to_string()
+        });
+        row
+    }
+
     /// One refused offline run or resume. The row holds no host and no URL.
     pub fn offline_network(owner_id: &str, profile_id: &str, outcome: Outcome) -> Self {
         let mut row = Self::from_profile(owner_id, outcome, "offline-network");

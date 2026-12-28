@@ -2,6 +2,7 @@
 
 //! Profile save, diff, rollback, and copy.
 //! The codec sits behind a port. Callers do not parse JSON.
+//! A hosted model is kind, name, and key name. The key value stays out.
 
 mod bundle;
 mod codec;
@@ -13,6 +14,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Component, Path};
 
+use crate::hosted_profile::HostedModelRef;
 use crate::model::{LoopDepth, ModelRef};
 use crate::safety::Rule;
 
@@ -36,6 +38,7 @@ pub struct Profile {
     name: String,
     tools: Vec<String>,
     model: Option<ModelRef>,
+    hosted_model: Option<HostedModelRef>,
     offline_only: bool,
     prompt: String,
     persona: String,
@@ -91,6 +94,7 @@ impl Profile {
             name: name.to_string(),
             tools,
             model,
+            hosted_model: None,
             offline_only,
             prompt: String::new(),
             persona: String::new(),
@@ -99,8 +103,12 @@ impl Profile {
     }
 
     /// Return the same profile with the offline-only flag set.
+    /// Turning the flag on drops a hosted model so the profile is not ready for a hosted call.
     pub fn with_offline_only(mut self, offline_only: bool) -> Self {
         self.offline_only = offline_only;
+        if offline_only {
+            self.hosted_model = None;
+        }
         self
     }
 
@@ -122,6 +130,31 @@ impl Profile {
 
     pub fn model(&self) -> Option<&ModelRef> {
         self.model.as_ref()
+    }
+
+    pub fn hosted_model(&self) -> Option<&HostedModelRef> {
+        self.hosted_model.as_ref()
+    }
+
+    /// True when a hosted model is stored and the profile is not offline only.
+    pub fn hosted_ready(&self) -> bool {
+        crate::hosted_profile::hosted_ready(self.offline_only, self.hosted_model.as_ref())
+    }
+
+    /// Store a hosted model. Clear the local model. Refuse an offline-only profile.
+    pub fn with_hosted_model(mut self, hosted: Option<HostedModelRef>) -> Result<Self, StoreError> {
+        if hosted.is_some() && self.offline_only {
+            return Err(StoreError::BadModel);
+        }
+        if let Some(model) = hosted.as_ref() {
+            let checked = HostedModelRef::new(model.kind, &model.name, model.key_name.as_str())
+                .ok_or(StoreError::BadModel)?;
+            self.hosted_model = Some(checked);
+            self.model = None;
+        } else {
+            self.hosted_model = None;
+        }
+        Ok(self)
     }
 
     pub fn offline_only(&self) -> bool {
@@ -159,10 +192,22 @@ impl Profile {
     }
 
     /// Copy prompt, persona, and policy from another profile.
+    /// Keep a hosted model when this profile names no local model.
     pub fn with_saved_controls(self, from: &Profile) -> Self {
-        self.with_prompt(from.prompt())
+        let profile = self
+            .with_prompt(from.prompt())
             .with_persona(from.persona())
-            .with_policy(from.policy().clone())
+            .with_policy(from.policy().clone());
+        if profile.model.is_some() || profile.hosted_model.is_some() || profile.offline_only {
+            return profile;
+        }
+        match from.hosted_model().cloned() {
+            Some(model) => profile
+                .clone()
+                .with_hosted_model(Some(model))
+                .unwrap_or(profile),
+            None => profile,
+        }
     }
 
     /// A tool that is not on the profile list is Deny.

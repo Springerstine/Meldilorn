@@ -239,6 +239,28 @@ pub async fn save_model_picker(
     .await
 }
 
+pub async fn read_hosted_picker(id: &str) -> Result<JsValue, JsValue> {
+    invoke_args("read_hosted_picker", object(&[("id", id)])?).await
+}
+
+pub async fn save_hosted_picker(
+    id: &str,
+    kind: &str,
+    name: &str,
+    key_name: &str,
+) -> Result<JsValue, JsValue> {
+    invoke_args(
+        "save_hosted_picker",
+        object(&[
+            ("id", id),
+            ("kind", kind),
+            ("name", name),
+            ("keyName", key_name),
+        ])?,
+    )
+    .await
+}
+
 fn object(pairs: &[(&str, &str)]) -> Result<JsValue, JsValue> {
     let object = js_sys::Object::new();
     for (key, value) in pairs {
