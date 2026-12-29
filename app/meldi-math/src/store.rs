@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 use meldi_core::{CheckResult, ModuleProofStore, ProofError, ProofStorePort, ProofVerdict};
 use rusqlite::{params, Connection};
 
-use crate::fs_priv::{ensure_private_dir, open_nofollow, refuse_symlink, set_file_mode};
+use crate::fs_priv::{
+    ensure_private_dir, open_nofollow, path_present, precreate_private, refuse_symlink,
+    set_file_mode,
+};
 
 /// SQLite index may grow to this many bytes. Growth past the cap fails closed.
 const SQLITE_MAX: u64 = 8_388_608;
@@ -27,6 +30,7 @@ impl SqliteProofStore {
         let files = ModuleProofStore::open(root.as_ref())?;
         let db_path = files.root().join("proofs.sqlite");
         refuse_symlink(&db_path)?;
+        guard_sqlite_sidecars(&db_path)?;
         let store = Self { files, db_path };
         store.with_conn(|conn| {
             conn.execute_batch(
@@ -49,20 +53,14 @@ impl SqliteProofStore {
         op: impl FnOnce(&Connection) -> Result<T, ProofError>,
     ) -> Result<T, ProofError> {
         refuse_symlink(&self.db_path)?;
+        guard_sqlite_sidecars(&self.db_path)?;
         open_nofollow(&self.db_path)?;
-        if let Ok(meta) = std::fs::metadata(&self.db_path) {
-            if meta.len() > SQLITE_MAX {
-                return Err(ProofError::NotProved);
-            }
-        }
+        sqlite_len_ok(&self.db_path)?;
         let conn = Connection::open(&self.db_path).map_err(|_| ProofError::NotProved)?;
         let result = op(&conn)?;
         set_file_mode(&self.db_path)?;
-        if let Ok(meta) = std::fs::metadata(&self.db_path) {
-            if meta.len() > SQLITE_MAX {
-                return Err(ProofError::NotProved);
-            }
-        }
+        sqlite_len_ok(&self.db_path)?;
+        guard_sqlite_sidecars(&self.db_path)?;
         Ok(result)
     }
 }
@@ -107,6 +105,36 @@ impl ProofStorePort for SqliteProofStore {
             return Err(ProofError::NotProved);
         }
         Ok(from_files)
+    }
+}
+
+fn sqlite_sidecar(db: &Path, suffix: &str) -> PathBuf {
+    let mut name = db.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn guard_sqlite_sidecars(db: &Path) -> Result<(), ProofError> {
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let path = sqlite_sidecar(db, suffix);
+        refuse_symlink(&path)?;
+        if path_present(&path)? {
+            open_nofollow(&path)?;
+            set_file_mode(&path)?;
+        } else {
+            precreate_private(&path)?;
+        }
+    }
+    Ok(())
+}
+
+fn sqlite_len_ok(path: &Path) -> Result<(), ProofError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(ProofError::NotProved),
+        Ok(meta) if meta.len() > SQLITE_MAX => Err(ProofError::NotProved),
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(ProofError::NotProved),
     }
 }
 
@@ -163,6 +191,23 @@ mod tests {
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].candidate_hash, record.candidate_hash);
         assert!(dir.join("proofs.sqlite").is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_wal_is_refused() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!("meldi-math-store-wal-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+        let target = dir.join("outside");
+        fs::write(&target, b"x").expect("target");
+        symlink(&target, dir.join("proofs.sqlite-wal")).expect("link");
+        assert_eq!(
+            SqliteProofStore::open(&dir).err(),
+            Some(ProofError::NotProved)
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

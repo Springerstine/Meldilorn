@@ -40,7 +40,7 @@ static FORCE_BAD_ARGV: AtomicBool = AtomicBool::new(false);
 
 #[cfg(test)]
 pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
-    TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner())
+    TEST_LOCK.lock().expect("lock")
 }
 
 impl SandboxPort for DockerAdapter {
@@ -146,7 +146,7 @@ fn argv_name_for_start(name: &str) -> String {
 }
 
 fn lock_state() -> Result<std::sync::MutexGuard<'static, Option<RunState>>, String> {
-    Ok(STATE.lock().unwrap_or_else(|err| err.into_inner()))
+    STATE.lock().map_err(|_| "lock".to_string())
 }
 
 struct ReserveGuard {
@@ -177,9 +177,10 @@ fn clear_reserved(name: &str, generation: u64) -> Result<(), String> {
         .is_some_and(|state| state.generation == generation && state.name == name)
     {
         *guard = None;
+        drop(guard);
+        return kill_and_remove(name);
     }
-    drop(guard);
-    kill_and_remove(name)
+    Ok(())
 }
 
 fn attach_runtime() -> Result<ModuleStdioPipes, String> {
@@ -623,7 +624,7 @@ mod tests {
             panic!("docker absent; gone-container test did not run and is not a pass");
         }
         clear_test_state();
-        *STATE.lock().unwrap_or_else(|err| err.into_inner()) = Some(RunState {
+        *STATE.lock().expect("lock") = Some(RunState {
             name: "meldi-d-already-gone".to_string(),
             generation: 11,
             attach: None,
@@ -647,7 +648,7 @@ mod tests {
     fn stale_docker_cleanup_does_not_stop_the_current_container() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
         clear_test_state();
-        *STATE.lock().unwrap_or_else(|err| err.into_inner()) = Some(RunState {
+        *STATE.lock().expect("lock") = Some(RunState {
             name: "meldi-d-current".to_string(),
             generation: 9,
             attach: None,

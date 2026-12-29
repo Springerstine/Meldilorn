@@ -51,7 +51,7 @@ impl ModuleProofStore {
     pub fn load_lemmas(&self, goal_hash: &str) -> Result<Vec<String>, ProofError> {
         require_hash(goal_hash)?;
         let dir = self.root.join("lemmas").join(goal_hash);
-        if !dir.exists() {
+        if !proof_fs::path_present(&dir)? {
             return Ok(Vec::new());
         }
         let mut lemmas = Vec::new();
@@ -87,7 +87,7 @@ impl ProofStorePort for ModuleProofStore {
     fn load_attempts(&self, goal_hash: &str) -> Result<Vec<CheckResult>, ProofError> {
         require_hash(goal_hash)?;
         let path = self.root.join("attempts").join(goal_hash);
-        if !path.exists() {
+        if !proof_fs::path_present(&path)? {
             return Ok(Vec::new());
         }
         let text = proof_fs::read_capped_string(&path, PROOF_FILE_MAX)?;
@@ -295,7 +295,7 @@ fn parse_bool(text: &str) -> Result<bool, ProofError> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::proof::ProofVerdict;

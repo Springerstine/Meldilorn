@@ -99,14 +99,15 @@ impl LeanBatchRunner for ContainerLeanBatchRunner {
             match guard.child.try_wait() {
                 Ok(Some(status)) => {
                     guard.reaped = true;
-                    let stdout = out_thread.join().unwrap_or_default();
-                    let stderr = err_thread.join().unwrap_or_default();
+                    let (stdout, out_cut) = out_thread.join().unwrap_or((String::new(), true));
+                    let (stderr, err_cut) = err_thread.join().unwrap_or((String::new(), true));
                     return Ok(BatchOutput {
                         exit_status: status.code().unwrap_or(1),
                         stdout,
                         stderr,
                         timed_out: false,
                         out_of_memory: false,
+                        truncated: out_cut || err_cut,
                     });
                 }
                 Ok(None) => {
@@ -120,6 +121,7 @@ impl LeanBatchRunner for ContainerLeanBatchRunner {
                             stderr: "timeout".to_string(),
                             timed_out: true,
                             out_of_memory: false,
+                            truncated: false,
                         });
                     }
                     thread::sleep(Duration::from_millis(20));
@@ -135,27 +137,32 @@ impl LeanBatchRunner for ContainerLeanBatchRunner {
     }
 }
 
-fn drain_capped(pipe: Option<impl Read>) -> String {
+fn drain_capped(pipe: Option<impl Read>) -> (String, bool) {
     let Some(mut pipe) = pipe else {
-        return String::new();
+        return (String::new(), false);
     };
     let mut buf = Vec::new();
     let mut chunk = [0_u8; 4096];
+    let mut truncated = false;
     loop {
         match pipe.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => {
                 let room = CAPTURE_MAX.saturating_sub(buf.len());
                 if room == 0 {
+                    truncated = true;
                     continue;
                 }
                 let take = n.min(room);
                 buf.extend_from_slice(&chunk[..take]);
+                if take < n {
+                    truncated = true;
+                }
             }
             Err(_) => break,
         }
     }
-    String::from_utf8_lossy(&buf).into_owned()
+    (String::from_utf8_lossy(&buf).into_owned(), truncated)
 }
 
 fn argv_is_repl(argv: &[String]) -> bool {

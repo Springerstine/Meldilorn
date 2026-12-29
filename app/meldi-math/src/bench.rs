@@ -9,9 +9,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use meldi_core::{
-    checked_statement, CheckCandidate, LeanBatchChecker, ProofCheckerPort, ProofVerdict,
-};
+use meldi_core::{CheckCandidate, LeanBatchChecker, ProofCheckerPort, ProofVerdict};
 
 use crate::pins::load_pins;
 use crate::runner::ContainerLeanBatchRunner;
@@ -49,10 +47,10 @@ pub fn run_benchmark(root: &Path) -> BenchReport {
     if !minif2f.is_dir() || !held.is_dir() {
         return not_run("miniF2F or held-out Mathlib files are absent");
     }
-    let digest = match fs::read(root.join("image-digest")) {
-        Ok(bytes) if bytes.len() <= 4096 => String::from_utf8_lossy(&bytes).trim().to_string(),
-        _ => return not_run("no image digest was recorded"),
-    };
+    let digest = std::env::var("MELDI_MATH_IMAGE_DIGEST").unwrap_or_default();
+    if digest.trim().is_empty() {
+        return not_run("no image digest was recorded");
+    }
     if load_pins(root, &digest).is_err() {
         return not_run("no Lean or Mathlib pin was obtained");
     }
@@ -107,7 +105,7 @@ fn score_dir(root: &Path, digest: &str, files: &[std::path::PathBuf]) -> Option<
     let mut total = 0_u32;
     for path in files {
         let source = read_capped_source(path)?;
-        let goal = checked_statement(&source);
+        let goal = read_problem_statement(path)?;
         if goal.is_empty() {
             return None;
         }
@@ -120,11 +118,19 @@ fn score_dir(root: &Path, digest: &str, files: &[std::path::PathBuf]) -> Option<
     Some((proved, total))
 }
 
-fn read_capped_source(path: &Path) -> Option<String> {
-    let bytes = fs::read(path).ok()?;
-    if bytes.len() > 65536 {
-        return None;
+fn read_problem_statement(lean_path: &Path) -> Option<String> {
+    let goal_path = lean_path.with_extension("goal");
+    let text = read_capped_source(&goal_path)?;
+    let goal = text.trim().to_string();
+    if goal.is_empty() {
+        None
+    } else {
+        Some(goal)
     }
+}
+
+fn read_capped_source(path: &Path) -> Option<String> {
+    let bytes = crate::fs_priv::read_capped(path, 65536).ok()?;
     String::from_utf8(bytes).ok()
 }
 

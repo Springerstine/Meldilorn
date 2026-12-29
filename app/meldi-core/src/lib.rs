@@ -136,7 +136,7 @@ pub use proof::{
 pub use proof_check::{
     checked_statement, comparator_paranoid_argv, fresh_batch_verdict, lean_batch_argv, BatchOutput,
     CheckPins, LeanBatchChecker, LeanBatchRunner, CANDIDATE_FILE, CHALLENGE_FILE, GOAL_MAX,
-    LAKE_PROGRAM, SOURCE_MAX, STATEMENT_FILE,
+    HARNESS_FILE, LAKE_PROGRAM, SOURCE_MAX,
 };
 pub use proof_log::HashChainProofLog;
 pub use proof_loop::{

@@ -171,6 +171,7 @@ fn an_offline_only_profile_makes_no_hosted_call() {
     assert_eq!(model.hosted_calls(), 0);
 }
 
+#[cfg(unix)]
 #[test]
 fn the_file_store_and_hash_chain_round_trip() {
     use meldi_core::{

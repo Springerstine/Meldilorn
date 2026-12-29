@@ -13,7 +13,7 @@ use crate::proof_fs::{self, PROOF_FILE_MAX};
 
 const HASH_HEX_LEN: usize = 96;
 const KIND_MAX: usize = 32;
-const CONTENT_MAX: usize = 65536;
+const CONTENT_MAX: usize = PROOF_FILE_MAX;
 
 /// File-backed SHA-384 hash chain.
 #[derive(Debug, Clone)]
@@ -102,7 +102,7 @@ impl HashChainProofLog {
 
     fn replay(&mut self) -> Result<(), ProofError> {
         let path = self.chain_path();
-        if !path.exists() {
+        if !proof_fs::path_present(&path)? {
             return Ok(());
         }
         let text = proof_fs::read_capped_string(&path, PROOF_FILE_MAX)?;
@@ -145,6 +145,10 @@ impl ProofLogPort for HashChainProofLog {
 
     fn head_hash(&self) -> Result<String, ProofError> {
         Ok(self.head.clone())
+    }
+
+    fn store_content(&mut self, content: &str) -> Result<String, ProofError> {
+        HashChainProofLog::store_content(self, content)
     }
 }
 
@@ -233,7 +237,7 @@ fn parse_line(line: &str) -> Result<ProofLogEntry, ProofError> {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::fs;

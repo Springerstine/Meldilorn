@@ -88,7 +88,7 @@ pub fn run_proof_loop(call: ProofLoopCall<'_>) -> ProofLoopResult {
     };
 
     let goal_hash = proof_hash_hex(goal);
-    append_log(log, "goal", &goal_hash)?;
+    append_log(log, "goal", goal)?;
 
     let mut prior_errors = String::new();
     let mut last_error = String::new();
@@ -97,13 +97,13 @@ pub fn run_proof_loop(call: ProofLoopCall<'_>) -> ProofLoopResult {
 
     for _ in 0..step_budget {
         if owner.owner_stopped() {
-            append_log(log, "owner_stop", &proof_hash_hex("owner-stop"))?;
+            append_log(log, "owner_stop", "owner-stop")?;
             return Ok((ProofLoopStop::OwnerStopped, last_result));
         }
 
         let source = model.propose(goal, &prior_errors)?;
         let candidate_hash = proof_hash_hex(&source);
-        append_log(log, "model", &candidate_hash)?;
+        append_log(log, "model", &source)?;
 
         if failed_attempt_seen(store, &goal_hash, &candidate_hash)? {
             prior_errors = "repeated candidate".to_string();
@@ -116,8 +116,7 @@ pub fn run_proof_loop(call: ProofLoopCall<'_>) -> ProofLoopResult {
         };
         let result = fresh_batch_verdict(checker, &candidate)?;
         store.save_attempt(&goal_hash, &result)?;
-        let result_hash = proof_hash_hex(&result.messages);
-        append_log(log, "check", &result_hash)?;
+        append_log(log, "check", &result.messages)?;
 
         if result.verdict == ProofVerdict::Timeout {
             last_result = Some(result);
@@ -125,9 +124,9 @@ pub fn run_proof_loop(call: ProofLoopCall<'_>) -> ProofLoopResult {
         }
 
         let checked_goal = crate::proof_check::checked_statement(&candidate.source);
-        let pins_match = !result.lean_toolchain.is_empty()
-            && !result.mathlib_commit.is_empty()
-            && !result.image_digest.is_empty();
+        let pins_match = !result.lean_toolchain.trim().is_empty()
+            && !result.mathlib_commit.trim().is_empty()
+            && !result.image_digest.trim().is_empty();
         if result.verdict == ProofVerdict::Proved
             && accept_proved(
                 goal,
@@ -138,7 +137,7 @@ pub fn run_proof_loop(call: ProofLoopCall<'_>) -> ProofLoopResult {
             )
             .is_ok()
         {
-            append_log(log, "proved", &proof_hash_hex("proved"))?;
+            append_log(log, "proved", "proved")?;
             return Ok((ProofLoopStop::Proved, Some(result)));
         }
 
@@ -151,7 +150,7 @@ pub fn run_proof_loop(call: ProofLoopCall<'_>) -> ProofLoopResult {
         if let Some(limit) = budget.repeat_limit {
             if repeat_count >= limit {
                 last_result = Some(result);
-                append_log(log, "repeated_error", &proof_hash_hex("repeat"))?;
+                append_log(log, "repeated_error", "repeat")?;
                 return Ok((ProofLoopStop::RepeatedError, last_result));
             }
         }
@@ -160,18 +159,15 @@ pub fn run_proof_loop(call: ProofLoopCall<'_>) -> ProofLoopResult {
         last_result = Some(result);
     }
 
-    append_log(log, "budget", &proof_hash_hex("budget"))?;
+    append_log(log, "budget", "budget")?;
     Ok((ProofLoopStop::BudgetSpent, last_result))
 }
 
-fn append_log(
-    log: &mut dyn ProofLogPort,
-    kind: &str,
-    content_hash: &str,
-) -> Result<(), ProofError> {
+fn append_log(log: &mut dyn ProofLogPort, kind: &str, content: &str) -> Result<(), ProofError> {
+    let content_hash = log.store_content(content)?;
     let prev_hash = log.head_hash()?;
     log.append(&ProofLogEntry {
-        content_hash: content_hash.to_string(),
+        content_hash,
         prev_hash,
         kind: kind.to_string(),
     })
@@ -525,6 +521,7 @@ mod tests {
         assert_ne!(stop, ProofLoopStop::Proved);
     }
 
+    #[cfg(unix)]
     #[test]
     fn loop_chains_on_the_real_hash_chain_log() {
         use crate::proof_log::HashChainProofLog;

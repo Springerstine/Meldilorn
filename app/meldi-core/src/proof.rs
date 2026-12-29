@@ -51,6 +51,7 @@ pub enum ProofError {
     Hosted(HostedClientError),
     Timeout,
     OutOfMemory,
+    Unsupported,
 }
 
 /// One candidate the checker receives. The text is untrusted.
@@ -119,10 +120,22 @@ fn redact_debug_messages(messages: &str) -> String {
         }
     }
     if text.len() > DEBUG_MESSAGE_MAX {
-        text.truncate(DEBUG_MESSAGE_MAX);
+        truncate_utf8(&mut text, DEBUG_MESSAGE_MAX);
         text.push_str("...");
     }
     text
+}
+
+/// Cut `text` to at most `max` bytes on a UTF-8 char boundary.
+pub(crate) fn truncate_utf8(text: &mut String, max: usize) {
+    if text.len() <= max {
+        return;
+    }
+    let mut end = max;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
 }
 
 /// Resource limits for one check. Values stay TBD until the measurement spike.
@@ -177,6 +190,12 @@ pub trait ProofLogPort {
     /// Hash of the last accepted entry, or the genesis hash.
     fn head_hash(&self) -> Result<String, ProofError> {
         Ok(proof_hash_hex(""))
+    }
+
+    /// Store content next to the hash chain. ADR-0024 section 7.2.
+    /// The default hashes the text and writes no file.
+    fn store_content(&mut self, content: &str) -> Result<String, ProofError> {
+        Ok(proof_hash_hex(content))
     }
 }
 

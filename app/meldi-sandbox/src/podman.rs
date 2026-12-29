@@ -148,7 +148,7 @@ fn argv_name_for_start(name: &str) -> String {
 }
 
 fn lock_state() -> Result<std::sync::MutexGuard<'static, Option<RunState>>, String> {
-    Ok(STATE.lock().unwrap_or_else(|err| err.into_inner()))
+    STATE.lock().map_err(|_| "lock".to_string())
 }
 
 struct ReserveGuard {
@@ -180,9 +180,10 @@ fn clear_reserved(runtime: &str, name: &str, generation: u64) -> Result<(), Stri
         .is_some_and(|state| state.generation == generation && state.name == name)
     {
         *guard = None;
+        drop(guard);
+        return kill_and_remove(runtime, name);
     }
-    drop(guard);
-    kill_and_remove(runtime, name)
+    Ok(())
 }
 
 pub(crate) fn attach_runtime(runtime: &str) -> Result<ModuleStdioPipes, String> {
@@ -1048,7 +1049,7 @@ mod tests {
             panic!("podman absent; gone-container test did not run and is not a pass");
         }
         clear_test_state();
-        *STATE.lock().unwrap_or_else(|err| err.into_inner()) = Some(RunState {
+        *STATE.lock().expect("lock") = Some(RunState {
             name: "meldi-p-already-gone".to_string(),
             generation: 11,
             attach: None,
@@ -1067,7 +1068,7 @@ mod tests {
     fn stale_podman_cleanup_does_not_stop_the_current_container() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
         clear_test_state();
-        *STATE.lock().unwrap_or_else(|err| err.into_inner()) = Some(RunState {
+        *STATE.lock().expect("lock") = Some(RunState {
             name: "meldi-p-current".to_string(),
             generation: 9,
             attach: None,

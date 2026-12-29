@@ -2,7 +2,7 @@
 
 ## Why
 
-ADR-0024 is ACCEPTED. Wave 4 needs a frozen contract for the math research module. Wave 0 freezes those contracts so later workers can fill the stubs. This freeze does not implement the math module.
+ADR-0024 is ACCEPTED. Wave 4 needs a frozen contract for the math research module. Wave 0 froze those contracts. Later workers filled the stubs. This change folder records the math module work.
 
 ## What changes
 
@@ -18,7 +18,7 @@ One contract-freeze wave. No Lean spawn. No Mathlib download. No benchmark run.
 
 ## No-gos
 
-- Do not implement the math module in Wave 0.
+- Wave 0 did not implement the math module. Later waves filled the ports.
 - Do not invent Lean timings or benchmark scores.
 - Do not set resource limit numbers before the measurement spike.
 - Do not add a crate in this freeze. `Cargo.toml` stays with the integrator.

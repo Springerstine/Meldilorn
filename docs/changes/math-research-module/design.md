@@ -12,4 +12,6 @@ Resource limits stay TBD until the measurement spike. The loop uses one step so 
 
 The Wave 0 freeze held `lib.rs`, `demo.rs`, `Cargo.toml`, and `Cargo.lock`. The integrator later wired those files. `demo.rs` did not need a math start path.
 
-PR 53 carryovers DA-P53-18, DA-P53-11, DA-P53-3, DA-P53-19, and DA-P53-20 went to later workers. DA-P53-17 now returns a cleanup error kind.
+PR 53 carryovers DA-P53-18, DA-P53-11, DA-P53-3, DA-P53-19, and DA-P53-20 went to later workers. DA-P53-17 writes a `module-cleanup` audit row with outcome `error`. The call still returns the cleanup error kind. The row is not a policy Deny.
+
+The checker compiles the candidate alone. A separate trusted harness imports that module, checks the constant type against the host goal, calls `Lean.collectAxioms`, and writes one JSON record with a per-run nonce. The host parses only that record. `comparator --paranoid` stays required for a published or relied-on result.

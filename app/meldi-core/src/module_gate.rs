@@ -289,7 +289,7 @@ pub fn stop_checked(
     let (outcome, label) = if stop.is_ok() {
         (Outcome::Allow, "module-stop")
     } else {
-        (Outcome::Deny, "module-cleanup")
+        (Outcome::Error, "module-cleanup")
     };
     append_audit_retry(audit, AuditRow::module_event(owner_id, outcome, label))?;
     stop.map_err(|_| ModuleGateError::Cleanup)
@@ -737,14 +737,14 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_stop_is_audited_as_deny() {
+    fn a_failed_stop_is_audited_as_error() {
         let mut port = FailStop;
         let mut audit = MemoryAudit::new();
         let err = stop_checked(&mut port, 3, &mut audit, "owner").expect_err("stop");
         assert_eq!(err, ModuleGateError::Cleanup);
         assert_eq!(audit.rows.len(), 1);
         assert_eq!(audit.rows[0].action(), "module-cleanup");
-        assert_eq!(audit.rows[0].outcome(), Outcome::Deny);
+        assert_eq!(audit.rows[0].outcome(), Outcome::Error);
     }
 
     struct FailAuditOnce {

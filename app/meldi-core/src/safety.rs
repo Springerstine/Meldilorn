@@ -76,6 +76,8 @@ pub enum Outcome {
     Allow,
     Ask,
     Deny,
+    /// Cleanup or adapter failure. This is not a policy Deny.
+    Error,
 }
 
 /// How a model run treated loop depth. The label holds no prompt and no host.

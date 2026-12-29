@@ -4,9 +4,15 @@
 //! Opens use `O_NOFOLLOW` and `O_NONBLOCK` through `OpenOptionsExt`.
 //! That path needs no unsafe code. Writes go to a temp file, then rename.
 //! This crate forbids unsafe code.
+//! Directory create walks each path component with `symlink_metadata`.
+//! Mode changes use `File::set_permissions` on an open fd (`fchmod`).
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+#[cfg(unix)]
+use std::fs::OpenOptions;
+use std::fs::{self, File};
+#[cfg(unix)]
+use std::io::Write;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -47,7 +53,7 @@ const O_NOFOLLOW: i32 = 0x100;
         target_arch = "aarch64",
         target_arch = "arm",
         target_arch = "powerpc",
-        target_arch = "powerpc64"
+        target_arch = "powerpc64",
     )
 ))]
 const O_NONBLOCK: i32 = 0o4000;
@@ -75,28 +81,48 @@ compile_error!("O_NOFOLLOW and O_NONBLOCK are not verified for this Linux arch")
 compile_error!("O_NONBLOCK is not verified for this unix");
 
 pub(crate) fn ensure_private_dir(path: &Path) -> Result<(), ProofError> {
-    match fs::symlink_metadata(path) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                let mut builder = fs::DirBuilder::new();
-                builder.recursive(true);
-                builder.mode(0o700);
-                builder.create(path).map_err(|_| ProofError::NotProved)?;
-            }
-            #[cfg(not(unix))]
-            {
-                let _ = path;
-                return Err(ProofError::NotProved);
-            }
-        }
-        Ok(meta) if meta.file_type().is_symlink() => return Err(ProofError::NotProved),
-        Ok(meta) if meta.is_dir() => {}
-        Ok(_) => return Err(ProofError::NotProved),
-        Err(_) => return Err(ProofError::NotProved),
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Err(ProofError::Unsupported)
     }
-    set_dir_mode(path)?;
+    #[cfg(unix)]
+    {
+        walk_no_symlink_dirs(path)?;
+        fchmod_path(path, 0o700, true)
+    }
+}
+
+/// Walk every component. A symlink anywhere on the path fails closed.
+#[cfg(unix)]
+fn walk_no_symlink_dirs(path: &Path) -> Result<(), ProofError> {
+    use std::os::unix::fs::DirBuilderExt;
+
+    if path.as_os_str().is_empty() {
+        return Err(ProofError::NotProved);
+    }
+    let mut current = PathBuf::new();
+    for component in path.components() {
+        current.push(component);
+        match fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => return Err(ProofError::NotProved),
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Err(ProofError::NotProved),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                let mut builder = fs::DirBuilder::new();
+                builder.mode(0o700);
+                builder
+                    .create(&current)
+                    .map_err(|_| ProofError::NotProved)?;
+                match fs::symlink_metadata(&current) {
+                    Ok(meta) if meta.file_type().is_symlink() => return Err(ProofError::NotProved),
+                    Ok(meta) if meta.is_dir() => {}
+                    _ => return Err(ProofError::NotProved),
+                }
+            }
+            Err(_) => return Err(ProofError::NotProved),
+        }
+    }
     Ok(())
 }
 
@@ -184,69 +210,118 @@ pub(crate) fn refuse_symlink(path: &Path) -> Result<(), ProofError> {
     }
 }
 
+pub(crate) fn path_present(path: &Path) -> Result<bool, ProofError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(ProofError::NotProved),
+        Ok(_) => Ok(true),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(ProofError::NotProved),
+    }
+}
+
 pub(crate) fn set_file_mode(path: &Path) -> Result<(), ProofError> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-            .map_err(|_| ProofError::NotProved)?;
-        Ok(())
+        fchmod_path(path, 0o600, false)
     }
     #[cfg(not(unix))]
     {
         let _ = path;
-        Err(ProofError::NotProved)
+        Err(ProofError::Unsupported)
     }
 }
 
-fn set_dir_mode(path: &Path) -> Result<(), ProofError> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-            .map_err(|_| ProofError::NotProved)?;
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Err(ProofError::NotProved)
-    }
-}
+/// Open with `O_NOFOLLOW`, then `fchmod` through the fd. No path chmod.
+#[cfg(unix)]
+fn fchmod_path(path: &Path, mode: u32, expect_dir: bool) -> Result<(), ProofError> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
-fn open_read(path: &Path) -> Result<File, ProofError> {
     refuse_symlink(path)?;
     let mut options = OpenOptions::new();
     options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(O_NOFOLLOW | O_NONBLOCK);
-    }
+    options.custom_flags(O_NOFOLLOW | O_NONBLOCK);
     let file = options.open(path).map_err(|_| ProofError::NotProved)?;
     let meta = file.metadata().map_err(|_| ProofError::NotProved)?;
-    if !meta.is_file() {
+    if expect_dir {
+        if !meta.is_dir() {
+            return Err(ProofError::NotProved);
+        }
+    } else if !meta.is_file() {
         return Err(ProofError::NotProved);
     }
-    Ok(file)
+    file.set_permissions(fs::Permissions::from_mode(mode))
+        .map_err(|_| ProofError::NotProved)?;
+    Ok(())
+}
+
+fn open_read(path: &Path) -> Result<File, ProofError> {
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Err(ProofError::Unsupported)
+    }
+    #[cfg(unix)]
+    {
+        refuse_symlink(path)?;
+        let mut options = OpenOptions::new();
+        options.read(true);
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(O_NOFOLLOW | O_NONBLOCK);
+        let file = options.open(path).map_err(|_| ProofError::NotProved)?;
+        let meta = file.metadata().map_err(|_| ProofError::NotProved)?;
+        if !meta.is_file() {
+            return Err(ProofError::NotProved);
+        }
+        Ok(file)
+    }
 }
 
 fn write_new_private(path: &Path, bytes: &[u8]) -> Result<(), ProofError> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        let _ = bytes;
+        Err(ProofError::Unsupported)
+    }
     #[cfg(unix)]
     {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
         options.custom_flags(O_NOFOLLOW | O_NONBLOCK);
+        let mut file = options.open(path).map_err(|_| ProofError::NotProved)?;
+        file.write_all(bytes).map_err(|_| ProofError::NotProved)?;
+        file.sync_all().map_err(|_| ProofError::NotProved)?;
+        Ok(())
     }
-    let mut file = options.open(path).map_err(|_| ProofError::NotProved)?;
-    file.write_all(bytes).map_err(|_| ProofError::NotProved)?;
-    file.sync_all().map_err(|_| ProofError::NotProved)?;
-    Ok(())
 }
 
 fn temp_path(parent: &Path) -> PathBuf {
     let n = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
     parent.join(format!(".meldi-proof-{}-{n}", std::process::id()))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn a_symlinked_parent_dir_is_refused() {
+        let base = std::env::temp_dir().join(format!(
+            "meldi-proof-fs-link-{}-{}",
+            std::process::id(),
+            TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).expect("base");
+        let real = base.join("real");
+        fs::create_dir(&real).expect("real");
+        let link = base.join("link");
+        symlink(&real, &link).expect("symlink");
+        let nested = link.join("child");
+        assert_eq!(ensure_private_dir(&nested), Err(ProofError::NotProved));
+        let _ = fs::remove_dir_all(&base);
+    }
 }
