@@ -299,6 +299,7 @@ mod tests {
         assert!(!cargo.contains("ureq"));
         assert!(!cargo.contains("rusqlite"));
         assert!(!cargo.contains("rustls"));
+        assert!(!cargo.contains("meldi-sandbox"));
     }
 
     #[test]

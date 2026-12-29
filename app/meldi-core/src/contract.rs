@@ -30,13 +30,15 @@ pub(crate) const NAME_MAX: usize = 256;
 #[cfg(feature = "testkit")]
 pub(crate) const CALL_MAX: usize = 4096;
 
-/// Files, network, shell, secrets, and sandbox backends.
+/// Files, network, shell, secrets, methods, and sandbox backends.
+/// A method that is not on this list is denied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PermissionManifest {
     pub files: Vec<String>,
     pub network: bool,
     pub shell: bool,
     pub secrets: Vec<String>,
+    pub methods: Vec<String>,
     pub sandbox_backends: Vec<String>,
 }
 

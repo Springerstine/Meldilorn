@@ -46,6 +46,13 @@ Zachary approved Option B on 2026-12-11 at 08:53 CT. The approval is an owner ch
 
 `owner_fs` stays private to `meldi-core`. The memory file helpers live in `meldi-store`. The page cannot call them.
 
+## Adapter crate list
+
+- `meldi-local`: model client and trust verifier.
+- `meldi-store`: SQLite file store.
+- `meldi-keystore`: OS password store.
+- `meldi-sandbox`: Podman and Docker adapters. Zachary lifted the hold on DA-P53-1 on 2026-12-29. Process spawn, argv builders, and runtime state live in this crate. `meldi-core` keeps `SandboxPort`, the domain types, the permission and approval gate, and the module host.
+
 ## Consequences
 
 - Good: R-UI-4 can fail a test when the resolved lock graph of the page names the model client or the file store. The test reads `app/Cargo.lock`, not only the page manifest.
@@ -55,3 +62,7 @@ Zachary approved Option B on 2026-12-11 at 08:53 CT. The approval is an owner ch
 ## Architecture lesson
 
 Put the HTTP client and the database behind ports. Let the shell build them. Do not export host file helpers to the page.
+
+## Amendment
+
+2026-12-29. Approval source: Zachary, Dec 29, 2026 5:45 AM ET, in Dev Tech Lead chat. This note records the owner approval for the DA-P53-1 adapter move. The accepted text above stays.

@@ -52,6 +52,7 @@ const LIST_MAX: usize = 64;
 ///                 network: false,
 ///                 shell: false,
 ///                 secrets: Vec::new(),
+///                 methods: Vec::new(),
 ///                 sandbox_backends: Vec::new(),
 ///             }),
 ///         }
@@ -122,6 +123,7 @@ pub fn run_contract_suite(subject: &dyn ContractSubject) -> Vec<ContractFailure>
 fn check_manifest_lists(manifest: &PermissionManifest, failures: &mut Vec<ContractFailure>) {
     check_list(&manifest.files, failures);
     check_list(&manifest.secrets, failures);
+    check_list(&manifest.methods, failures);
     check_list(&manifest.sandbox_backends, failures);
 }
 
@@ -134,6 +136,30 @@ fn check_list(items: &[String], failures: &mut Vec<ContractFailure>) {
     }
     if items.iter().any(|item| item.len() > NAME_MAX) {
         failures.push(fail("text-length", "a manifest entry is too long"));
+    }
+}
+
+/// Run the sample echo module through the JSON-RPC host.
+/// The sample is in-process. This path does not spawn a container.
+pub fn run_echo_sample() -> Result<String, String> {
+    crate::echo_module::run_echo_sample().map_err(|_| "the echo sample did not run".to_string())
+}
+
+/// The sample echo module as a contract subject.
+pub struct EchoSample;
+
+impl ContractSubject for EchoSample {
+    fn contract(&self) -> ModuleContract {
+        ModuleContract {
+            module_type: "memory-store".to_string(),
+            version: "1.0.0".to_string(),
+            config_schema: "echo.schema.json".to_string(),
+            manifest: Some(empty_manifest()),
+        }
+    }
+
+    fn call(&self) -> Result<String, String> {
+        run_echo_sample().map(|text| text.trim_end_matches('\n').to_string())
     }
 }
 
@@ -178,6 +204,7 @@ fn empty_manifest() -> PermissionManifest {
         network: false,
         shell: false,
         secrets: Vec::new(),
+        methods: Vec::new(),
         sandbox_backends: Vec::new(),
     }
 }

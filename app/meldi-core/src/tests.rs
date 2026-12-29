@@ -772,6 +772,18 @@ fn adapter_error_follows_the_check() {
             assert!(plan.holds_granted_path_read_only());
             Err("adapter refused".to_string())
         }
+
+        fn start_module(&mut self, _start: &crate::port::CheckedStart) -> Result<u64, String> {
+            Err("adapter refused".to_string())
+        }
+
+        fn attach_stdio(&mut self) -> Result<crate::port::ModuleStdioPipes, String> {
+            Err("no stdio".to_string())
+        }
+
+        fn stop_module(&mut self, _generation: u64) -> Result<(), String> {
+            Err("adapter refused".to_string())
+        }
     }
     let err = core
         .apply_read_to(id, &host, SandboxTier::Container, &mut FailPort)

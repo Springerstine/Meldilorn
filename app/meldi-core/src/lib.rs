@@ -13,7 +13,10 @@
 //! Memory is per profile. The file-store adapter owns the SQLite file.
 //! A private staging copy reads a checked fd. It emits no mount.
 //! The local model port does not open a socket. The model adapter does.
-//! This crate does not spawn a runtime. This crate does not sign.
+//! The sandbox adapter crate starts a local digest-pinned image after the
+//! core permission check. JSON-RPC 2.0 uses one object per line on the
+//! started container stdin and stdout.
+//! This crate does not sign.
 //! The contract suite is the `testkit` feature. It is off by default.
 
 #![forbid(unsafe_code)]
@@ -22,15 +25,20 @@ mod agent_loop;
 mod bench;
 mod container;
 mod contract;
+#[cfg(feature = "testkit")]
+pub mod echo_module;
 mod grant;
 mod hold;
 mod host_file;
 pub mod hosted;
 pub mod hosted_profile;
+mod jsonrpc;
 pub mod keystore;
 mod memory;
 mod model;
 mod model_picker;
+mod module_gate;
+mod module_host;
 mod offline;
 mod owner_fs;
 mod persona;
@@ -60,12 +68,15 @@ pub use bench::{
     TimedRecord, TimedRequest, ToolCase, NANBEIGE_42, NANBEIGE_43, REPEATS_MAX, RSS_GATE_BYTES,
     SPARK_X26, STATUS_READ_CAP, WARMUP_MAX,
 };
+pub use container::{
+    check_scratch_host, confirm_scratch_mount, module_scratch_root, prepare_module_scratch,
+};
 pub use contract::{ModuleContract, PermissionManifest, ACCEPTED_MAJOR, MODULE_TYPES};
 pub use grant::{
     check_network_grant, Approval, Core, CoreDeny, CoreError, FileRule, GrantId, Manifest,
     OpenedGrant,
 };
-pub use hold::{HoldError, PathHold, PathHoldPlan, SandboxTier};
+pub use hold::{plan_granted_path, HoldError, PathHold, PathHoldPlan, SandboxTier};
 pub use hosted::{
     allow_hosted_call, ready_hosted_call, require_hosted_tls, HostedAnswer, HostedClientError,
     HostedModelPort, HostedTarget, StubHostedClient, REQUIRED_KX_GROUP,
@@ -73,6 +84,9 @@ pub use hosted::{
 pub use hosted_profile::{
     hosted_model_value, hosted_ready, parse_hosted_model, HostedKind, HostedModelRef,
     HOSTED_MODEL_KEYS,
+};
+pub use jsonrpc::{
+    parse_line, parse_untrusted_output, JsonRpcError, JSONRPC_LINE_MAX, MODULE_TIMEOUT,
 };
 pub use keystore::{KeyName, KeystoreError, KeystorePort, SecretBytes, HOSTED_PROVIDERS};
 pub use memory::{MemoryError, MemoryMode, MemoryPort, MemoryRow, MemoryStore};
@@ -84,10 +98,18 @@ pub use model_picker::{
     endpoint_allowed, parse_local_model, profile_with_model, view_for as model_picker_view,
     DEFAULT_LLAMA_URL, DEFAULT_OLLAMA_URL, LOCAL_KINDS,
 };
+pub use module_gate::{
+    check_method_permission, check_module_start, local_image_ref, start_checked, stop_checked,
+    ContainerRuntime, LocalImage, ModuleApproval, ModuleGateError, ModuleStartPlan,
+};
+pub use module_host::{
+    call_stdio, check_request_frame, start_session, ModuleHostError, ModuleSession,
+};
 pub use offline::{
     allow_model_call, allow_profile_run, modules_that_need_network, tool_is_local, url_is_loopback,
 };
 pub use persona::{text_ok, text_or_empty, view_for as persona_view_for, with_text, TEXT_CAP};
+pub use port::{CheckedStart, ModuleStdioPipes, SandboxPort};
 pub use profile::{
     chat_stream_chunk, check_imported_profile, check_pin, export_profile, import_profile,
     instantiate, llama_assistant_text, pin_module, profile_list_rows, read_profile_id_ok,

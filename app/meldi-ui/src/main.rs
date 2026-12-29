@@ -2001,6 +2001,7 @@ mod tests {
         for banned in [
             "meldi-local",
             "meldi-store",
+            "meldi-sandbox",
             "ureq",
             "rusqlite",
             "rustls",
