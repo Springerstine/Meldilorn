@@ -69,6 +69,37 @@ pub fn parse_untrusted_output(line: &str) -> Result<&str, JsonRpcError> {
     Ok(trimmed)
 }
 
+/// Method name from one request line.
+pub fn request_method(line: &str) -> Result<String, JsonRpcError> {
+    Ok(parse_request(line)?.method)
+}
+
+/// String params from one request. Missing params is empty. Other shapes fail.
+pub fn request_params_text(line: &str) -> Result<String, JsonRpcError> {
+    match parse_request(line)?.params {
+        None => Ok(String::new()),
+        Some(JsonValue::String(text)) => Ok(text),
+        Some(_) => Err(JsonRpcError::NotRequest),
+    }
+}
+
+/// Encoded request id. A notification has no id.
+pub fn request_id_text(line: &str) -> Result<Option<String>, JsonRpcError> {
+    match parse_request(line)?.id {
+        None => Ok(None),
+        Some(id) => Ok(Some(encode_id(&id)?)),
+    }
+}
+
+/// String result from one response line.
+pub fn response_result_text(line: &str) -> Result<String, JsonRpcError> {
+    parse_untrusted_output(line)?;
+    match parse_response(line)?.result {
+        Some(JsonValue::String(text)) => Ok(text),
+        _ => Err(JsonRpcError::NotResponse),
+    }
+}
+
 /// Parse one request object from a framed line.
 pub(crate) fn parse_request(line: &str) -> Result<JsonRpcRequest, JsonRpcError> {
     let trimmed = parse_line(line)?;
@@ -111,7 +142,7 @@ pub(crate) fn object_field<'a>(
 }
 
 /// Encode one JSON string, including the quotes.
-pub(crate) fn encode_json_string(text: &str) -> String {
+pub fn encode_json_string(text: &str) -> String {
     let mut out = String::from("\"");
     for ch in text.chars() {
         match ch {
@@ -571,6 +602,16 @@ mod tests {
             ModuleLine::Request(request) => assert_eq!(request.method, "echo"),
             ModuleLine::Response(_) => panic!("response"),
         }
+    }
+
+    #[test]
+    fn request_helpers_read_method_params_and_id() {
+        let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"math.start\",\"params\":\"True\"}\n";
+        assert_eq!(request_method(line).expect("method"), "math.start");
+        assert_eq!(request_params_text(line).expect("params"), "True");
+        assert_eq!(request_id_text(line).expect("id").as_deref(), Some("1"));
+        let reply = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"NOT PROVED\"}\n";
+        assert_eq!(response_result_text(reply).expect("result"), "NOT PROVED");
     }
 
     #[test]

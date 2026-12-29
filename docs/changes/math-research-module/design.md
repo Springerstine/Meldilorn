@@ -8,7 +8,7 @@ Proof state lives in a module-owned store behind `ProofStorePort`. The proof log
 
 Local and hosted models are chosen per profile. A hosted call runs the offline gate, then the TLS 1.3 plus `X25519MLKEM768` gate, and fails closed.
 
-Resource limits and loop budgets stay TBD until the measurement spike.
+Resource limits and loop budgets stay TBD until the measurement spike. The integrator adds the `meldi-math` crate. That crate runs `lake env lean` in the container. The store is files plus SQLite. This wave obtained no Lean pin.
 
 Wave 0 holds every `lib.rs`, `demo.rs`, `Cargo.toml`, and `Cargo.lock` for the later integrator, except the minimum `lib.rs` module declarations that make this freeze compile.
 

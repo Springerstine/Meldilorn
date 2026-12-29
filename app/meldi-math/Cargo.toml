@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+[package]
+name = "meldi-math"
+version = "0.0.0"
+edition.workspace = true
+license = "Apache-2.0 OR MIT"
+publish.workspace = true
+rust-version.workspace = true
+description = "Meldilorn math research module. Lean CLI batch checks run in the container."
+
+[dependencies]
+meldi-core = { path = "../meldi-core" }
+# ADR-0024 D2: the module-owned store is files plus SQLite behind ProofStorePort.
+# rusqlite 0.44.0 is already in this workspace through meldi-store.
+# The C library uses unsafe inside that crate. This crate keeps forbid(unsafe_code).
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
+
+[[bin]]
+name = "meldi-math"
+path = "src/main.rs"
+
+[lints]
+workspace = true

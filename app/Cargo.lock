@@ -2776,6 +2776,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "meldi-math"
+version = "0.0.0"
+dependencies = [
+ "meldi-core",
+ "rusqlite",
+]
+
+[[package]]
 name = "meldi-sandbox"
 version = "0.0.0"
 dependencies = [

@@ -75,7 +75,7 @@ ADR index: [docs/README.md](docs/README.md) and [docs/decisions/](docs/decisions
 
 | Path | What it is |
 |---|---|
-| `app/` | Product workspace. Crates: `meldi-core`, `meldi-local`, `meldi-store`, `meldi-keystore`, `meldi-sandbox`, `meldi-ui`, `meldi-shell`. |
+| `app/` | Product workspace. Crates: `meldi-core`, `meldi-local`, `meldi-store`, `meldi-keystore`, `meldi-sandbox`, `meldi-math`, `meldi-ui`, `meldi-shell`. |
 | `docs/` | Vision, PRD, ADRs, design docs, change folders, and an empty `specs/` folder. |
 | `spikes/` | Spike experiments. They are not the product. |
 | `spikes/s1-laya` | Crate `spike-s1-laya`. Root workspace member. |
