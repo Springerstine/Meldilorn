@@ -2753,6 +2753,9 @@ dependencies = [
 [[package]]
 name = "meldi-core"
 version = "0.0.0"
+dependencies = [
+ "getrandom 0.3.4",
+]
 
 [[package]]
 name = "meldi-keystore"
@@ -2773,6 +2776,14 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "ureq",
+]
+
+[[package]]
+name = "meldi-math"
+version = "0.0.0"
+dependencies = [
+ "meldi-core",
+ "rusqlite",
 ]
 
 [[package]]

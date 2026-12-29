@@ -69,6 +69,66 @@ pub fn parse_untrusted_output(line: &str) -> Result<&str, JsonRpcError> {
     Ok(trimmed)
 }
 
+/// Method name from one request line.
+pub fn request_method(line: &str) -> Result<String, JsonRpcError> {
+    Ok(parse_request(line)?.method)
+}
+
+/// String params from one request. Missing params is empty. Other shapes fail.
+pub fn request_params_text(line: &str) -> Result<String, JsonRpcError> {
+    match parse_request(line)?.params {
+        None => Ok(String::new()),
+        Some(JsonValue::String(text)) => Ok(text),
+        Some(_) => Err(JsonRpcError::NotRequest),
+    }
+}
+
+/// Goal and published flag from one `math.start` request.
+/// A string param is the goal. An object may set `published_or_relied_on`.
+pub fn request_math_start(line: &str) -> Result<(String, bool), JsonRpcError> {
+    match parse_request(line)?.params {
+        Some(JsonValue::String(text)) if !text.is_empty() => Ok((text, false)),
+        Some(JsonValue::Object(_)) => {
+            let params = parse_request(line)?
+                .params
+                .ok_or(JsonRpcError::NotRequest)?;
+            let goal = match object_field(&params, "goal")? {
+                Some(JsonValue::String(text)) if !text.is_empty() => text.clone(),
+                _ => return Err(JsonRpcError::NotRequest),
+            };
+            let published = match object_field(&params, "published_or_relied_on")? {
+                None => false,
+                Some(JsonValue::Bool(flag)) => *flag,
+                Some(_) => return Err(JsonRpcError::NotRequest),
+            };
+            Ok((goal, published))
+        }
+        _ => Err(JsonRpcError::NotRequest),
+    }
+}
+
+/// Encoded response id.
+pub fn response_id_text(line: &str) -> Result<String, JsonRpcError> {
+    encode_id(&parse_response(line)?.id)
+}
+
+/// Encoded request id. A notification has no id.
+pub fn request_id_text(line: &str) -> Result<Option<String>, JsonRpcError> {
+    match parse_request(line)?.id {
+        None => Ok(None),
+        Some(id) => Ok(Some(encode_id(&id)?)),
+    }
+}
+
+/// String result from one response line.
+pub fn response_result_text(line: &str) -> Result<String, JsonRpcError> {
+    parse_untrusted_output(line)?;
+    match parse_response(line)?.result {
+        Some(JsonValue::String(text)) => Ok(text),
+        _ => Err(JsonRpcError::NotResponse),
+    }
+}
+
 /// Parse one request object from a framed line.
 pub(crate) fn parse_request(line: &str) -> Result<JsonRpcRequest, JsonRpcError> {
     let trimmed = parse_line(line)?;
@@ -83,9 +143,35 @@ pub(crate) fn parse_response(line: &str) -> Result<JsonRpcResponse, JsonRpcError
     response_from_value(&value)
 }
 
+/// One inbound module line. The module can send a response or a host request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ModuleLine {
+    Request(JsonRpcRequest),
+    Response(JsonRpcResponse),
+}
+
+/// Parse one module line as a request or a response. A mixed object fails closed.
+pub(crate) fn parse_module_line(line: &str) -> Result<ModuleLine, JsonRpcError> {
+    let trimmed = parse_line(line)?;
+    let value = parse_object(trimmed)?;
+    let fields = object_fields(&value)?;
+    if field(fields, "method").is_some() {
+        Ok(ModuleLine::Request(request_from_value(&value)?))
+    } else {
+        Ok(ModuleLine::Response(response_from_value(&value)?))
+    }
+}
+
+/// Read one object field. The parser already rejected duplicate keys.
+pub(crate) fn object_field<'a>(
+    value: &'a JsonValue,
+    key: &str,
+) -> Result<Option<&'a JsonValue>, JsonRpcError> {
+    Ok(field(object_fields(value)?, key))
+}
+
 /// Encode one JSON string, including the quotes.
-#[cfg(feature = "testkit")]
-pub(crate) fn encode_json_string(text: &str) -> String {
+pub fn encode_json_string(text: &str) -> String {
     let mut out = String::from("\"");
     for ch in text.chars() {
         match ch {
@@ -107,7 +193,6 @@ pub(crate) fn encode_json_string(text: &str) -> String {
 }
 
 /// Encode a request id for a reply line.
-#[cfg(feature = "testkit")]
 pub(crate) fn encode_id(id: &JsonValue) -> Result<String, JsonRpcError> {
     match id {
         JsonValue::Null => Ok("null".to_string()),
@@ -542,6 +627,20 @@ mod tests {
         let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}\n";
         assert_eq!(parse_untrusted_output(line), Err(JsonRpcError::NotResponse));
         parse_request(line).expect("request");
+        match parse_module_line(line).expect("module line") {
+            ModuleLine::Request(request) => assert_eq!(request.method, "echo"),
+            ModuleLine::Response(_) => panic!("response"),
+        }
+    }
+
+    #[test]
+    fn request_helpers_read_method_params_and_id() {
+        let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"math.start\",\"params\":\"True\"}\n";
+        assert_eq!(request_method(line).expect("method"), "math.start");
+        assert_eq!(request_params_text(line).expect("params"), "True");
+        assert_eq!(request_id_text(line).expect("id").as_deref(), Some("1"));
+        let reply = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"NOT PROVED\"}\n";
+        assert_eq!(response_result_text(reply).expect("result"), "NOT PROVED");
     }
 
     #[test]

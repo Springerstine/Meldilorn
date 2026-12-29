@@ -85,6 +85,7 @@ fn outcome_name(outcome: Outcome) -> &'static str {
         Outcome::Allow => "allow",
         Outcome::Ask => "ask",
         Outcome::Deny => "deny",
+        Outcome::Error => "error",
     }
 }
 

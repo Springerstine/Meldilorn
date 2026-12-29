@@ -16,6 +16,8 @@
 //! The sandbox adapter crate starts a local digest-pinned image after the
 //! core permission check. JSON-RPC 2.0 uses one object per line on the
 //! started container stdin and stdout.
+//! The math module crate runs Lean batch checks inside that container.
+//! This crate does not spawn Lean.
 //! This crate does not sign.
 //! The contract suite is the `testkit` feature. It is off by default.
 
@@ -44,6 +46,12 @@ mod owner_fs;
 mod persona;
 mod port;
 mod profile;
+mod proof;
+mod proof_check;
+mod proof_fs;
+mod proof_log;
+mod proof_loop;
+mod proof_store;
 mod safety;
 mod share;
 mod stage;
@@ -86,7 +94,9 @@ pub use hosted_profile::{
     HOSTED_MODEL_KEYS,
 };
 pub use jsonrpc::{
-    parse_line, parse_untrusted_output, JsonRpcError, JSONRPC_LINE_MAX, MODULE_TIMEOUT,
+    encode_json_string, parse_line, parse_untrusted_output, request_id_text, request_math_start,
+    request_method, request_params_text, response_id_text, response_result_text, JsonRpcError,
+    JSONRPC_LINE_MAX, MODULE_TIMEOUT,
 };
 pub use keystore::{KeyName, KeystoreError, KeystorePort, SecretBytes, HOSTED_PROVIDERS};
 pub use memory::{MemoryError, MemoryMode, MemoryPort, MemoryRow, MemoryStore};
@@ -103,7 +113,7 @@ pub use module_gate::{
     ContainerRuntime, LocalImage, ModuleApproval, ModuleGateError, ModuleStartPlan,
 };
 pub use module_host::{
-    call_stdio, check_request_frame, start_session, ModuleHostError, ModuleSession,
+    call_stdio, check_request_frame, start_session, MemoryWrite, ModuleHostError, ModuleSession,
 };
 pub use offline::{
     allow_model_call, allow_profile_run, modules_that_need_network, tool_is_local, url_is_loopback,
@@ -117,6 +127,23 @@ pub use profile::{
     CountField, ImportedProfile, ModulePin, PlainDiff, Profile, ProfileListRow, ProfileStore,
     SaveChoice, StarterTemplate, StoreError, Version, PAYLOAD_CAP,
 };
+pub use proof::{
+    accept_proved, proof_hash_hex, ready_math_hosted_call, refuse_check_network, CheckCandidate,
+    CheckResult, ProofCheckerPort, ProofError, ProofLimits, ProofLogEntry, ProofLogPort,
+    ProofStorePort, ProofVerdict, StubProofChecker, StubProofLog, StubProofStore, ALLOWED_AXIOMS,
+    MATH_MODEL_METHOD, MATH_START_METHOD, PROOF_HASH, VERIFIER_DISABLED_REASON,
+};
+pub use proof_check::{
+    checked_statement, comparator_paranoid_argv, fresh_batch_verdict, lean_batch_argv, BatchOutput,
+    CheckPins, LeanBatchChecker, LeanBatchRunner, CANDIDATE_FILE, CHALLENGE_FILE, GOAL_MAX,
+    HARNESS_FILE, LAKE_PROGRAM, SOURCE_MAX,
+};
+pub use proof_log::HashChainProofLog;
+pub use proof_loop::{
+    run_proof_loop, run_proof_loop_stub, OwnerStopPort, ProofLoopBudget, ProofLoopCall,
+    ProofLoopResult, ProofLoopStop, ProofModelPort,
+};
+pub use proof_store::ModuleProofStore;
 pub use safety::{
     AuditError, AuditPort, AuditRow, Decision, LoopDepthAudit, ModelRunNote, Outcome, PolicyPort,
     Rule, SafetyError, SafetyProfile, SecretName,

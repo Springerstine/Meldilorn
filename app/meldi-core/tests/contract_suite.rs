@@ -5,11 +5,13 @@ use meldi_core::echo_module::{
 };
 use meldi_core::testkit::{
     run_contract_suite, run_echo_sample as testkit_echo, ContractSubject, EchoSample,
+    FakeMathModel, FakeProofChecker,
 };
 use meldi_core::{
-    check_module_start, check_request_frame, parse_line, parse_untrusted_output, Approval,
-    ContainerRuntime, LocalImage, ModuleContract, ModuleGateError, ModuleHostError,
-    ModuleStartPlan, PermissionManifest, JSONRPC_LINE_MAX, MODULE_TIMEOUT,
+    accept_proved, check_module_start, check_request_frame, parse_line, parse_untrusted_output,
+    Approval, CheckCandidate, ContainerRuntime, HostedClientError, LocalImage, ModuleContract,
+    ModuleGateError, ModuleHostError, ModuleStartPlan, PermissionManifest, ProofCheckerPort,
+    ProofError, ProofVerdict, JSONRPC_LINE_MAX, MODULE_TIMEOUT, REQUIRED_KX_GROUP,
 };
 
 struct OwnTool;
@@ -113,4 +115,97 @@ fn the_echo_handler_refuses_an_unknown_method() {
 fn the_module_timeout_is_thirty_seconds() {
     assert_eq!(MODULE_TIMEOUT.as_secs(), 30);
     assert_eq!(JSONRPC_LINE_MAX, 4096);
+}
+
+#[test]
+fn a_sorry_proof_is_not_proved() {
+    let goal = "True";
+    let mut checker = FakeProofChecker::sorry(goal);
+    let candidate = CheckCandidate {
+        goal: goal.to_string(),
+        source: "theorem t : True := sorry".to_string(),
+    };
+    let result = checker.check(&candidate).expect("fake");
+    assert_ne!(result.verdict, ProofVerdict::Proved);
+    assert!(result.has_sorry);
+    assert!(accept_proved(goal, goal, &result, true, false).is_err());
+}
+
+#[test]
+fn a_timeout_is_not_proved() {
+    let goal = "True";
+    let mut checker = FakeProofChecker::timeout(goal);
+    let candidate = CheckCandidate {
+        goal: goal.to_string(),
+        source: "theorem t : True := trivial".to_string(),
+    };
+    let result = checker.check(&candidate).expect("fake");
+    assert_eq!(result.verdict, ProofVerdict::Timeout);
+    assert_ne!(result.verdict, ProofVerdict::Proved);
+    assert_eq!(
+        accept_proved(goal, goal, &result, true, false),
+        Err(ProofError::Timeout)
+    );
+}
+
+#[test]
+fn a_hosted_call_without_x25519mlkem768_is_refused() {
+    let mut model = FakeMathModel::new(false, true, Some("X25519"), "answer");
+    assert_eq!(
+        model.complete_hosted("goal"),
+        Err(ProofError::Hosted(HostedClientError::ClassicalFallback))
+    );
+    assert_eq!(model.hosted_calls(), 0);
+}
+
+#[test]
+fn an_offline_only_profile_makes_no_hosted_call() {
+    let mut model = FakeMathModel::new(true, true, Some(REQUIRED_KX_GROUP), "answer");
+    assert_eq!(
+        model.complete_hosted("goal"),
+        Err(ProofError::Hosted(HostedClientError::OfflineOnly))
+    );
+    assert_eq!(model.hosted_calls(), 0);
+    assert_eq!(model.complete_local("goal"), "answer");
+    assert_eq!(model.local_calls(), 1);
+    assert_eq!(model.hosted_calls(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_file_store_and_hash_chain_round_trip() {
+    use meldi_core::{
+        proof_hash_hex, HashChainProofLog, ModuleProofStore, ProofLogPort, ProofStorePort,
+    };
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("time")
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("meldi-w4c-suite-{nanos}"));
+    let mut store = ModuleProofStore::open(root.join("store")).expect("store");
+    let mut checker = FakeProofChecker::timeout("True");
+    let candidate = CheckCandidate {
+        goal: "True".to_string(),
+        source: "timeout".to_string(),
+    };
+    let record = checker.check(&candidate).expect("check");
+    store
+        .save_attempt(&record.goal_hash, &record)
+        .expect("save");
+    assert_eq!(
+        store.load_attempts(&record.goal_hash).expect("load"),
+        vec![record]
+    );
+
+    let mut log = HashChainProofLog::open(root.join("log")).expect("log");
+    let entry = log.append_content("goal", "True").expect("append");
+    assert_eq!(entry.content_hash, proof_hash_hex("True"));
+    assert_eq!(
+        log.load_content(&entry.content_hash).expect("content"),
+        "True"
+    );
+    assert_eq!(log.append(&entry), Err(ProofError::NotProved));
+    let _ = std::fs::remove_dir_all(&root);
 }

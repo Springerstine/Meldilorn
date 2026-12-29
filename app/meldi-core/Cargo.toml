@@ -8,6 +8,12 @@ publish.workspace = true
 rust-version.workspace = true
 description = "Meldilorn core. It checks one read grant, opens one granted host file, and keeps the profile and memory ports. The container tier emits no mount."
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# OS CSPRNG for the per-run harness nonce. Pin matches the lockfile getrandom already used by other crates.
+# Justification: a time-and-pid nonce is guessable. No other meldi-core dependency supplies OS entropy.
+# Host and container only. wasm32-unknown-unknown has no getrandom backend without wasm_js.
+getrandom = { version = "=0.3.4", default-features = false, features = ["std"] }
+
 [features]
 default = []
 # The contract suite. It is off unless a module developer turns it on.

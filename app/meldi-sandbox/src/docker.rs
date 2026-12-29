@@ -8,6 +8,8 @@
 use std::fs;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+#[cfg(test)]
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::thread;
@@ -33,10 +35,12 @@ static GENERATION: AtomicU64 = AtomicU64::new(1);
 static NAME_SEQ: AtomicU64 = AtomicU64::new(1);
 #[cfg(test)]
 static TEST_LOCK: Mutex<()> = Mutex::new(());
+#[cfg(test)]
+static FORCE_BAD_ARGV: AtomicBool = AtomicBool::new(false);
 
 #[cfg(test)]
 pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
-    TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner())
+    TEST_LOCK.lock().expect("lock")
 }
 
 impl SandboxPort for DockerAdapter {
@@ -82,10 +86,16 @@ fn start_runtime(plan: &ModuleStartPlan) -> Result<u64, String> {
     let seq = NAME_SEQ.fetch_add(1, Ordering::Relaxed);
     let name = format!("meldi-d-{}-{}", std::process::id(), seq);
     let generation = reserve_state(&name)?;
-    let argv = match module_run_argv(plan, &name) {
+    let mut reserved = ReserveGuard {
+        name: name.clone(),
+        generation,
+        armed: true,
+    };
+    let argv_name = argv_name_for_start(&name);
+    let argv = match module_run_argv(plan, &argv_name) {
         Ok(argv) => argv,
         Err(err) => {
-            clear_reserved(&name, generation);
+            reserved.clear()?;
             return Err(err);
         }
     };
@@ -98,21 +108,22 @@ fn start_runtime(plan: &ModuleStartPlan) -> Result<u64, String> {
     match output {
         Ok(output) if output.status.success() => {}
         Ok(_) => {
-            clear_reserved(&name, generation);
+            reserved.clear()?;
             return Err("docker start failed".to_string());
         }
         Err(_) => {
-            clear_reserved(&name, generation);
+            reserved.clear()?;
             return Err("docker missing".to_string());
         }
     }
+    reserved.armed = false;
     spawn_host_kill(name, generation, plan.kill_secs());
     Ok(generation)
 }
 
 fn reserve_state(name: &str) -> Result<u64, String> {
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed);
-    let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
+    let mut guard = lock_state()?;
     if guard.is_some() {
         return Err("module already running".to_string());
     }
@@ -124,21 +135,62 @@ fn reserve_state(name: &str) -> Result<u64, String> {
     Ok(generation)
 }
 
-fn clear_reserved(name: &str, generation: u64) {
-    if let Ok(mut guard) = STATE.lock() {
-        if guard
-            .as_ref()
-            .is_some_and(|state| state.generation == generation && state.name == name)
-        {
-            *guard = None;
+fn argv_name_for_start(name: &str) -> String {
+    #[cfg(test)]
+    {
+        if FORCE_BAD_ARGV.load(Ordering::Relaxed) {
+            return "-bad".to_string();
         }
     }
-    kill_and_remove(name);
+    name.to_string()
+}
+
+fn lock_state() -> Result<std::sync::MutexGuard<'static, Option<RunState>>, String> {
+    STATE.lock().map_err(|_| "lock".to_string())
+}
+
+struct ReserveGuard {
+    name: String,
+    generation: u64,
+    armed: bool,
+}
+
+impl ReserveGuard {
+    fn clear(&mut self) -> Result<(), String> {
+        self.armed = false;
+        clear_reserved(&self.name, self.generation)
+    }
+}
+
+impl Drop for ReserveGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = clear_reserved(&self.name, self.generation);
+        }
+    }
+}
+
+fn clear_reserved(name: &str, generation: u64) -> Result<(), String> {
+    let mut guard = lock_state()?;
+    let newer_same_name = guard
+        .as_ref()
+        .is_some_and(|state| state.name == name && state.generation != generation);
+    if guard
+        .as_ref()
+        .is_some_and(|state| state.generation == generation && state.name == name)
+    {
+        *guard = None;
+    }
+    drop(guard);
+    if newer_same_name {
+        return Ok(());
+    }
+    kill_and_remove(name)
 }
 
 fn attach_runtime() -> Result<ModuleStdioPipes, String> {
     let (name, generation) = {
-        let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
+        let mut guard = lock_state()?;
         let Some(state) = guard.as_mut() else {
             return Err("no stdio".to_string());
         };
@@ -148,7 +200,7 @@ fn attach_runtime() -> Result<ModuleStdioPipes, String> {
         (state.name.clone(), state.generation)
     };
     let (child, pipes) = crate::podman::attach_container_stdio("docker", &name, generation)?;
-    let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
+    let mut guard = lock_state()?;
     let Some(state) = guard.as_mut() else {
         drop_attach(child);
         return Err("no stdio".to_string());
@@ -163,7 +215,7 @@ fn attach_runtime() -> Result<ModuleStdioPipes, String> {
 
 pub(crate) fn stop_generation(generation: u64) -> Result<(), String> {
     let state = {
-        let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
+        let mut guard = lock_state()?;
         match guard.as_ref() {
             Some(state) if state.generation == generation => guard.take(),
             _ => None,
@@ -175,8 +227,17 @@ pub(crate) fn stop_generation(generation: u64) -> Result<(), String> {
     if let Some(child) = state.attach.take() {
         drop_attach(child);
     }
-    kill_and_remove(&state.name);
-    Ok(())
+    match kill_and_remove(&state.name) {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            if let Ok(mut guard) = lock_state() {
+                if guard.is_none() {
+                    *guard = Some(state);
+                }
+            }
+            Err(err)
+        }
+    }
 }
 
 pub(crate) fn stop_if_generation(generation: u64, name: &str) -> Result<(), String> {
@@ -226,32 +287,67 @@ fn spawn_host_kill(name: String, generation: u64, kill_secs: u64) {
             if let Some(child) = attach {
                 drop_attach(child);
             }
-            kill_and_remove(&name);
-            if let Ok(mut guard) = STATE.lock() {
-                if guard
-                    .as_ref()
-                    .is_some_and(|state| state.generation == generation)
-                {
-                    *guard = None;
+            if kill_and_remove(&name).is_ok() {
+                if let Ok(mut guard) = STATE.lock() {
+                    if guard
+                        .as_ref()
+                        .is_some_and(|state| state.generation == generation)
+                    {
+                        *guard = None;
+                    }
                 }
             }
         }
     });
 }
 
-fn kill_and_remove(name: &str) {
-    let _ = Command::new("docker")
+fn kill_and_remove(name: &str) -> Result<(), String> {
+    let kill = Command::new("docker")
         .args(["kill", "--", name])
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    let _ = Command::new("docker")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|_| "docker missing".to_string())?;
+    let rm = Command::new("docker")
         .args(["rm", "-f", "--", name])
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|_| "docker missing".to_string())?;
+    if container_gone(name)? {
+        return Ok(());
+    }
+    if kill.status.success() && rm.status.success() {
+        return Ok(());
+    }
+    Err("docker stop failed".to_string())
+}
+
+fn container_gone(name: &str) -> Result<bool, String> {
+    let output = Command::new("docker")
+        .args(["inspect", "--", name])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|_| "docker missing".to_string())?;
+    if output.status.success() {
+        return Ok(false);
+    }
+    if output_says_gone(&output.stdout) || output_says_gone(&output.stderr) {
+        return Ok(true);
+    }
+    Err("docker inspect failed".to_string())
+}
+
+fn output_says_gone(bytes: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(bytes).to_ascii_lowercase();
+    text.contains("no such container")
+        || text.contains("no container with")
+        || text.contains("does not exist")
+        || text.contains("no such object")
 }
 
 fn ensure_scratch(path: &str) -> Result<(), String> {
@@ -300,8 +396,9 @@ mod tests {
         prepare_echo_fixture, prepare_escape_fixture, runtime_ready, wait_for_escape_out,
     };
     use meldi_core::{
-        call_stdio, plan_granted_path, start_checked, Approval, AuditPort, AuditRow, LocalImage,
-        ModuleApproval, ModuleStartPlan, PermissionManifest, SandboxTier,
+        call_stdio, plan_granted_path, start_checked, Approval, AuditPort, AuditRow,
+        ContainerRuntime, LocalImage, ModuleApproval, ModuleStartPlan, PermissionManifest,
+        SandboxTier,
     };
     use std::fs;
     use std::process::Command;
@@ -500,26 +597,63 @@ mod tests {
     #[test]
     fn argv_fail_after_reserve_clears_docker_state() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        if !runtime_ready("docker") {
+            panic!("docker absent; argv-failure test did not run and is not a pass");
+        }
         clear_test_state();
-        let plan = dummy_plan();
-        let generation = reserve_state("-bad").expect("reserve");
-        assert!(has_running());
-        let err = match module_run_argv(&plan, "-bad") {
-            Ok(_) => panic!("argv"),
-            Err(err) => {
-                clear_reserved("-bad", generation);
-                err
-            }
-        };
+        let fixture = prepare_echo_fixture("docker");
+        let image = LocalImage::parse(&fixture.image_name, &fixture.digest).expect("image");
+        let plan = ModuleStartPlan::new(
+            ContainerRuntime::Docker,
+            image,
+            false,
+            &fixture.profile,
+            &fixture.module,
+        )
+        .expect("plan");
+        FORCE_BAD_ARGV.store(true, Ordering::Relaxed);
+        let err = start_runtime(&plan).expect_err("argv");
+        FORCE_BAD_ARGV.store(false, Ordering::Relaxed);
         assert_eq!(err, "bad container name");
         assert!(!has_running());
+        let _ = fs::remove_dir_all(&fixture.work);
+        let _ = Command::new("docker")
+            .args(["rmi", "-f", "--", &fixture.image_name])
+            .status();
+    }
+
+    #[test]
+    fn stop_of_a_gone_docker_container_is_ok() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        if !runtime_ready("docker") {
+            panic!("docker absent; gone-container test did not run and is not a pass");
+        }
+        clear_test_state();
+        *STATE.lock().expect("lock") = Some(RunState {
+            name: "meldi-d-already-gone".to_string(),
+            generation: 11,
+            attach: None,
+        });
+        stop_generation(11).expect("already gone");
+        assert!(!has_running());
+    }
+
+    #[test]
+    fn kill_and_remove_surfaces_a_missing_runtime() {
+        let err = kill_and_remove("meldi-d-x");
+        // docker is present on this host; a gone name is Ok.
+        if runtime_ready("docker") {
+            err.expect("already gone");
+        } else {
+            assert_eq!(err.expect_err("missing"), "docker missing");
+        }
     }
 
     #[test]
     fn stale_docker_cleanup_does_not_stop_the_current_container() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
         clear_test_state();
-        *STATE.lock().unwrap_or_else(|err| err.into_inner()) = Some(RunState {
+        *STATE.lock().expect("lock") = Some(RunState {
             name: "meldi-d-current".to_string(),
             generation: 9,
             attach: None,
@@ -529,5 +663,47 @@ mod tests {
         assert_eq!(current_generation(), Some(9));
         stop_generation(9).expect("own generation");
         assert!(!has_running());
+    }
+
+    #[test]
+    fn failed_docker_start_removes_container_after_timer_cleared_slot() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        if !runtime_ready("docker") {
+            panic!("docker absent; cleanup test did not run and is not a pass");
+        }
+        clear_test_state();
+        let fixture = prepare_echo_fixture("docker");
+        let image = LocalImage::parse(&fixture.image_name, &fixture.digest).expect("image");
+        let plan = ModuleStartPlan::new(
+            ContainerRuntime::Docker,
+            image,
+            false,
+            &fixture.profile,
+            &fixture.module,
+        )
+        .expect("plan");
+        let generation = start_runtime(&plan).expect("start");
+        let name = STATE
+            .lock()
+            .expect("lock")
+            .as_ref()
+            .expect("state")
+            .name
+            .clone();
+        *STATE.lock().expect("lock") = None;
+        clear_reserved(&name, generation).expect("cleanup");
+        assert!(container_gone(&name).expect("inspect"));
+        *STATE.lock().expect("lock") = Some(RunState {
+            name: "meldi-d-newer".to_string(),
+            generation: generation.saturating_add(1),
+            attach: None,
+        });
+        clear_reserved(&name, generation).expect("stale cleanup");
+        assert_eq!(current_generation(), Some(generation.saturating_add(1)));
+        clear_test_state();
+        let _ = fs::remove_dir_all(&fixture.work);
+        let _ = Command::new("docker")
+            .args(["rmi", "-f", "--", &fixture.image_name])
+            .status();
     }
 }

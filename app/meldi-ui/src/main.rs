@@ -2002,6 +2002,7 @@ mod tests {
             "meldi-local",
             "meldi-store",
             "meldi-sandbox",
+            "meldi-math",
             "ureq",
             "rusqlite",
             "rustls",

@@ -9,6 +9,10 @@ use crate::contract::{
     major_version, ModuleContract, PermissionManifest, ACCEPTED_MAJOR, CALL_MAX, MODULE_TYPES,
     NAME_MAX,
 };
+use crate::proof::{
+    proof_hash_hex, ready_math_hosted_call, CheckCandidate, CheckResult, ProofCheckerPort,
+    ProofError, ProofVerdict,
+};
 
 /// One named check failure. The name is stable. The detail is plain text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,6 +229,145 @@ fn is_forbidden(ch: char) -> bool {
             ch,
             '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
         )
+}
+
+/// Fake checker. It returns one fixed result. It does not run Lean.
+#[derive(Debug, Clone)]
+pub struct FakeProofChecker {
+    result: Result<CheckResult, ProofError>,
+}
+
+impl FakeProofChecker {
+    /// Return this result on every check.
+    pub fn with_result(result: CheckResult) -> Self {
+        Self { result: Ok(result) }
+    }
+
+    /// Return this error on every check.
+    pub fn with_error(error: ProofError) -> Self {
+        Self { result: Err(error) }
+    }
+
+    /// A candidate that contains `sorry`. The verdict is not PROVED.
+    pub fn sorry(goal: &str) -> Self {
+        Self::with_result(fixed_result(
+            goal,
+            "theorem t : True := sorry",
+            ProofVerdict::NotProved,
+            true,
+            vec!["sorryAx".to_string()],
+            1,
+        ))
+    }
+
+    /// A check that hit the time limit. The verdict is TIMEOUT.
+    pub fn timeout(goal: &str) -> Self {
+        Self::with_result(fixed_result(
+            goal,
+            "timeout",
+            ProofVerdict::Timeout,
+            false,
+            Vec::new(),
+            124,
+        ))
+    }
+
+    /// A fixed PROVED record for `goal`. Tests still run `accept_proved`.
+    pub fn proved(goal: &str) -> Self {
+        Self::with_result(fixed_result(
+            goal,
+            "theorem t : True := trivial",
+            ProofVerdict::Proved,
+            false,
+            vec!["propext".to_string()],
+            0,
+        ))
+    }
+}
+
+impl ProofCheckerPort for FakeProofChecker {
+    fn check(&mut self, _candidate: &CheckCandidate) -> Result<CheckResult, ProofError> {
+        self.result.clone()
+    }
+}
+
+/// Fake model. Hosted calls use the offline gate, then the PQ gate.
+/// This fake holds no key.
+#[derive(Debug, Clone)]
+pub struct FakeMathModel {
+    offline_only: bool,
+    tls13: bool,
+    group: Option<String>,
+    answer: String,
+    hosted_calls: u32,
+    local_calls: u32,
+}
+
+impl FakeMathModel {
+    /// Build a fake with a fixed answer and the hosted-call gates.
+    pub fn new(
+        offline_only: bool,
+        tls13: bool,
+        group: Option<&str>,
+        answer: impl Into<String>,
+    ) -> Self {
+        Self {
+            offline_only,
+            tls13,
+            group: group.map(str::to_string),
+            answer: answer.into(),
+            hosted_calls: 0,
+            local_calls: 0,
+        }
+    }
+
+    /// Count of hosted calls that passed both gates.
+    pub fn hosted_calls(&self) -> u32 {
+        self.hosted_calls
+    }
+
+    /// Count of local calls.
+    pub fn local_calls(&self) -> u32 {
+        self.local_calls
+    }
+
+    /// Local answer. This path does not use a hosted key.
+    pub fn complete_local(&mut self, _prompt: &str) -> String {
+        self.local_calls = self.local_calls.saturating_add(1);
+        self.answer.clone()
+    }
+
+    /// Hosted answer. Offline-only and a missing `X25519MLKEM768` fail closed.
+    /// A refused call does not increment `hosted_calls`.
+    pub fn complete_hosted(&mut self, _prompt: &str) -> Result<String, ProofError> {
+        ready_math_hosted_call(self.offline_only, self.tls13, self.group.as_deref())?;
+        self.hosted_calls = self.hosted_calls.saturating_add(1);
+        Ok(self.answer.clone())
+    }
+}
+
+fn fixed_result(
+    goal: &str,
+    source: &str,
+    verdict: ProofVerdict,
+    has_sorry: bool,
+    axioms: Vec<String>,
+    exit_status: i32,
+) -> CheckResult {
+    CheckResult {
+        verdict,
+        goal_hash: proof_hash_hex(goal),
+        candidate_hash: proof_hash_hex(source),
+        exit_status,
+        messages: String::new(),
+        axioms,
+        has_sorry,
+        lean_toolchain: "leanprover/lean4:pinned".to_string(),
+        mathlib_commit: "pinned".to_string(),
+        image_digest: "sha256:00".to_string(),
+        comparator_paranoid: true,
+        axiom_report: true,
+    }
 }
 
 #[cfg(test)]

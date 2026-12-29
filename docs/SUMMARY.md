@@ -35,6 +35,7 @@
 - [ADR-0021: Built-in trust verifier](decisions/0021-trust-verifier.md)
 - [ADR-0022: Looped transformer runtime](decisions/0022-looped-transformer-runtime.md)
 - [ADR-0023: Hosted model key store and client (ACCEPTED)](decisions/0023-hosted-model-key-store.md)
+- [ADR-0024: Math research module (ACCEPTED)](decisions/0024-math-research-module.md)
 
 # Design
 
