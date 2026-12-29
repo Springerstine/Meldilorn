@@ -9,8 +9,11 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use meldi_core::{lean_batch_argv, LeanBatchRunner};
+use meldi_core::{
+    checked_statement, CheckCandidate, LeanBatchChecker, ProofCheckerPort, ProofVerdict,
+};
 
+use crate::pins::load_pins;
 use crate::runner::ContainerLeanBatchRunner;
 
 /// One harness outcome. Scores stay absent unless a run finished.
@@ -46,15 +49,22 @@ pub fn run_benchmark(root: &Path) -> BenchReport {
     if !minif2f.is_dir() || !held.is_dir() {
         return not_run("miniF2F or held-out Mathlib files are absent");
     }
+    let digest = match fs::read(root.join("image-digest")) {
+        Ok(bytes) if bytes.len() <= 4096 => String::from_utf8_lossy(&bytes).trim().to_string(),
+        _ => return not_run("no image digest was recorded"),
+    };
+    if load_pins(root, &digest).is_err() {
+        return not_run("no Lean or Mathlib pin was obtained");
+    }
     let minif2f_files = lean_files(&minif2f);
     let held_files = lean_files(&held);
     if minif2f_files.is_empty() || held_files.is_empty() {
         return not_run("miniF2F or held-out Mathlib Lean files are absent");
     }
-    let Some((minif2f_proved, minif2f_total)) = score_dir(root, &minif2f_files) else {
+    let Some((minif2f_proved, minif2f_total)) = score_dir(root, &digest, &minif2f_files) else {
         return not_run("a miniF2F batch check did not finish");
     };
-    let Some((held_proved, held_total)) = score_dir(root, &held_files) else {
+    let Some((held_proved, held_total)) = score_dir(root, &digest, &held_files) else {
         return not_run("a held-out Mathlib batch check did not finish");
     };
     BenchReport {
@@ -65,7 +75,7 @@ pub fn run_benchmark(root: &Path) -> BenchReport {
         minif2f_total: Some(minif2f_total),
         mathlib_held_out_proved: Some(held_proved),
         mathlib_held_out_total: Some(held_total),
-        reason: "local files and lake were present; each file ran lake env lean".to_string(),
+        reason: "local files and lake were present; each file used the axiom, sorry, and statement rules".to_string(),
     }
 }
 
@@ -84,21 +94,38 @@ fn lean_files(dir: &Path) -> Vec<std::path::PathBuf> {
     files
 }
 
-fn score_dir(root: &Path, files: &[std::path::PathBuf]) -> Option<(u32, u32)> {
-    let mut runner = ContainerLeanBatchRunner::new();
+fn score_dir(root: &Path, digest: &str, files: &[std::path::PathBuf]) -> Option<(u32, u32)> {
+    let pins = load_pins(root, digest).ok()?;
+    let mut checker = LeanBatchChecker::with_runner(
+        root.to_path_buf(),
+        pins.clone(),
+        pins,
+        false,
+        Box::new(ContainerLeanBatchRunner::new()),
+    );
     let mut proved = 0_u32;
     let mut total = 0_u32;
     for path in files {
-        let name = path.file_name()?.to_str()?;
-        let argv = lean_batch_argv(name);
-        let work = path.parent().unwrap_or(root);
-        let out = runner.run_batch(&argv, work, false).ok()?;
+        let source = read_capped_source(path)?;
+        let goal = checked_statement(&source);
+        if goal.is_empty() {
+            return None;
+        }
+        let result = checker.check(&CheckCandidate { goal, source }).ok()?;
         total = total.saturating_add(1);
-        if out.exit_status == 0 && !out.timed_out {
+        if result.verdict == ProofVerdict::Proved && result.axiom_report && !result.has_sorry {
             proved = proved.saturating_add(1);
         }
     }
     Some((proved, total))
+}
+
+fn read_capped_source(path: &Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    if bytes.len() > 65536 {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
 }
 
 fn not_run(reason: &str) -> BenchReport {

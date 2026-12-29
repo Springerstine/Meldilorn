@@ -6,14 +6,14 @@
 //! This log does not store hosted keys. Signing stays later and, if added,
 //! is hybrid Ed25519 plus ML-DSA-65. The chain hash is SHA-384 only.
 
-use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::proof::{proof_hash_hex, ProofError, ProofLogEntry, ProofLogPort, PROOF_HASH};
+use crate::proof_fs::{self, PROOF_FILE_MAX};
 
 const HASH_HEX_LEN: usize = 96;
 const KIND_MAX: usize = 32;
+const CONTENT_MAX: usize = 65536;
 
 /// File-backed SHA-384 hash chain.
 #[derive(Debug, Clone)]
@@ -29,7 +29,8 @@ impl HashChainProofLog {
             return Err(ProofError::NotProved);
         }
         let root = root.as_ref().to_path_buf();
-        fs::create_dir_all(root.join("content")).map_err(|_| ProofError::NotProved)?;
+        proof_fs::ensure_private_dir(&root)?;
+        proof_fs::ensure_private_dir(&root.join("content"))?;
         let mut log = Self {
             root,
             head: genesis_hash(),
@@ -61,9 +62,12 @@ impl HashChainProofLog {
     /// Write `content` to a file named by its SHA-384 hash. Refuse a hosted key.
     pub fn store_content(&mut self, content: &str) -> Result<String, ProofError> {
         refuse_hosted_key(content)?;
+        if content.len() > CONTENT_MAX {
+            return Err(ProofError::NotProved);
+        }
         let hash = proof_hash_hex(content);
         let path = self.root.join("content").join(&hash);
-        write_new_or_same(&path, content.as_bytes())?;
+        proof_fs::write_new_or_same(&path, content.as_bytes())?;
         Ok(hash)
     }
 
@@ -71,10 +75,7 @@ impl HashChainProofLog {
     pub fn load_content(&self, hash: &str) -> Result<String, ProofError> {
         require_hash(hash)?;
         let path = self.root.join("content").join(hash);
-        let mut text = String::new();
-        fs::File::open(&path)
-            .and_then(|mut file| file.read_to_string(&mut text))
-            .map_err(|_| ProofError::NotProved)?;
+        let text = proof_fs::read_capped_string(&path, CONTENT_MAX)?;
         if proof_hash_hex(&text) != hash {
             return Err(ProofError::NotProved);
         }
@@ -104,10 +105,7 @@ impl HashChainProofLog {
         if !path.exists() {
             return Ok(());
         }
-        let mut text = String::new();
-        fs::File::open(&path)
-            .and_then(|mut file| file.read_to_string(&mut text))
-            .map_err(|_| ProofError::NotProved)?;
+        let text = proof_fs::read_capped_string(&path, PROOF_FILE_MAX)?;
         let mut expected_prev = genesis_hash();
         for line in text.lines() {
             if line.is_empty() {
@@ -136,20 +134,17 @@ impl ProofLogPort for HashChainProofLog {
         if entry.prev_hash != self.head {
             return Err(ProofError::NotProved);
         }
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.chain_path())
-            .map_err(|_| ProofError::NotProved)?;
         let line = format!(
             "{} {} {}\n",
             entry.content_hash, entry.prev_hash, entry.kind
         );
-        file.write_all(line.as_bytes())
-            .map_err(|_| ProofError::NotProved)?;
-        file.flush().map_err(|_| ProofError::NotProved)?;
+        proof_fs::append_capped(&self.chain_path(), line.as_bytes(), PROOF_FILE_MAX)?;
         self.head = hash_entry(entry);
         Ok(())
+    }
+
+    fn head_hash(&self) -> Result<String, ProofError> {
+        Ok(self.head.clone())
     }
 }
 
@@ -198,27 +193,29 @@ fn require_kind(kind: &str) -> Result<(), ProofError> {
 
 fn refuse_hosted_key(content: &str) -> Result<(), ProofError> {
     let lower = content.to_ascii_lowercase();
-    if lower.contains("sk-")
-        || lower.contains("api_key")
-        || lower.contains("apikey")
-        || lower.contains("hosted_key")
-        || lower.contains("-----begin")
-    {
+    let needles = [
+        "sk-",
+        "sk_live",
+        "sk_test",
+        "api_key",
+        "apikey",
+        "api-key",
+        "hosted_key",
+        "-----begin",
+        "authorization:",
+        "bearer ",
+        "password",
+        "secret_key",
+        "private_key",
+        "token=",
+        "xoxb-",
+        "xoxp-",
+    ];
+    if needles.iter().any(|needle| lower.contains(needle)) {
         Err(ProofError::NotProved)
     } else {
         Ok(())
     }
-}
-
-fn write_new_or_same(path: &Path, bytes: &[u8]) -> Result<(), ProofError> {
-    if path.exists() {
-        let existing = fs::read(path).map_err(|_| ProofError::NotProved)?;
-        if existing == bytes {
-            return Ok(());
-        }
-        return Err(ProofError::NotProved);
-    }
-    fs::write(path, bytes).map_err(|_| ProofError::NotProved)
 }
 
 fn parse_line(line: &str) -> Result<ProofLogEntry, ProofError> {
@@ -239,6 +236,7 @@ fn parse_line(line: &str) -> Result<ProofLogEntry, ProofError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_root(label: &str) -> PathBuf {
@@ -267,6 +265,18 @@ mod tests {
         );
         let named = root.join("content").join(&first.content_hash);
         assert!(named.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir_mode = std::fs::metadata(&root).expect("dir").permissions().mode() & 0o777;
+            let file_mode = std::fs::metadata(&named)
+                .expect("file")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(file_mode, 0o600);
+        }
         let reopened = HashChainProofLog::open(&root).expect("reopen");
         assert_eq!(reopened.head_hash(), log.head_hash());
         let _ = fs::remove_dir_all(&root);

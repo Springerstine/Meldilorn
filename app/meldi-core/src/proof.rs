@@ -7,8 +7,13 @@
 //! Resource limits stay TBD until the measurement spike.
 //! This module does not open a socket. It does not spawn a process.
 
+use std::fmt;
+
 use crate::hosted::{ready_hosted_call, HostedClientError};
 use crate::profile::sha384::sha384_hex;
+
+/// Debug text for check messages is capped and redacted.
+const DEBUG_MESSAGE_MAX: usize = 256;
 
 /// Built-in Lean axioms named by the Lean manual.
 pub const ALLOWED_AXIOMS: [&str; 3] = ["propext", "Classical.choice", "Quot.sound"];
@@ -56,7 +61,7 @@ pub struct CheckCandidate {
 }
 
 /// One check record. Wave 0 does not fill Lean output.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct CheckResult {
     pub verdict: ProofVerdict,
     pub goal_hash: String,
@@ -69,6 +74,55 @@ pub struct CheckResult {
     pub mathlib_commit: String,
     pub image_digest: String,
     pub comparator_paranoid: bool,
+    /// True when Lean printed an axiom report for the trusted target name.
+    pub axiom_report: bool,
+}
+
+impl fmt::Debug for CheckResult {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CheckResult")
+            .field("verdict", &self.verdict)
+            .field("goal_hash", &self.goal_hash)
+            .field("candidate_hash", &self.candidate_hash)
+            .field("exit_status", &self.exit_status)
+            .field("messages", &redact_debug_messages(&self.messages))
+            .field("axioms", &self.axioms)
+            .field("has_sorry", &self.has_sorry)
+            .field("lean_toolchain", &self.lean_toolchain)
+            .field("mathlib_commit", &self.mathlib_commit)
+            .field("image_digest", &self.image_digest)
+            .field("comparator_paranoid", &self.comparator_paranoid)
+            .field("axiom_report", &self.axiom_report)
+            .finish()
+    }
+}
+
+fn redact_debug_messages(messages: &str) -> String {
+    let mut text = messages.to_string();
+    for needle in [
+        "sk-",
+        "api_key",
+        "apikey",
+        "hosted_key",
+        "-----begin",
+        "authorization:",
+        "bearer ",
+        "password",
+        "secret",
+        "token=",
+    ] {
+        let lower = text.to_ascii_lowercase();
+        if let Some(at) = lower.find(needle) {
+            text.replace_range(at.., "[redacted]");
+            break;
+        }
+    }
+    if text.len() > DEBUG_MESSAGE_MAX {
+        text.truncate(DEBUG_MESSAGE_MAX);
+        text.push_str("...");
+    }
+    text
 }
 
 /// Resource limits for one check. Values stay TBD until the measurement spike.
@@ -119,6 +173,11 @@ pub struct ProofLogEntry {
 /// The append-only proof log implements this port.
 pub trait ProofLogPort {
     fn append(&mut self, entry: &ProofLogEntry) -> Result<(), ProofError>;
+
+    /// Hash of the last accepted entry, or the genesis hash.
+    fn head_hash(&self) -> Result<String, ProofError> {
+        Ok(proof_hash_hex(""))
+    }
 }
 
 /// Wave 0 checker stub. A later worker fills the Lean CLI batch path.
@@ -148,6 +207,10 @@ pub struct StubProofLog;
 
 impl ProofLogPort for StubProofLog {
     fn append(&mut self, _entry: &ProofLogEntry) -> Result<(), ProofError> {
+        Err(ProofError::Stub)
+    }
+
+    fn head_hash(&self) -> Result<String, ProofError> {
         Err(ProofError::Stub)
     }
 }
@@ -183,6 +246,9 @@ pub fn accept_proved(
         .any(|axiom| !ALLOWED_AXIOMS.contains(&axiom.as_str()))
     {
         return Err(ProofError::BadAxiom);
+    }
+    if !result.axiom_report {
+        return Err(ProofError::NotProved);
     }
     if asked_goal != checked_goal || result.goal_hash != proof_hash_hex(asked_goal) {
         return Err(ProofError::StatementMismatch);
@@ -232,6 +298,7 @@ mod tests {
             mathlib_commit: "pinned".to_string(),
             image_digest: "sha256:00".to_string(),
             comparator_paranoid: true,
+            axiom_report: true,
         }
     }
 

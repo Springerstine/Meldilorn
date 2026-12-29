@@ -7,13 +7,16 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use meldi_core::{refuse_check_network, BatchOutput, LeanBatchRunner, ProofError, LAKE_PROGRAM};
 
 use crate::KILL_SECS_CEILING;
+
+/// Captured stdout or stderr may hold this many bytes.
+const CAPTURE_MAX: usize = 65536;
 
 /// Spawns one Lean batch command inside the math container.
 pub struct ContainerLeanBatchRunner {
@@ -35,6 +38,27 @@ impl Default for ContainerLeanBatchRunner {
     }
 }
 
+struct ChildGuard {
+    child: Child,
+    reaped: bool,
+}
+
+impl ChildGuard {
+    fn kill_and_wait(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        self.reaped = true;
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if !self.reaped {
+            self.kill_and_wait();
+        }
+    }
+}
+
 impl LeanBatchRunner for ContainerLeanBatchRunner {
     fn run_batch(
         &mut self,
@@ -49,7 +73,7 @@ impl LeanBatchRunner for ContainerLeanBatchRunner {
         if argv.is_empty() {
             return Err(ProofError::NotProved);
         }
-        let mut child = Command::new(&argv[0])
+        let child = Command::new(&argv[0])
             .args(&argv[1..])
             .current_dir(work_dir)
             .env_remove("http_proxy")
@@ -61,19 +85,22 @@ impl LeanBatchRunner for ContainerLeanBatchRunner {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|_| ProofError::NotProved)?;
+        let mut guard = ChildGuard {
+            child,
+            reaped: false,
+        };
+        let stdout = guard.child.stdout.take();
+        let stderr = guard.child.stderr.take();
+        let out_thread = thread::spawn(move || drain_capped(stdout));
+        let err_thread = thread::spawn(move || drain_capped(stderr));
 
         let start = Instant::now();
         loop {
-            match child.try_wait() {
+            match guard.child.try_wait() {
                 Ok(Some(status)) => {
-                    let mut stdout = String::new();
-                    let mut stderr = String::new();
-                    if let Some(mut out) = child.stdout.take() {
-                        let _ = out.read_to_string(&mut stdout);
-                    }
-                    if let Some(mut err) = child.stderr.take() {
-                        let _ = err.read_to_string(&mut stderr);
-                    }
+                    guard.reaped = true;
+                    let stdout = out_thread.join().unwrap_or_default();
+                    let stderr = err_thread.join().unwrap_or_default();
                     return Ok(BatchOutput {
                         exit_status: status.code().unwrap_or(1),
                         stdout,
@@ -84,8 +111,9 @@ impl LeanBatchRunner for ContainerLeanBatchRunner {
                 }
                 Ok(None) => {
                     if start.elapsed() >= self.timeout {
-                        let _ = child.kill();
-                        let _ = child.wait();
+                        guard.kill_and_wait();
+                        let _ = out_thread.join();
+                        let _ = err_thread.join();
                         return Ok(BatchOutput {
                             exit_status: 124,
                             stdout: String::new(),
@@ -96,10 +124,38 @@ impl LeanBatchRunner for ContainerLeanBatchRunner {
                     }
                     thread::sleep(Duration::from_millis(20));
                 }
-                Err(_) => return Err(ProofError::NotProved),
+                Err(_) => {
+                    guard.kill_and_wait();
+                    let _ = out_thread.join();
+                    let _ = err_thread.join();
+                    return Err(ProofError::NotProved);
+                }
             }
         }
     }
+}
+
+fn drain_capped(pipe: Option<impl Read>) -> String {
+    let Some(mut pipe) = pipe else {
+        return String::new();
+    };
+    let mut buf = Vec::new();
+    let mut chunk = [0_u8; 4096];
+    loop {
+        match pipe.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                let room = CAPTURE_MAX.saturating_sub(buf.len());
+                if room == 0 {
+                    continue;
+                }
+                let take = n.min(room);
+                buf.extend_from_slice(&chunk[..take]);
+            }
+            Err(_) => break,
+        }
+    }
+    String::from_utf8_lossy(&buf).into_owned()
 }
 
 fn argv_is_repl(argv: &[String]) -> bool {
@@ -172,10 +228,10 @@ mod tests {
             "lean".to_string(),
             CANDIDATE_FILE.to_string(),
         ];
-        // The runner accepts `lake` as the program name. A path still runs.
         let out = runner.run_batch(&argv, &dir, false).expect("run");
         assert_eq!(out.exit_status, 0);
         assert!(!out.timed_out);
+        assert!(out.stdout.contains("ok"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

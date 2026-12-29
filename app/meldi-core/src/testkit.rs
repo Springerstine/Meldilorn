@@ -366,6 +366,7 @@ fn fixed_result(
         mathlib_commit: "pinned".to_string(),
         image_digest: "sha256:00".to_string(),
         comparator_paranoid: true,
+        axiom_report: true,
     }
 }
 

@@ -228,6 +228,7 @@ pub enum ModuleGateError {
     AdapterStdio,
     Audit,
     KillLimit,
+    Cleanup,
 }
 
 /// Build `name@sha256:<64 hex>`. A tag alone is refused.
@@ -284,16 +285,14 @@ pub fn stop_checked(
     audit: &mut dyn AuditPort,
     owner_id: &str,
 ) -> Result<(), ModuleGateError> {
-    let stop = port
-        .stop_module(generation)
-        .map_err(|err| map_adapter_error(&err));
+    let stop = port.stop_module(generation);
     let (outcome, label) = if stop.is_ok() {
         (Outcome::Allow, "module-stop")
     } else {
         (Outcome::Deny, "module-cleanup")
     };
     append_audit_retry(audit, AuditRow::module_event(owner_id, outcome, label))?;
-    stop
+    stop.map_err(|_| ModuleGateError::Cleanup)
 }
 
 pub fn check_module_start(
@@ -742,7 +741,7 @@ mod tests {
         let mut port = FailStop;
         let mut audit = MemoryAudit::new();
         let err = stop_checked(&mut port, 3, &mut audit, "owner").expect_err("stop");
-        assert_eq!(err, ModuleGateError::Adapter);
+        assert_eq!(err, ModuleGateError::Cleanup);
         assert_eq!(audit.rows.len(), 1);
         assert_eq!(audit.rows[0].action(), "module-cleanup");
         assert_eq!(audit.rows[0].outcome(), Outcome::Deny);
@@ -772,7 +771,7 @@ mod tests {
             rows: Vec::new(),
         };
         let err = stop_checked(&mut port, 3, &mut audit, "owner").expect_err("stop");
-        assert_eq!(err, ModuleGateError::Adapter);
+        assert_eq!(err, ModuleGateError::Cleanup);
         assert_eq!(audit.rows.len(), 1);
         assert_eq!(audit.rows[0].action(), "module-cleanup");
     }

@@ -8,6 +8,7 @@
 //! `meldi-core` does not spawn this process. The container starts this crate.
 
 mod bench;
+mod fs_priv;
 mod pins;
 mod runner;
 mod serve;

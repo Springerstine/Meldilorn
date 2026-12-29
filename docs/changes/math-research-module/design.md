@@ -8,8 +8,8 @@ Proof state lives in a module-owned store behind `ProofStorePort`. The proof log
 
 Local and hosted models are chosen per profile. A hosted call runs the offline gate, then the TLS 1.3 plus `X25519MLKEM768` gate, and fails closed.
 
-Resource limits and loop budgets stay TBD until the measurement spike. The integrator adds the `meldi-math` crate. That crate runs `lake env lean` in the container. The store is files plus SQLite. This wave obtained no Lean pin.
+Resource limits stay TBD until the measurement spike. The loop uses one step so one 30 second model wait and the 30 second kill cap stay consistent. The integrator added the `meldi-math` crate. That crate runs `lake env lean` in the container. The store is files plus SQLite. This wave obtained no Lean pin.
 
-Wave 0 holds every `lib.rs`, `demo.rs`, `Cargo.toml`, and `Cargo.lock` for the later integrator, except the minimum `lib.rs` module declarations that make this freeze compile.
+The Wave 0 freeze held `lib.rs`, `demo.rs`, `Cargo.toml`, and `Cargo.lock`. The integrator later wired those files. `demo.rs` did not need a math start path.
 
-PR 53 carryovers DA-P53-17, DA-P53-18, DA-P53-11, DA-P53-3, DA-P53-19, and DA-P53-20 go to the first later worker. Wave 0 does not implement them.
+PR 53 carryovers DA-P53-18, DA-P53-11, DA-P53-3, DA-P53-19, and DA-P53-20 went to later workers. DA-P53-17 now returns a cleanup error kind.

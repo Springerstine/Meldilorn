@@ -354,6 +354,15 @@ impl AuditRow {
         Self::from_profile(owner_id, outcome, stored)
     }
 
+    /// One short proof-step row. ADR-0024 section 7.2. The row holds no content.
+    pub fn proof_event(owner_id: &str, outcome: Outcome, label: &'static str) -> Self {
+        let stored = match label {
+            "proof-start" | "proof-model" | "proof-check" | "proof-verdict" => label,
+            _ => REJECTED_LABEL,
+        };
+        Self::from_profile(owner_id, outcome, stored)
+    }
+
     /// One loopback listener row. The label is one of six fixed names.
     /// A different label is stored as `rejected-label`. The row holds no request bytes.
     pub fn listen_event(owner_id: &str, outcome: Outcome, label: &'static str) -> Self {

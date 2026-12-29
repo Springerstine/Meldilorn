@@ -86,11 +86,16 @@ fn start_runtime(plan: &ModuleStartPlan) -> Result<u64, String> {
     let seq = NAME_SEQ.fetch_add(1, Ordering::Relaxed);
     let name = format!("meldi-d-{}-{}", std::process::id(), seq);
     let generation = reserve_state(&name)?;
+    let mut reserved = ReserveGuard {
+        name: name.clone(),
+        generation,
+        armed: true,
+    };
     let argv_name = argv_name_for_start(&name);
     let argv = match module_run_argv(plan, &argv_name) {
         Ok(argv) => argv,
         Err(err) => {
-            clear_reserved(&name, generation);
+            reserved.clear()?;
             return Err(err);
         }
     };
@@ -103,21 +108,22 @@ fn start_runtime(plan: &ModuleStartPlan) -> Result<u64, String> {
     match output {
         Ok(output) if output.status.success() => {}
         Ok(_) => {
-            clear_reserved(&name, generation);
+            reserved.clear()?;
             return Err("docker start failed".to_string());
         }
         Err(_) => {
-            clear_reserved(&name, generation);
+            reserved.clear()?;
             return Err("docker missing".to_string());
         }
     }
+    reserved.armed = false;
     spawn_host_kill(name, generation, plan.kill_secs());
     Ok(generation)
 }
 
 fn reserve_state(name: &str) -> Result<u64, String> {
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed);
-    let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
+    let mut guard = lock_state()?;
     if guard.is_some() {
         return Err("module already running".to_string());
     }
@@ -139,21 +145,46 @@ fn argv_name_for_start(name: &str) -> String {
     name.to_string()
 }
 
-fn clear_reserved(name: &str, generation: u64) {
-    if let Ok(mut guard) = STATE.lock() {
-        if guard
-            .as_ref()
-            .is_some_and(|state| state.generation == generation && state.name == name)
-        {
-            *guard = None;
+fn lock_state() -> Result<std::sync::MutexGuard<'static, Option<RunState>>, String> {
+    Ok(STATE.lock().unwrap_or_else(|err| err.into_inner()))
+}
+
+struct ReserveGuard {
+    name: String,
+    generation: u64,
+    armed: bool,
+}
+
+impl ReserveGuard {
+    fn clear(&mut self) -> Result<(), String> {
+        self.armed = false;
+        clear_reserved(&self.name, self.generation)
+    }
+}
+
+impl Drop for ReserveGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = clear_reserved(&self.name, self.generation);
         }
     }
-    let _ = kill_and_remove(name);
+}
+
+fn clear_reserved(name: &str, generation: u64) -> Result<(), String> {
+    let mut guard = lock_state()?;
+    if guard
+        .as_ref()
+        .is_some_and(|state| state.generation == generation && state.name == name)
+    {
+        *guard = None;
+    }
+    drop(guard);
+    kill_and_remove(name)
 }
 
 fn attach_runtime() -> Result<ModuleStdioPipes, String> {
     let (name, generation) = {
-        let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
+        let mut guard = lock_state()?;
         let Some(state) = guard.as_mut() else {
             return Err("no stdio".to_string());
         };
@@ -163,7 +194,7 @@ fn attach_runtime() -> Result<ModuleStdioPipes, String> {
         (state.name.clone(), state.generation)
     };
     let (child, pipes) = crate::podman::attach_container_stdio("docker", &name, generation)?;
-    let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
+    let mut guard = lock_state()?;
     let Some(state) = guard.as_mut() else {
         drop_attach(child);
         return Err("no stdio".to_string());
@@ -178,7 +209,7 @@ fn attach_runtime() -> Result<ModuleStdioPipes, String> {
 
 pub(crate) fn stop_generation(generation: u64) -> Result<(), String> {
     let state = {
-        let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
+        let mut guard = lock_state()?;
         match guard.as_ref() {
             Some(state) if state.generation == generation => guard.take(),
             _ => None,
@@ -193,7 +224,7 @@ pub(crate) fn stop_generation(generation: u64) -> Result<(), String> {
     match kill_and_remove(&state.name) {
         Ok(()) => Ok(()),
         Err(err) => {
-            if let Ok(mut guard) = STATE.lock() {
+            if let Ok(mut guard) = lock_state() {
                 if guard.is_none() {
                     *guard = Some(state);
                 }

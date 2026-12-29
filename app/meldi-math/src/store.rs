@@ -9,6 +9,11 @@ use std::path::{Path, PathBuf};
 use meldi_core::{CheckResult, ModuleProofStore, ProofError, ProofStorePort, ProofVerdict};
 use rusqlite::{params, Connection};
 
+use crate::fs_priv::{ensure_private_dir, open_nofollow, refuse_symlink, set_file_mode};
+
+/// SQLite index may grow to this many bytes. Growth past the cap fails closed.
+const SQLITE_MAX: u64 = 8_388_608;
+
 /// Module store: files in the work folder, plus one SQLite index.
 pub struct SqliteProofStore {
     files: ModuleProofStore,
@@ -18,8 +23,10 @@ pub struct SqliteProofStore {
 impl SqliteProofStore {
     /// Open the file store and the SQLite index under `root`.
     pub fn open(root: impl AsRef<Path>) -> Result<Self, ProofError> {
+        ensure_private_dir(root.as_ref())?;
         let files = ModuleProofStore::open(root.as_ref())?;
         let db_path = files.root().join("proofs.sqlite");
+        refuse_symlink(&db_path)?;
         let store = Self { files, db_path };
         store.with_conn(|conn| {
             conn.execute_batch(
@@ -33,6 +40,7 @@ impl SqliteProofStore {
             )
             .map_err(|_| ProofError::NotProved)
         })?;
+        set_file_mode(&store.db_path)?;
         Ok(store)
     }
 
@@ -40,8 +48,22 @@ impl SqliteProofStore {
         &self,
         op: impl FnOnce(&Connection) -> Result<T, ProofError>,
     ) -> Result<T, ProofError> {
+        refuse_symlink(&self.db_path)?;
+        open_nofollow(&self.db_path)?;
+        if let Ok(meta) = std::fs::metadata(&self.db_path) {
+            if meta.len() > SQLITE_MAX {
+                return Err(ProofError::NotProved);
+            }
+        }
         let conn = Connection::open(&self.db_path).map_err(|_| ProofError::NotProved)?;
-        op(&conn)
+        let result = op(&conn)?;
+        set_file_mode(&self.db_path)?;
+        if let Ok(meta) = std::fs::metadata(&self.db_path) {
+            if meta.len() > SQLITE_MAX {
+                return Err(ProofError::NotProved);
+            }
+        }
+        Ok(result)
     }
 }
 
@@ -123,6 +145,7 @@ mod tests {
             mathlib_commit: "unobtained".to_string(),
             image_digest: "sha256:00".to_string(),
             comparator_paranoid: false,
+            axiom_report: false,
         }
     }
 

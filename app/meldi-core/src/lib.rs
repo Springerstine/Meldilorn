@@ -48,6 +48,7 @@ mod port;
 mod profile;
 mod proof;
 mod proof_check;
+mod proof_fs;
 mod proof_log;
 mod proof_loop;
 mod proof_store;
@@ -93,8 +94,9 @@ pub use hosted_profile::{
     HOSTED_MODEL_KEYS,
 };
 pub use jsonrpc::{
-    encode_json_string, parse_line, parse_untrusted_output, request_id_text, request_method,
-    request_params_text, response_result_text, JsonRpcError, JSONRPC_LINE_MAX, MODULE_TIMEOUT,
+    encode_json_string, parse_line, parse_untrusted_output, request_id_text, request_math_start,
+    request_method, request_params_text, response_id_text, response_result_text, JsonRpcError,
+    JSONRPC_LINE_MAX, MODULE_TIMEOUT,
 };
 pub use keystore::{KeyName, KeystoreError, KeystorePort, SecretBytes, HOSTED_PROVIDERS};
 pub use memory::{MemoryError, MemoryMode, MemoryPort, MemoryRow, MemoryStore};
@@ -111,7 +113,7 @@ pub use module_gate::{
     ContainerRuntime, LocalImage, ModuleApproval, ModuleGateError, ModuleStartPlan,
 };
 pub use module_host::{
-    call_stdio, check_request_frame, start_session, ModuleHostError, ModuleSession,
+    call_stdio, check_request_frame, start_session, MemoryWrite, ModuleHostError, ModuleSession,
 };
 pub use offline::{
     allow_model_call, allow_profile_run, modules_that_need_network, tool_is_local, url_is_loopback,
@@ -133,7 +135,8 @@ pub use proof::{
 };
 pub use proof_check::{
     checked_statement, comparator_paranoid_argv, fresh_batch_verdict, lean_batch_argv, BatchOutput,
-    CheckPins, LeanBatchChecker, LeanBatchRunner, CANDIDATE_FILE, CHALLENGE_FILE, LAKE_PROGRAM,
+    CheckPins, LeanBatchChecker, LeanBatchRunner, CANDIDATE_FILE, CHALLENGE_FILE, GOAL_MAX,
+    LAKE_PROGRAM, SOURCE_MAX, STATEMENT_FILE,
 };
 pub use proof_log::HashChainProofLog;
 pub use proof_loop::{

@@ -83,6 +83,35 @@ pub fn request_params_text(line: &str) -> Result<String, JsonRpcError> {
     }
 }
 
+/// Goal and published flag from one `math.start` request.
+/// A string param is the goal. An object may set `published_or_relied_on`.
+pub fn request_math_start(line: &str) -> Result<(String, bool), JsonRpcError> {
+    match parse_request(line)?.params {
+        Some(JsonValue::String(text)) if !text.is_empty() => Ok((text, false)),
+        Some(JsonValue::Object(_)) => {
+            let params = parse_request(line)?
+                .params
+                .ok_or(JsonRpcError::NotRequest)?;
+            let goal = match object_field(&params, "goal")? {
+                Some(JsonValue::String(text)) if !text.is_empty() => text.clone(),
+                _ => return Err(JsonRpcError::NotRequest),
+            };
+            let published = match object_field(&params, "published_or_relied_on")? {
+                None => false,
+                Some(JsonValue::Bool(flag)) => *flag,
+                Some(_) => return Err(JsonRpcError::NotRequest),
+            };
+            Ok((goal, published))
+        }
+        _ => Err(JsonRpcError::NotRequest),
+    }
+}
+
+/// Encoded response id.
+pub fn response_id_text(line: &str) -> Result<String, JsonRpcError> {
+    encode_id(&parse_response(line)?.id)
+}
+
 /// Encoded request id. A notification has no id.
 pub fn request_id_text(line: &str) -> Result<Option<String>, JsonRpcError> {
     match parse_request(line)?.id {

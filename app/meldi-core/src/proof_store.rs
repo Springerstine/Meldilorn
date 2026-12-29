@@ -5,14 +5,14 @@
 //! SQLite waits for the integrator: `meldi-core` has no SQLite crate, and
 //! every `Cargo.toml` is held. This store does not open a socket.
 
-use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::proof::{proof_hash_hex, CheckResult, ProofError, ProofStorePort, ProofVerdict};
+use crate::proof_fs::{self, PROOF_FILE_MAX};
 
 const HASH_HEX_LEN: usize = 96;
 const RECORD_MAGIC: &str = "MELDI-PROOF-ATTEMPT 1";
+const LEMMA_MAX: usize = 65536;
 
 /// File-backed module store. One folder holds attempts for one work tree.
 #[derive(Debug, Clone)]
@@ -24,8 +24,9 @@ impl ModuleProofStore {
     /// Open or create the store under `root`.
     pub fn open(root: impl AsRef<Path>) -> Result<Self, ProofError> {
         let root = root.as_ref().to_path_buf();
-        fs::create_dir_all(root.join("attempts")).map_err(|_| ProofError::NotProved)?;
-        fs::create_dir_all(root.join("lemmas")).map_err(|_| ProofError::NotProved)?;
+        proof_fs::ensure_private_dir(&root)?;
+        proof_fs::ensure_private_dir(&root.join("attempts"))?;
+        proof_fs::ensure_private_dir(&root.join("lemmas"))?;
         Ok(Self { root })
     }
 
@@ -37,10 +38,13 @@ impl ModuleProofStore {
     /// Save one lemma text for a goal. The file name is the lemma hash.
     pub fn save_lemma(&mut self, goal_hash: &str, lemma: &str) -> Result<(), ProofError> {
         require_hash(goal_hash)?;
+        if lemma.len() > LEMMA_MAX {
+            return Err(ProofError::NotProved);
+        }
         let lemma_hash = proof_hash_hex(lemma);
         let dir = self.root.join("lemmas").join(goal_hash);
-        fs::create_dir_all(&dir).map_err(|_| ProofError::NotProved)?;
-        write_new_or_same(&dir.join(&lemma_hash), lemma.as_bytes())
+        proof_fs::ensure_private_dir(&dir)?;
+        proof_fs::write_new_or_same(&dir.join(&lemma_hash), lemma.as_bytes())
     }
 
     /// Load lemma texts saved for one goal.
@@ -51,16 +55,13 @@ impl ModuleProofStore {
             return Ok(Vec::new());
         }
         let mut lemmas = Vec::new();
-        let entries = fs::read_dir(&dir).map_err(|_| ProofError::NotProved)?;
+        let entries = std::fs::read_dir(&dir).map_err(|_| ProofError::NotProved)?;
         for entry in entries {
             let entry = entry.map_err(|_| ProofError::NotProved)?;
             let name = entry.file_name();
             let name = name.to_str().ok_or(ProofError::NotProved)?;
             require_hash(name)?;
-            let mut text = String::new();
-            fs::File::open(entry.path())
-                .and_then(|mut file| file.read_to_string(&mut text))
-                .map_err(|_| ProofError::NotProved)?;
+            let text = proof_fs::read_capped_string(&entry.path(), LEMMA_MAX)?;
             if proof_hash_hex(&text) != name {
                 return Err(ProofError::NotProved);
             }
@@ -79,14 +80,7 @@ impl ProofStorePort for ModuleProofStore {
         }
         require_hash(&record.candidate_hash)?;
         let path = self.root.join("attempts").join(goal_hash);
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .map_err(|_| ProofError::NotProved)?;
-        file.write_all(encode_record(record).as_bytes())
-            .map_err(|_| ProofError::NotProved)?;
-        file.flush().map_err(|_| ProofError::NotProved)?;
+        proof_fs::append_capped(&path, encode_record(record).as_bytes(), PROOF_FILE_MAX)?;
         Ok(())
     }
 
@@ -96,10 +90,7 @@ impl ProofStorePort for ModuleProofStore {
         if !path.exists() {
             return Ok(Vec::new());
         }
-        let mut text = String::new();
-        fs::File::open(&path)
-            .and_then(|mut file| file.read_to_string(&mut text))
-            .map_err(|_| ProofError::NotProved)?;
+        let text = proof_fs::read_capped_string(&path, PROOF_FILE_MAX)?;
         decode_records(&text)
     }
 }
@@ -114,17 +105,6 @@ fn require_hash(hash: &str) -> Result<(), ProofError> {
     } else {
         Err(ProofError::NotProved)
     }
-}
-
-fn write_new_or_same(path: &Path, bytes: &[u8]) -> Result<(), ProofError> {
-    if path.exists() {
-        let existing = fs::read(path).map_err(|_| ProofError::NotProved)?;
-        if existing == bytes {
-            return Ok(());
-        }
-        return Err(ProofError::NotProved);
-    }
-    fs::write(path, bytes).map_err(|_| ProofError::NotProved)
 }
 
 fn encode_record(record: &CheckResult) -> String {
@@ -148,6 +128,11 @@ fn encode_record(record: &CheckResult) -> String {
         } else {
             "false"
         },
+    );
+    push_field(
+        &mut out,
+        "axiom_report",
+        if record.axiom_report { "true" } else { "false" },
     );
     push_field(&mut out, "lean_toolchain", &escape(&record.lean_toolchain));
     push_field(&mut out, "mathlib_commit", &escape(&record.mathlib_commit));
@@ -261,6 +246,10 @@ fn decode_fields(fields: &[&str]) -> Result<CheckResult, ProofError> {
         .map_err(|_| ProofError::NotProved)?;
     let has_sorry = parse_bool(field(fields, "has_sorry")?)?;
     let comparator_paranoid = parse_bool(field(fields, "comparator_paranoid")?)?;
+    let axiom_report = match field(fields, "axiom_report") {
+        Ok(text) => parse_bool(text)?,
+        Err(_) => false,
+    };
     let lean_toolchain = unescape(field(fields, "lean_toolchain")?)?;
     let mathlib_commit = unescape(field(fields, "mathlib_commit")?)?;
     let image_digest = unescape(field(fields, "image_digest")?)?;
@@ -286,6 +275,7 @@ fn decode_fields(fields: &[&str]) -> Result<CheckResult, ProofError> {
         mathlib_commit,
         image_digest,
         comparator_paranoid,
+        axiom_report,
     })
 }
 
@@ -309,6 +299,7 @@ fn parse_bool(text: &str) -> Result<bool, ProofError> {
 mod tests {
     use super::*;
     use crate::proof::ProofVerdict;
+    use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_root(label: &str) -> PathBuf {
@@ -332,6 +323,7 @@ mod tests {
             mathlib_commit: "pinned".to_string(),
             image_digest: "sha256:00".to_string(),
             comparator_paranoid: false,
+            axiom_report: false,
         }
     }
 

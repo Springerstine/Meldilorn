@@ -88,24 +88,22 @@ pub fn run_proof_loop(call: ProofLoopCall<'_>) -> ProofLoopResult {
     };
 
     let goal_hash = proof_hash_hex(goal);
-    append_log(log, "goal", &goal_hash, &proof_hash_hex(""))?;
+    append_log(log, "goal", &goal_hash)?;
 
     let mut prior_errors = String::new();
     let mut last_error = String::new();
     let mut repeat_count = 0_u32;
     let mut last_result = None;
-    let mut prev_hash = goal_hash.clone();
 
     for _ in 0..step_budget {
         if owner.owner_stopped() {
-            append_log(log, "owner-stop", &proof_hash_hex("owner-stop"), &prev_hash)?;
+            append_log(log, "owner_stop", &proof_hash_hex("owner-stop"))?;
             return Ok((ProofLoopStop::OwnerStopped, last_result));
         }
 
         let source = model.propose(goal, &prior_errors)?;
         let candidate_hash = proof_hash_hex(&source);
-        append_log(log, "model", &candidate_hash, &prev_hash)?;
-        prev_hash = candidate_hash.clone();
+        append_log(log, "model", &candidate_hash)?;
 
         if failed_attempt_seen(store, &goal_hash, &candidate_hash)? {
             prior_errors = "repeated candidate".to_string();
@@ -119,8 +117,7 @@ pub fn run_proof_loop(call: ProofLoopCall<'_>) -> ProofLoopResult {
         let result = fresh_batch_verdict(checker, &candidate)?;
         store.save_attempt(&goal_hash, &result)?;
         let result_hash = proof_hash_hex(&result.messages);
-        append_log(log, "check", &result_hash, &prev_hash)?;
-        prev_hash = result_hash;
+        append_log(log, "check", &result_hash)?;
 
         if result.verdict == ProofVerdict::Timeout {
             last_result = Some(result);
@@ -141,7 +138,7 @@ pub fn run_proof_loop(call: ProofLoopCall<'_>) -> ProofLoopResult {
             )
             .is_ok()
         {
-            append_log(log, "proved", &proof_hash_hex("proved"), &prev_hash)?;
+            append_log(log, "proved", &proof_hash_hex("proved"))?;
             return Ok((ProofLoopStop::Proved, Some(result)));
         }
 
@@ -154,7 +151,7 @@ pub fn run_proof_loop(call: ProofLoopCall<'_>) -> ProofLoopResult {
         if let Some(limit) = budget.repeat_limit {
             if repeat_count >= limit {
                 last_result = Some(result);
-                append_log(log, "repeated-error", &proof_hash_hex("repeat"), &prev_hash)?;
+                append_log(log, "repeated_error", &proof_hash_hex("repeat"))?;
                 return Ok((ProofLoopStop::RepeatedError, last_result));
             }
         }
@@ -163,7 +160,7 @@ pub fn run_proof_loop(call: ProofLoopCall<'_>) -> ProofLoopResult {
         last_result = Some(result);
     }
 
-    append_log(log, "budget", &proof_hash_hex("budget"), &prev_hash)?;
+    append_log(log, "budget", &proof_hash_hex("budget"))?;
     Ok((ProofLoopStop::BudgetSpent, last_result))
 }
 
@@ -171,11 +168,11 @@ fn append_log(
     log: &mut dyn ProofLogPort,
     kind: &str,
     content_hash: &str,
-    prev_hash: &str,
 ) -> Result<(), ProofError> {
+    let prev_hash = log.head_hash()?;
     log.append(&ProofLogEntry {
         content_hash: content_hash.to_string(),
-        prev_hash: prev_hash.to_string(),
+        prev_hash,
         kind: kind.to_string(),
     })
 }
@@ -286,6 +283,7 @@ mod tests {
             mathlib_commit: "pinned".to_string(),
             image_digest: "sha256:00".to_string(),
             comparator_paranoid: true,
+            axiom_report: true,
         }
     }
 
@@ -525,5 +523,55 @@ mod tests {
         })
         .expect("loop");
         assert_ne!(stop, ProofLoopStop::Proved);
+    }
+
+    #[test]
+    fn loop_chains_on_the_real_hash_chain_log() {
+        use crate::proof_log::HashChainProofLog;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("meldi-loop-chain-{nanos}"));
+        let source_a = "theorem t : True := by skip";
+        let source_b = "theorem t : True := by skip -- again";
+        let mut checker = ScriptedChecker {
+            results: vec![
+                failed("True", source_a, "error: unsolved"),
+                failed("True", source_b, "error: other"),
+            ],
+            calls: Cell::new(0),
+        };
+        let mut model = ScriptedModel {
+            answers: vec![source_a.to_string(), source_b.to_string()],
+        };
+        let mut store = MemoryStore { rows: Vec::new() };
+        let mut log = HashChainProofLog::open(&root).expect("log");
+        let owner = StopFlag {
+            stop: Cell::new(false),
+        };
+        let (stop, _) = run_proof_loop(ProofLoopCall {
+            goal: "True",
+            budget: ProofLoopBudget {
+                steps: Some(2),
+                repeat_limit: Some(9),
+            },
+            published_or_relied_on: false,
+            checker: &mut checker,
+            model: &mut model,
+            store: &mut store,
+            log: &mut log,
+            owner: &owner,
+        })
+        .expect("loop");
+        assert_eq!(stop, ProofLoopStop::BudgetSpent);
+        let text = std::fs::read_to_string(root.join("chain.log")).expect("chain");
+        let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+        assert!(lines.len() >= 3, "{text}");
+        let reopened = HashChainProofLog::open(&root).expect("reopen");
+        assert_eq!(reopened.head_hash(), log.head_hash());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

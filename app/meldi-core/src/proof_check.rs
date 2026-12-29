@@ -6,13 +6,13 @@
 //! Check time has no network. Resource limits stay TBD.
 //! This crate does not spawn a process. The container module supplies the runner.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::proof::{
     accept_proved, proof_hash_hex, refuse_check_network, CheckCandidate, CheckResult,
-    ProofCheckerPort, ProofError, ProofLimits, ProofVerdict, ALLOWED_AXIOMS,
+    ProofCheckerPort, ProofError, ProofLimits, ProofVerdict,
 };
+use crate::proof_fs::{self, PROOF_FILE_MAX};
 
 /// C1 batch program. ADR-0024 names `lake env lean`.
 pub const LAKE_PROGRAM: &str = "lake";
@@ -22,6 +22,15 @@ pub const CANDIDATE_FILE: &str = "Candidate.lean";
 
 /// Trusted challenge file for `comparator --paranoid`.
 pub const CHALLENGE_FILE: &str = "Challenge.lean";
+
+/// Lean file that asks Lean to elaborate the asked statement.
+pub const STATEMENT_FILE: &str = "Statement.lean";
+
+/// Goal text may hold this many bytes. Matches the JSON-RPC line cap.
+pub const GOAL_MAX: usize = 4096;
+
+/// Candidate source may hold this many bytes.
+pub const SOURCE_MAX: usize = 65536;
 
 /// One finished batch command. The runner fills this. The checker does not spawn.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,11 +158,19 @@ impl ProofCheckerPort for LeanBatchChecker {
         if pins_are_blank(&self.pins) || pins_are_blank(&self.expected_pins) {
             return Err(ProofError::PinMismatch);
         }
+        if candidate.goal.len() > GOAL_MAX || candidate.source.len() > SOURCE_MAX {
+            return Err(ProofError::NotProved);
+        }
 
-        fs::create_dir_all(&self.work_dir).map_err(|_| ProofError::NotProved)?;
+        proof_fs::ensure_private_dir(&self.work_dir)?;
         let candidate_path = self.work_dir.join(CANDIDATE_FILE);
         let written = file_for_batch(&candidate.source);
-        fs::write(&candidate_path, written.as_bytes()).map_err(|_| ProofError::NotProved)?;
+        proof_fs::replace_private(&candidate_path, written.as_bytes())?;
+        let challenge_path = self.work_dir.join(CHALLENGE_FILE);
+        proof_fs::replace_private(
+            &challenge_path,
+            challenge_source(&candidate.goal).as_bytes(),
+        )?;
 
         let lean_argv = lean_batch_argv(CANDIDATE_FILE);
         let lean_out = {
@@ -163,17 +180,53 @@ impl ProofCheckerPort for LeanBatchChecker {
         if messages_need_download(&lean_out) {
             return Err(ProofError::NetworkAtCheck);
         }
+        if lean_out.timed_out {
+            return timeout_result(candidate, &self.pins, &lean_out);
+        }
+        if lean_out.out_of_memory {
+            return Err(ProofError::OutOfMemory);
+        }
 
-        let mut comparator_paranoid = false;
         let mut messages = join_messages(&lean_out);
         let mut exit_status = lean_out.exit_status;
-        if self.published_or_relied_on && !lean_out.timed_out && !lean_out.out_of_memory {
-            let challenge_path = self.work_dir.join(CHALLENGE_FILE);
-            fs::write(
-                &challenge_path,
-                challenge_source(&candidate.goal).as_bytes(),
-            )
-            .map_err(|_| ProofError::NotProved)?;
+        let target = theorem_name(&candidate.source);
+        let report = target
+            .as_deref()
+            .and_then(|name| parse_axiom_report(&messages, name));
+        let axiom_report = report.is_some();
+        let axioms = report.unwrap_or_default();
+
+        let mut statement_ok = false;
+        if lean_out.exit_status == 0 && !messages_have_error(&messages) {
+            if let Some(name) = target.as_deref() {
+                let statement_path = self.work_dir.join(STATEMENT_FILE);
+                let statement = statement_source(&candidate.source, &candidate.goal, name);
+                proof_fs::replace_private(&statement_path, statement.as_bytes())?;
+                let stmt_argv = lean_batch_argv(STATEMENT_FILE);
+                let stmt_out = {
+                    let runner = self.runner.as_mut().ok_or(ProofError::Stub)?;
+                    runner.run_batch(&stmt_argv, &self.work_dir, false)?
+                };
+                if messages_need_download(&stmt_out) {
+                    return Err(ProofError::NetworkAtCheck);
+                }
+                if stmt_out.timed_out {
+                    return timeout_result(candidate, &self.pins, &stmt_out);
+                }
+                if stmt_out.out_of_memory {
+                    return Err(ProofError::OutOfMemory);
+                }
+                statement_ok =
+                    stmt_out.exit_status == 0 && !messages_have_error(&join_messages(&stmt_out));
+                messages = format!("{messages}\n{}", join_messages(&stmt_out));
+                if stmt_out.exit_status != 0 {
+                    exit_status = stmt_out.exit_status;
+                }
+            }
+        }
+
+        let mut comparator_paranoid = false;
+        if self.published_or_relied_on && statement_ok {
             let cmp_argv = comparator_paranoid_argv(CHALLENGE_FILE, CANDIDATE_FILE);
             let cmp_out = {
                 let runner = self.runner.as_mut().ok_or(ProofError::Stub)?;
@@ -195,18 +248,16 @@ impl ProofCheckerPort for LeanBatchChecker {
             }
         }
 
-        if lean_out.timed_out {
-            return timeout_result(candidate, &self.pins, &lean_out);
+        if messages.len() > PROOF_FILE_MAX {
+            messages.truncate(PROOF_FILE_MAX);
         }
-        if lean_out.out_of_memory {
-            return Err(ProofError::OutOfMemory);
-        }
-
-        let axioms = parse_axioms(&messages);
         let has_sorry = source_has_sorry(&candidate.source) || messages_have_sorry(&messages);
         let checked_goal = checked_statement(&candidate.source);
         let pins_match = self.pins == self.expected_pins;
-        let lean_ok = lean_out.exit_status == 0 && !messages_have_error(&messages);
+        let lean_ok = lean_out.exit_status == 0
+            && !messages_have_error(&join_messages(&lean_out))
+            && statement_ok
+            && axiom_report;
 
         let mut result = CheckResult {
             verdict: ProofVerdict::NotProved,
@@ -220,6 +271,7 @@ impl ProofCheckerPort for LeanBatchChecker {
             mathlib_commit: self.pins.mathlib_commit.clone(),
             image_digest: self.pins.image_digest.clone(),
             comparator_paranoid,
+            axiom_report,
         };
 
         if lean_ok {
@@ -258,17 +310,36 @@ fn pins_are_blank(pins: &CheckPins) -> bool {
 }
 
 fn file_for_batch(source: &str) -> String {
-    let mut text = source.to_string();
+    let mut text = strip_print_axioms(source);
     if !text.ends_with('\n') {
         text.push('\n');
     }
-    if !text.contains("#print axioms") {
-        if let Some(name) = theorem_name(source) {
-            text.push_str("#print axioms ");
-            text.push_str(&name);
-            text.push('\n');
-        }
+    if let Some(name) = theorem_name(source) {
+        text.push_str("#print axioms ");
+        text.push_str(&name);
+        text.push('\n');
     }
+    text
+}
+
+fn strip_print_axioms(source: &str) -> String {
+    source
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("#print axioms"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn statement_source(source: &str, goal: &str, name: &str) -> String {
+    let mut text = strip_print_axioms(source);
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str("example : (");
+    text.push_str(goal);
+    text.push_str(") := ");
+    text.push_str(name);
+    text.push('\n');
     text
 }
 
@@ -304,6 +375,7 @@ fn timeout_result(
         mathlib_commit: pins.mathlib_commit.clone(),
         image_digest: pins.image_digest.clone(),
         comparator_paranoid: false,
+        axiom_report: false,
     })
 }
 
@@ -355,51 +427,76 @@ pub fn theorem_name(source: &str) -> Option<String> {
     None
 }
 
-/// Statement Lean checked. Compare this text to the asked goal.
+/// Statement Lean checked. Compare the whole statement to the asked goal.
 pub fn checked_statement(source: &str) -> String {
-    for line in source.lines() {
+    let mut lines = source.lines();
+    while let Some(line) = lines.next() {
         let trimmed = line.trim();
         let rest = trimmed
             .strip_prefix("theorem ")
             .or_else(|| trimmed.strip_prefix("lemma "));
-        if let Some(rest) = rest {
-            if let Some((_, stmt)) = rest.split_once(':') {
-                let stmt = stmt.split(":=").next().unwrap_or(stmt).trim();
-                if !stmt.is_empty() {
-                    return stmt.to_string();
-                }
-            }
+        let Some(rest) = rest else {
+            continue;
+        };
+        let mut head = rest.to_string();
+        while !head.contains(':') {
+            let Some(next) = lines.next() else {
+                return String::new();
+            };
+            head.push(' ');
+            head.push_str(next.trim());
+        }
+        let Some((_, after)) = head.split_once(':') else {
+            return String::new();
+        };
+        let mut stmt = after.to_string();
+        while !stmt.contains(":=") {
+            let Some(next) = lines.next() else {
+                break;
+            };
+            stmt.push(' ');
+            stmt.push_str(next.trim());
+        }
+        let stmt = stmt.split(":=").next().unwrap_or("").trim();
+        if !stmt.is_empty() {
+            return stmt.to_string();
         }
     }
     String::new()
 }
 
-/// Parse `#print axioms` lines. Unknown text yields an empty list.
-pub fn parse_axioms(messages: &str) -> Vec<String> {
-    let mut axioms = Vec::new();
+/// Axiom report for one trusted target name. Missing or empty is `None`.
+pub fn parse_axiom_report(messages: &str, name: &str) -> Option<Vec<String>> {
+    if messages.trim().is_empty() {
+        return None;
+    }
+    let quoted = if name.is_empty() {
+        String::new()
+    } else {
+        format!("'{name}'")
+    };
     for line in messages.lines() {
         let trimmed = line.trim();
-        if trimmed.contains("does not depend on any axioms") {
+        if !quoted.is_empty() && !trimmed.contains(&quoted) {
             continue;
+        }
+        if trimmed.contains("does not depend on any axioms") {
+            return Some(Vec::new());
         }
         let Some((_, rest)) = trimmed.split_once("axioms:") else {
-            if ALLOWED_AXIOMS.contains(&trimmed)
-                || trimmed == "sorryAx"
-                || trimmed == "Lean.trustCompiler"
-            {
-                push_unique(&mut axioms, trimmed);
-            }
             continue;
         };
+        let mut axioms = Vec::new();
         let list = rest.trim().trim_start_matches('[').trim_end_matches(']');
         for part in list.split(',') {
-            let name = part.trim().trim_matches('\'').trim_matches('"');
-            if !name.is_empty() {
-                push_unique(&mut axioms, name);
+            let axiom = part.trim().trim_matches('\'').trim_matches('"');
+            if !axiom.is_empty() {
+                push_unique(&mut axioms, axiom);
             }
         }
+        return Some(axioms);
     }
-    axioms
+    None
 }
 
 fn push_unique(axioms: &mut Vec<String>, name: &str) {
@@ -412,6 +509,7 @@ fn push_unique(axioms: &mut Vec<String>, name: &str) {
 mod tests {
     use super::*;
     use crate::proof::ProofCheckerPort;
+    use std::fs;
     use std::sync::{Arc, Mutex};
 
     fn pins() -> CheckPins {
@@ -470,6 +568,13 @@ mod tests {
         }
     }
 
+    fn proved_outputs() -> Vec<BatchOutput> {
+        vec![
+            ok_output("'t' does not depend on any axioms"),
+            ok_output("statement ok"),
+        ]
+    }
+
     fn candidate() -> CheckCandidate {
         CheckCandidate {
             goal: "True".to_string(),
@@ -515,16 +620,15 @@ mod tests {
     #[test]
     fn writes_file_runs_lake_env_lean_and_reads_exit() {
         let dir = work_dir("c1");
-        let (mut checker, calls, wrote) = checker_with(
-            dir.clone(),
-            false,
-            vec![ok_output("'t' does not depend on any axioms")],
-        );
+        let (mut checker, calls, wrote) = checker_with(dir.clone(), false, proved_outputs());
         let result = checker.check(&candidate()).expect("check");
         assert!(*wrote.lock().expect("lock"));
         assert_eq!(
             calls.lock().expect("lock").as_slice(),
-            &[lean_batch_argv(CANDIDATE_FILE)]
+            &[
+                lean_batch_argv(CANDIDATE_FILE),
+                lean_batch_argv(STATEMENT_FILE)
+            ]
         );
         assert_eq!(result.exit_status, 0);
         assert_eq!(result.verdict, ProofVerdict::Proved);
@@ -541,7 +645,10 @@ mod tests {
         let (mut checker, _, _) = checker_with(
             dir.clone(),
             false,
-            vec![ok_output("'t' depends on axioms: [sorryAx]")],
+            vec![
+                ok_output("'t' depends on axioms: [sorryAx]"),
+                ok_output("statement ok"),
+            ],
         );
         let mut cand = candidate();
         cand.source = "theorem t : True := sorry".to_string();
@@ -575,14 +682,15 @@ mod tests {
             true,
             vec![
                 ok_output("'t' does not depend on any axioms"),
+                ok_output("statement ok"),
                 ok_output("comparator ok"),
             ],
         );
         let result = checker.check(&candidate()).expect("check");
         let seen = calls.lock().expect("lock").clone();
-        assert_eq!(seen.len(), 2);
+        assert_eq!(seen.len(), 3);
         assert_eq!(
-            seen[1],
+            seen[2],
             comparator_paranoid_argv(CHALLENGE_FILE, CANDIDATE_FILE)
         );
         assert!(result.comparator_paranoid);
@@ -603,7 +711,11 @@ mod tests {
         let (mut checker, _, _) = checker_with(
             dir.clone(),
             true,
-            vec![ok_output("'t' does not depend on any axioms"), fail],
+            vec![
+                ok_output("'t' does not depend on any axioms"),
+                ok_output("statement ok"),
+                fail,
+            ],
         );
         let result = checker.check(&candidate()).expect("check");
         assert!(!result.comparator_paranoid);
@@ -617,7 +729,16 @@ mod tests {
         let (mut checker, _, _) = checker_with(
             dir.clone(),
             false,
-            vec![ok_output("'t' does not depend on any axioms")],
+            vec![
+                ok_output("'t' does not depend on any axioms"),
+                BatchOutput {
+                    exit_status: 1,
+                    stdout: String::new(),
+                    stderr: "error: type mismatch".to_string(),
+                    timed_out: false,
+                    out_of_memory: false,
+                },
+            ],
         );
         let cand = CheckCandidate {
             goal: "False".to_string(),
@@ -633,7 +754,7 @@ mod tests {
         let dir = work_dir("pin");
         let calls = Arc::new(Mutex::new(Vec::new()));
         let runner = FakeRunner {
-            outputs: vec![ok_output("")],
+            outputs: proved_outputs(),
             calls,
             saw_network: Arc::new(Mutex::new(true)),
             wrote_file: Arc::new(Mutex::new(false)),
@@ -653,7 +774,10 @@ mod tests {
         let (mut checker, _, _) = checker_with(
             dir.clone(),
             false,
-            vec![ok_output("'t' depends on axioms: [Lean.trustCompiler]")],
+            vec![
+                ok_output("'t' depends on axioms: [Lean.trustCompiler]"),
+                ok_output("statement ok"),
+            ],
         );
         let result = checker.check(&candidate()).expect("check");
         assert_ne!(result.verdict, ProofVerdict::Proved);
@@ -691,21 +815,73 @@ mod tests {
 
     #[test]
     fn parse_axioms_reads_print_axioms_line() {
-        let axioms = parse_axioms("'t' depends on axioms: [propext, Classical.choice, Quot.sound]");
+        let axioms = parse_axiom_report(
+            "'t' depends on axioms: [propext, Classical.choice, Quot.sound]",
+            "t",
+        )
+        .expect("report");
         assert_eq!(axioms, ["propext", "Classical.choice", "Quot.sound"]);
+        assert_eq!(
+            parse_axiom_report("'t' does not depend on any axioms", "t"),
+            Some(Vec::new())
+        );
+        assert_eq!(parse_axiom_report("", "t"), None);
+        assert_eq!(
+            parse_axiom_report("'other' does not depend on any axioms", "t"),
+            None
+        );
+    }
+
+    #[test]
+    fn missing_axiom_report_is_not_proved() {
+        let dir = work_dir("noreport");
+        let (mut checker, _, _) = checker_with(
+            dir.clone(),
+            false,
+            vec![ok_output(""), ok_output("statement ok")],
+        );
+        let result = checker.check(&candidate()).expect("check");
+        assert_ne!(result.verdict, ProofVerdict::Proved);
+        assert!(!result.axiom_report);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn candidate_print_axioms_does_not_skip_our_print() {
+        let dir = work_dir("reprint");
+        let (mut checker, _, _) = checker_with(dir.clone(), false, proved_outputs());
+        let mut cand = candidate();
+        cand.source = "theorem t : True := trivial\n#print axioms other".to_string();
+        let result = checker.check(&cand).expect("check");
+        let written = fs::read_to_string(dir.join(CANDIDATE_FILE)).expect("read");
+        assert!(written.contains("#print axioms t"));
+        assert!(!written.contains("#print axioms other"));
+        assert_eq!(result.verdict, ProofVerdict::Proved);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn whole_statement_across_lines_is_compared() {
+        let source = "theorem t :\n  True :=\n  trivial";
+        assert_eq!(checked_statement(source), "True");
+        let dir = work_dir("multi");
+        let (mut checker, _, _) = checker_with(dir.clone(), false, proved_outputs());
+        let cand = CheckCandidate {
+            goal: "True".to_string(),
+            source: source.to_string(),
+        };
+        let result = checker.check(&cand).expect("check");
+        assert_eq!(result.verdict, ProofVerdict::Proved);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn fresh_batch_verdict_calls_check() {
         let dir = work_dir("fresh");
-        let (mut checker, calls, _) = checker_with(
-            dir.clone(),
-            false,
-            vec![ok_output("'t' does not depend on any axioms")],
-        );
+        let (mut checker, calls, _) = checker_with(dir.clone(), false, proved_outputs());
         let result = fresh_batch_verdict(&mut checker, &candidate()).expect("check");
         assert_eq!(result.verdict, ProofVerdict::Proved);
-        assert_eq!(calls.lock().expect("lock").len(), 1);
+        assert_eq!(calls.lock().expect("lock").len(), 2);
         let _ = fs::remove_dir_all(&dir);
     }
 }
