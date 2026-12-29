@@ -44,7 +44,7 @@ const ANTHROPIC_MAX_TOKENS: u32 = 1024;
 
 /// Linux PEM roots. This client reads only these three files.
 /// Windows and macOS load the OS trust store through `native_roots`.
-/// If the store is missing, TLS fails closed.
+/// If no roots load, TLS fails closed.
 const CA_BUNDLES: &[&str] = &[
     "/etc/ssl/certs/ca-certificates.crt",
     "/etc/pki/tls/certs/ca-bundle.crt",
@@ -386,7 +386,7 @@ fn json_string(text: &str) -> String {
 
 /// Load hosted TLS roots.
 /// Linux reads the three PEM bundle paths only.
-/// Windows and macOS call the native-root stub. Wave 0 fails closed there.
+/// Windows and macOS load the OS trust store through `native_roots`.
 /// A host with no roots cannot open a hosted TLS session.
 fn load_system_roots() -> Result<RootCertStore, HostedClientError> {
     #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -1300,6 +1300,14 @@ mod tests {
         };
         let shown = format!("{reply:?}");
         assert!(!shown.contains("hidden-answer-xyz"));
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[test]
+    fn linux_system_roots_use_the_pem_bundles() {
+        let roots = super::load_system_roots().expect("linux pem roots");
+        assert!(!roots.is_empty());
+        super::LiveHostedTransport::new().expect("linux pem transport");
     }
 
     #[test]
