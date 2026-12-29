@@ -14,7 +14,8 @@
 //! A private staging copy reads a checked fd. It emits no mount.
 //! The local model port does not open a socket. The model adapter does.
 //! Podman and Docker adapters start a local digest-pinned image after the
-//! core permission check. JSON-RPC 2.0 uses one object per line.
+//! core permission check. JSON-RPC 2.0 uses one object per line on the
+//! started container stdin and stdout.
 //! This crate does not sign.
 //! The contract suite is the `testkit` feature. It is off by default.
 

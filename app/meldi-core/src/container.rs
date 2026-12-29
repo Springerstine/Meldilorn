@@ -9,7 +9,7 @@
 
 use crate::hold::{HoldError, PathHoldPlan};
 use crate::module_gate::{ContainerRuntime, ModuleStartPlan};
-use crate::port::{NopPort, SandboxPort};
+use crate::port::{ModuleStdioPipes, NopPort, SandboxPort};
 
 pub(crate) struct ContainerAdapter;
 
@@ -24,6 +24,16 @@ impl SandboxPort for ContainerAdapter {
             ContainerRuntime::Podman => crate::podman::PodmanAdapter.start_module(plan),
             ContainerRuntime::Docker => crate::docker::DockerAdapter.start_module(plan),
         }
+    }
+
+    fn attach_stdio(&mut self) -> Result<ModuleStdioPipes, String> {
+        if crate::podman::has_running() {
+            return crate::podman::PodmanAdapter.attach_stdio();
+        }
+        if crate::docker::has_running() {
+            return crate::docker::DockerAdapter.attach_stdio();
+        }
+        Err("no stdio".to_string())
     }
 
     fn stop_module(&mut self) -> Result<(), String> {
@@ -93,6 +103,7 @@ pub(crate) fn module_run_argv(
     let mut argv = vec![
         "run".to_string(),
         "-d".to_string(),
+        "-i".to_string(),
         "--rm".to_string(),
         "--name".to_string(),
         container_name.to_string(),
@@ -199,6 +210,8 @@ mod tests {
     #[test]
     fn argv_pins_digest_and_never_pulls() {
         let argv = module_run_argv(&plan(false, "/tmp/scratch"), "meldi-mod-1").expect("argv");
+        assert!(argv.iter().any(|arg| arg == "-d"));
+        assert!(argv.iter().any(|arg| arg == "-i"));
         assert!(argv.iter().any(|arg| arg == "--pull=never"));
         assert!(argv
             .iter()

@@ -6,8 +6,9 @@
 //! The core checks the permission list before it calls this adapter.
 
 use std::fs;
+use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::thread;
@@ -15,13 +16,14 @@ use std::time::Duration;
 
 use crate::hold::PathHoldPlan;
 use crate::module_gate::{ContainerRuntime, ModuleStartPlan};
-use crate::port::SandboxPort;
+use crate::port::{ModuleStdioPipes, SandboxPort};
 
 pub(crate) struct PodmanAdapter;
 
 struct RunState {
     name: String,
     generation: u64,
+    attach: Option<Child>,
 }
 
 static STATE: Mutex<Option<RunState>> = Mutex::new(None);
@@ -39,9 +41,21 @@ impl SandboxPort for PodmanAdapter {
         start_runtime("podman", ContainerRuntime::Podman, plan)
     }
 
+    fn attach_stdio(&mut self) -> Result<ModuleStdioPipes, String> {
+        attach_runtime("podman")
+    }
+
     fn stop_module(&mut self) -> Result<(), String> {
         stop_runtime("podman")
     }
+}
+
+pub(crate) fn has_running() -> bool {
+    STATE
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|_| ()))
+        .is_some()
 }
 
 /// Local image reference. The digest pin is required.
@@ -85,10 +99,36 @@ pub(crate) fn start_runtime(
         *guard = Some(RunState {
             name: name.clone(),
             generation,
+            attach: None,
         });
     }
     spawn_host_kill(runtime.to_string(), name, generation);
     Ok(())
+}
+
+pub(crate) fn attach_runtime(runtime: &str) -> Result<ModuleStdioPipes, String> {
+    let name = {
+        let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
+        let Some(state) = guard.as_mut() else {
+            return Err("no stdio".to_string());
+        };
+        if state.attach.is_some() {
+            return Err("missing pipe".to_string());
+        }
+        state.name.clone()
+    };
+    let (child, pipes) = attach_container_stdio(runtime, &name)?;
+    let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
+    let Some(state) = guard.as_mut() else {
+        drop_attach(child);
+        return Err("no stdio".to_string());
+    };
+    if state.name != name {
+        drop_attach(child);
+        return Err("no stdio".to_string());
+    }
+    state.attach = Some(child);
+    Ok(pipes)
 }
 
 pub(crate) fn stop_runtime(runtime: &str) -> Result<(), String> {
@@ -96,11 +136,57 @@ pub(crate) fn stop_runtime(runtime: &str) -> Result<(), String> {
         let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
         guard.take()
     };
-    let Some(state) = state else {
+    let Some(mut state) = state else {
         return Ok(());
     };
+    if let Some(child) = state.attach.take() {
+        drop_attach(child);
+    }
     kill_and_remove(runtime, &state.name);
     Ok(())
+}
+
+fn drop_attach(mut child: Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Attach to a started container. Stdin and stdout stay open for JSON-RPC.
+/// A missing pipe fails closed. Stderr drains so the attach process does not stall.
+pub(crate) fn attach_container_stdio(
+    runtime: &str,
+    name: &str,
+) -> Result<(Child, ModuleStdioPipes), String> {
+    if !crate::container::container_name_ok(name) {
+        return Err("bad container name".to_string());
+    }
+    let mut child = Command::new(runtime)
+        .args(["attach", "--sig-proxy=false", name])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| format!("{runtime} attach failed"))?;
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "missing pipe".to_string())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "missing pipe".to_string())?;
+    if let Some(mut stderr) = child.stderr.take() {
+        thread::spawn(move || {
+            let mut buf = [0u8; 1024];
+            loop {
+                match stderr.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+            }
+        });
+    }
+    Ok((child, (Box::new(stdout), Box::new(stdin))))
 }
 
 fn spawn_host_kill(runtime: String, name: String, generation: u64) {
@@ -120,6 +206,18 @@ fn spawn_host_kill(runtime: String, name: String, generation: u64) {
             })
             .is_some();
         if still {
+            let attach = STATE.lock().ok().and_then(|mut guard| {
+                guard.as_mut().and_then(|state| {
+                    if state.generation == generation {
+                        state.attach.take()
+                    } else {
+                        None
+                    }
+                })
+            });
+            if let Some(child) = attach {
+                drop_attach(child);
+            }
             kill_and_remove(&runtime, &name);
             if let Ok(mut guard) = STATE.lock() {
                 if guard
@@ -343,6 +441,109 @@ fn inspect_local_digest(runtime: &str, image_name: &str) -> String {
 }
 
 #[cfg(test)]
+pub(crate) struct EchoFixture {
+    pub runtime: String,
+    pub image_name: String,
+    pub digest: String,
+    pub scratch: std::path::PathBuf,
+    pub work: std::path::PathBuf,
+}
+
+#[cfg(test)]
+pub(crate) fn prepare_echo_fixture(runtime: &str) -> EchoFixture {
+    prepare_echo_fixture_with_reply(
+        runtime,
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"ping\"}",
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn prepare_echo_fixture_with_reply(runtime: &str, reply: &str) -> EchoFixture {
+    let seq = NAME_SEQ.fetch_add(1, Ordering::Relaxed);
+    let work = std::env::temp_dir().join(format!(
+        "meldi-echo-{}-{}-{}",
+        runtime,
+        std::process::id(),
+        seq
+    ));
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir_all(work.join("rootfs/bin")).expect("rootfs");
+    let scratch = work.join("scratch");
+    fs::create_dir_all(&scratch).expect("scratch");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(&scratch).expect("meta").permissions();
+        perms.set_mode(0o777);
+        fs::set_permissions(&scratch, perms).expect("chmod");
+    }
+    let busybox = Path::new("/bin/busybox");
+    let busybox = if busybox.exists() {
+        busybox.to_path_buf()
+    } else {
+        std::path::PathBuf::from("/usr/bin/busybox")
+    };
+    fs::copy(&busybox, work.join("rootfs/bin/busybox")).expect("busybox");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("busybox", work.join("rootfs/bin/sh")).expect("sh");
+    }
+    let echo = format!(
+        "#!/bin/sh\n\
+         IFS= read -r _line || exit 1\n\
+         printf '%s\\n' '{reply}'\n"
+    );
+    fs::write(work.join("rootfs/echo.sh"), echo).expect("echo");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(work.join("rootfs/echo.sh"))
+            .expect("echo meta")
+            .permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(work.join("rootfs/echo.sh"), perms).expect("echo chmod");
+        let mut bin = fs::metadata(work.join("rootfs/bin/busybox"))
+            .expect("bb meta")
+            .permissions();
+        bin.set_mode(0o755);
+        fs::set_permissions(work.join("rootfs/bin/busybox"), bin).expect("bb chmod");
+    }
+    let tar_path = work.join("rootfs.tar");
+    let tar = Command::new("tar")
+        .args(["-C", work.join("rootfs").to_str().expect("utf8"), "-cf"])
+        .arg(&tar_path)
+        .arg(".")
+        .status()
+        .expect("tar");
+    assert!(tar.success(), "tar failed");
+    let image_name = format!("meldiecho{}{}", std::process::id(), seq);
+    let import = Command::new(runtime)
+        .args([
+            "import",
+            "--change",
+            "CMD [\"/bin/sh\",\"/echo.sh\"]",
+            tar_path.to_str().expect("tar utf8"),
+            &image_name,
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .expect("import");
+    assert!(
+        import.status.success(),
+        "import failed: {}",
+        String::from_utf8_lossy(&import.stderr)
+    );
+    let digest = inspect_local_digest(runtime, &image_name);
+    EchoFixture {
+        runtime: runtime.to_string(),
+        image_name,
+        digest,
+        scratch,
+        work,
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn wait_for_escape_out(scratch: &Path) -> String {
     let path = scratch.join("escape.out");
     let start = std::time::Instant::now();
@@ -365,6 +566,7 @@ mod tests {
     use crate::hold::plan_granted_path;
     use crate::hold::SandboxTier;
     use crate::module_gate::{start_checked, LocalImage, ModuleStartPlan};
+    use crate::module_host::{call_stdio, ModuleHostError};
 
     fn manifest() -> PermissionManifest {
         PermissionManifest {
@@ -470,5 +672,113 @@ mod tests {
             .status();
         let _ = fixture.marker;
         let _ = fixture.runtime;
+    }
+
+    fn echo_manifest() -> PermissionManifest {
+        PermissionManifest {
+            files: Vec::new(),
+            network: false,
+            shell: false,
+            secrets: Vec::new(),
+            sandbox_backends: vec!["podman".to_string(), "docker".to_string()],
+        }
+    }
+
+    fn run_echo_through_runtime(runtime: &str, adapter: &mut dyn crate::port::SandboxPort) {
+        let fixture = prepare_echo_fixture(runtime);
+        let image = LocalImage::parse(&fixture.image_name, &fixture.digest).expect("image");
+        let plan_runtime = if runtime == "docker" {
+            ContainerRuntime::Docker
+        } else {
+            ContainerRuntime::Podman
+        };
+        let plan = ModuleStartPlan::new(
+            plan_runtime,
+            image,
+            false,
+            fixture.scratch.to_str().expect("scratch utf8"),
+        )
+        .expect("plan");
+        let reply = call_stdio(
+            Approval::Allow,
+            &echo_manifest(),
+            false,
+            &plan,
+            adapter,
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\",\"params\":\"ping\"}\n",
+        )
+        .expect("echo");
+        let _ = adapter.stop_module();
+        assert!(reply.contains("ping"), "{reply}");
+        let _ = fs::remove_dir_all(&fixture.work);
+        let _ = Command::new(runtime)
+            .args(["rmi", "-f", &fixture.image_name])
+            .status();
+        let _ = fixture.runtime;
+    }
+
+    #[test]
+    fn echo_stdio_attaches_to_a_started_container() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let podman = runtime_ready("podman");
+        let docker = runtime_ready("docker");
+        if !podman && !docker {
+            panic!("neither runtime present; echo attach test did not run and is not a pass");
+        }
+        if podman {
+            let mut adapter = PodmanAdapter;
+            run_echo_through_runtime("podman", &mut adapter);
+        }
+        if docker {
+            let _docker_guard = crate::docker::test_lock();
+            let mut adapter = crate::docker::DockerAdapter;
+            run_echo_through_runtime("docker", &mut adapter);
+        }
+    }
+
+    #[test]
+    fn podman_echo_stdio_attaches_when_podman_is_present() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        if !runtime_ready("podman") {
+            panic!("podman absent; echo attach test did not run and is not a pass");
+        }
+        let mut adapter = PodmanAdapter;
+        run_echo_through_runtime("podman", &mut adapter);
+    }
+
+    #[test]
+    fn a_bad_container_frame_fails_closed() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        if !runtime_ready("podman") {
+            panic!("podman absent; bad-frame attach test did not run and is not a pass");
+        }
+        let fixture = prepare_echo_fixture_with_reply("podman", "not-json");
+        let image = LocalImage::parse(&fixture.image_name, &fixture.digest).expect("image");
+        let plan = ModuleStartPlan::new(
+            ContainerRuntime::Podman,
+            image,
+            false,
+            fixture.scratch.to_str().expect("scratch utf8"),
+        )
+        .expect("plan");
+        let mut adapter = PodmanAdapter;
+        let err = call_stdio(
+            Approval::Allow,
+            &echo_manifest(),
+            false,
+            &plan,
+            &mut adapter,
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\",\"params\":\"ping\"}\n",
+        )
+        .expect_err("frame");
+        assert_eq!(
+            err,
+            ModuleHostError::Frame(crate::jsonrpc::JsonRpcError::NotObject)
+        );
+        let _ = adapter.stop_module();
+        let _ = fs::remove_dir_all(&fixture.work);
+        let _ = Command::new("podman")
+            .args(["rmi", "-f", &fixture.image_name])
+            .status();
     }
 }

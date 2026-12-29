@@ -3,7 +3,9 @@
 //! JSON-RPC 2.0 module host for modules that are not MCP tools.
 //! ADR-0016 picks this protocol. The host treats module output as untrusted data.
 //! MCP stays a separate path. This wave does not add `rmcp`.
-//! This module does not spawn a process. The caller supplies stdio.
+//! After the core permission check and a successful adapter start, the host
+//! attaches to the container stdin and stdout. One JSON-RPC object occupies
+//! one line. A missing pipe, a timeout, or a bad frame fails closed.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::mpsc;
@@ -38,14 +40,12 @@ pub(crate) trait ModuleStdio {
 }
 
 /// Stdio over a reader and a writer. A read waits up to the timeout.
-/// The later integrator attaches container pipes to this type.
-#[allow(dead_code)]
+/// Container adapters hand this type the started module pipes.
 pub(crate) struct IoStdio<R, W> {
     reader: Option<BufReader<R>>,
     writer: W,
 }
 
-#[allow(dead_code)]
 impl<R: Read, W: Write> IoStdio<R, W> {
     pub(crate) fn new(reader: R, writer: W) -> Self {
         Self {
@@ -87,9 +87,9 @@ pub fn check_request_frame(request_line: &str) -> Result<(), ModuleHostError> {
 }
 
 /// Host one non-MCP module. The core checks the frame and the permission
-/// list, then calls the adapter. Wave 3 adapters still fail closed on start,
-/// so this path does not yet attach container stdio.
-#[allow(dead_code)]
+/// list, then starts the adapter. After a successful start, the host attaches
+/// to the container stdin and stdout and exchanges one NDJSON line.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn call_stdio(
     approval: Approval,
     manifest: &PermissionManifest,
@@ -101,11 +101,22 @@ pub(crate) fn call_stdio(
     let request = parse_request(request_line).map_err(ModuleHostError::Frame)?;
     check_method_permission(manifest, &request.method).map_err(ModuleHostError::Gate)?;
     start_checked(approval, manifest, offline_only, plan, port).map_err(ModuleHostError::Gate)?;
-    Err(ModuleHostError::NoStdio)
+    let (stdout, stdin) = match port.attach_stdio() {
+        Ok(pipes) => pipes,
+        Err(_) => {
+            let _ = port.stop_module();
+            return Err(ModuleHostError::NoStdio);
+        }
+    };
+    let mut io = IoStdio::new(stdout, stdin);
+    let result = call_with_stdio(approval, manifest, request_line, &mut io, MODULE_TIMEOUT);
+    if result.is_err() {
+        let _ = port.stop_module();
+    }
+    result
 }
 
 /// Host one request on a caller-supplied reader and writer.
-/// The container adapter does not yet hand this host a pipe.
 #[allow(dead_code)]
 pub(crate) fn call_stdio_pair<R, W>(
     approval: Approval,
@@ -149,7 +160,6 @@ pub(crate) fn call_with_stdio(
     Ok(reply)
 }
 
-#[allow(dead_code)]
 fn read_line_timeout<R: BufRead + Send + 'static>(
     mut reader: R,
     timeout: Duration,
@@ -167,7 +177,6 @@ fn read_line_timeout<R: BufRead + Send + 'static>(
     }
 }
 
-#[allow(dead_code)]
 fn read_capped_line<R: BufRead>(
     reader: &mut R,
     buf: &mut Vec<u8>,
@@ -203,7 +212,7 @@ mod tests {
     use super::*;
     use crate::jsonrpc::JsonRpcError;
     use crate::module_gate::{ContainerRuntime, LocalImage, ModuleStartPlan};
-    use crate::port::SpyPort;
+    use crate::port::{SandboxPort, SpyPort};
     use std::io::Cursor;
 
     fn manifest() -> PermissionManifest {
@@ -282,6 +291,51 @@ mod tests {
         .expect_err("stub");
         assert_eq!(err, ModuleHostError::Gate(ModuleGateError::Adapter));
         assert_eq!(spy.start_calls, 1);
+    }
+
+    struct StartedNoPipe {
+        start_calls: u32,
+        stop_calls: u32,
+    }
+
+    impl SandboxPort for StartedNoPipe {
+        fn apply_granted_path(&mut self, _plan: &crate::hold::PathHoldPlan) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn start_module(&mut self, _plan: &ModuleStartPlan) -> Result<(), String> {
+            self.start_calls += 1;
+            Ok(())
+        }
+
+        fn attach_stdio(&mut self) -> Result<crate::port::ModuleStdioPipes, String> {
+            Err("no stdio".to_string())
+        }
+
+        fn stop_module(&mut self) -> Result<(), String> {
+            self.stop_calls += 1;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_missing_pipe_fails_closed() {
+        let mut port = StartedNoPipe {
+            start_calls: 0,
+            stop_calls: 0,
+        };
+        let err = call_stdio(
+            Approval::Allow,
+            &manifest(),
+            false,
+            &plan(),
+            &mut port,
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}\n",
+        )
+        .expect_err("pipe");
+        assert_eq!(err, ModuleHostError::NoStdio);
+        assert_eq!(port.start_calls, 1);
+        assert_eq!(port.stop_calls, 1);
     }
 
     #[test]

@@ -780,6 +780,10 @@ fn adapter_error_follows_the_check() {
             Err("adapter refused".to_string())
         }
 
+        fn attach_stdio(&mut self) -> Result<crate::port::ModuleStdioPipes, String> {
+            Err("no stdio".to_string())
+        }
+
         fn stop_module(&mut self) -> Result<(), String> {
             Err("adapter refused".to_string())
         }

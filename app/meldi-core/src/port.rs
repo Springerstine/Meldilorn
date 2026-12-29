@@ -5,16 +5,24 @@
 //! The trait is crate-private so a caller cannot apply a plan on its own.
 //! The adapter must not replace the core permission check.
 
+use std::io::{Read, Write};
+
 #[cfg(test)]
 use crate::hold::PathHold;
 use crate::hold::PathHoldPlan;
 use crate::module_gate::ModuleStartPlan;
+
+/// Stdin and stdout of one started module. A missing pipe fails closed.
+pub(crate) type ModuleStdioPipes = (Box<dyn Read + Send>, Box<dyn Write + Send>);
 
 pub(crate) trait SandboxPort {
     fn apply_granted_path(&mut self, plan: &PathHoldPlan) -> Result<(), String>;
 
     /// Start one module after the core check. Wave 0 stubs fail closed.
     fn start_module(&mut self, plan: &ModuleStartPlan) -> Result<(), String>;
+
+    /// Attach stdin and stdout of the started module. A missing pipe fails closed.
+    fn attach_stdio(&mut self) -> Result<ModuleStdioPipes, String>;
 
     /// Stop one module that this adapter started. Wave 0 stubs fail closed.
     fn stop_module(&mut self) -> Result<(), String>;
@@ -29,6 +37,10 @@ impl SandboxPort for NopPort {
 
     fn start_module(&mut self, _plan: &ModuleStartPlan) -> Result<(), String> {
         Err("stub".to_string())
+    }
+
+    fn attach_stdio(&mut self) -> Result<ModuleStdioPipes, String> {
+        Err("no stdio".to_string())
     }
 
     fn stop_module(&mut self) -> Result<(), String> {
@@ -58,6 +70,10 @@ impl SandboxPort for SpyPort {
     fn start_module(&mut self, _plan: &ModuleStartPlan) -> Result<(), String> {
         self.start_calls += 1;
         Err("stub".to_string())
+    }
+
+    fn attach_stdio(&mut self) -> Result<ModuleStdioPipes, String> {
+        Err("no stdio".to_string())
     }
 
     fn stop_module(&mut self) -> Result<(), String> {

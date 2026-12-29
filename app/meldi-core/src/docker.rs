@@ -7,7 +7,7 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::thread;
@@ -15,13 +15,14 @@ use std::time::Duration;
 
 use crate::hold::PathHoldPlan;
 use crate::module_gate::{ContainerRuntime, ModuleStartPlan};
-use crate::port::SandboxPort;
+use crate::port::{ModuleStdioPipes, SandboxPort};
 
 pub(crate) struct DockerAdapter;
 
 struct RunState {
     name: String,
     generation: u64,
+    attach: Option<Child>,
 }
 
 static STATE: Mutex<Option<RunState>> = Mutex::new(None);
@@ -29,6 +30,11 @@ static GENERATION: AtomicU64 = AtomicU64::new(1);
 static NAME_SEQ: AtomicU64 = AtomicU64::new(1);
 #[cfg(test)]
 static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+    TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner())
+}
 
 impl SandboxPort for DockerAdapter {
     fn apply_granted_path(&mut self, _plan: &PathHoldPlan) -> Result<(), String> {
@@ -39,9 +45,21 @@ impl SandboxPort for DockerAdapter {
         start_runtime(plan)
     }
 
+    fn attach_stdio(&mut self) -> Result<ModuleStdioPipes, String> {
+        attach_runtime()
+    }
+
     fn stop_module(&mut self) -> Result<(), String> {
         stop_runtime()
     }
+}
+
+pub(crate) fn has_running() -> bool {
+    STATE
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|_| ()))
+        .is_some()
 }
 
 /// Local image reference. The digest pin is required.
@@ -81,10 +99,36 @@ fn start_runtime(plan: &ModuleStartPlan) -> Result<(), String> {
         *guard = Some(RunState {
             name: name.clone(),
             generation,
+            attach: None,
         });
     }
     spawn_host_kill(name, generation);
     Ok(())
+}
+
+fn attach_runtime() -> Result<ModuleStdioPipes, String> {
+    let name = {
+        let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
+        let Some(state) = guard.as_mut() else {
+            return Err("no stdio".to_string());
+        };
+        if state.attach.is_some() {
+            return Err("missing pipe".to_string());
+        }
+        state.name.clone()
+    };
+    let (child, pipes) = crate::podman::attach_container_stdio("docker", &name)?;
+    let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
+    let Some(state) = guard.as_mut() else {
+        drop_attach(child);
+        return Err("no stdio".to_string());
+    };
+    if state.name != name {
+        drop_attach(child);
+        return Err("no stdio".to_string());
+    }
+    state.attach = Some(child);
+    Ok(pipes)
 }
 
 fn stop_runtime() -> Result<(), String> {
@@ -92,11 +136,19 @@ fn stop_runtime() -> Result<(), String> {
         let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
         guard.take()
     };
-    let Some(state) = state else {
+    let Some(mut state) = state else {
         return Ok(());
     };
+    if let Some(child) = state.attach.take() {
+        drop_attach(child);
+    }
     kill_and_remove(&state.name);
     Ok(())
+}
+
+fn drop_attach(mut child: Child) {
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn spawn_host_kill(name: String, generation: u64) {
@@ -116,6 +168,18 @@ fn spawn_host_kill(name: String, generation: u64) {
             })
             .is_some();
         if still {
+            let attach = STATE.lock().ok().and_then(|mut guard| {
+                guard.as_mut().and_then(|state| {
+                    if state.generation == generation {
+                        state.attach.take()
+                    } else {
+                        None
+                    }
+                })
+            });
+            if let Some(child) = attach {
+                drop_attach(child);
+            }
             kill_and_remove(&name);
             if let Ok(mut guard) = STATE.lock() {
                 if guard
@@ -196,7 +260,10 @@ mod tests {
     use crate::hold::plan_granted_path;
     use crate::hold::SandboxTier;
     use crate::module_gate::{start_checked, LocalImage, ModuleStartPlan};
-    use crate::podman::{prepare_escape_fixture, runtime_ready, wait_for_escape_out};
+    use crate::module_host::call_stdio;
+    use crate::podman::{
+        prepare_echo_fixture, prepare_escape_fixture, runtime_ready, wait_for_escape_out,
+    };
     use std::fs;
     use std::process::Command;
 
@@ -298,6 +365,39 @@ mod tests {
         assert!(!report.contains("meldi-escape-secret"), "{report}");
         let leaked = fs::read_to_string(fixture.scratch.join("marker.body")).unwrap_or_default();
         assert!(!leaked.contains("meldi-escape-secret"), "{leaked}");
+        let _ = fs::remove_dir_all(&fixture.work);
+        let _ = Command::new("docker")
+            .args(["rmi", "-f", &fixture.image_name])
+            .status();
+    }
+
+    #[test]
+    fn docker_echo_stdio_attaches_when_docker_is_present() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        if !runtime_ready("docker") {
+            panic!("docker absent; echo attach test did not run and is not a pass");
+        }
+        let fixture = prepare_echo_fixture("docker");
+        let image = LocalImage::parse(&fixture.image_name, &fixture.digest).expect("image");
+        let plan = ModuleStartPlan::new(
+            ContainerRuntime::Docker,
+            image,
+            false,
+            fixture.scratch.to_str().expect("scratch utf8"),
+        )
+        .expect("plan");
+        let mut adapter = DockerAdapter;
+        let reply = call_stdio(
+            Approval::Allow,
+            &manifest(),
+            false,
+            &plan,
+            &mut adapter,
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\",\"params\":\"ping\"}\n",
+        )
+        .expect("echo");
+        let _ = adapter.stop_module();
+        assert!(reply.contains("ping"), "{reply}");
         let _ = fs::remove_dir_all(&fixture.work);
         let _ = Command::new("docker")
             .args(["rmi", "-f", &fixture.image_name])
