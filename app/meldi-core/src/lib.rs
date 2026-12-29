@@ -44,6 +44,11 @@ mod owner_fs;
 mod persona;
 mod port;
 mod profile;
+mod proof;
+mod proof_check;
+mod proof_log;
+mod proof_loop;
+mod proof_store;
 mod safety;
 mod share;
 mod stage;
@@ -117,6 +122,16 @@ pub use profile::{
     CountField, ImportedProfile, ModulePin, PlainDiff, Profile, ProfileListRow, ProfileStore,
     SaveChoice, StarterTemplate, StoreError, Version, PAYLOAD_CAP,
 };
+pub use proof::{
+    accept_proved, proof_hash_hex, ready_math_hosted_call, refuse_check_network, CheckCandidate,
+    CheckResult, ProofCheckerPort, ProofError, ProofLimits, ProofLogEntry, ProofLogPort,
+    ProofStorePort, ProofVerdict, StubProofChecker, StubProofLog, StubProofStore, ALLOWED_AXIOMS,
+    MATH_MODEL_METHOD, MATH_START_METHOD, PROOF_HASH,
+};
+pub use proof_check::LeanBatchChecker;
+pub use proof_log::HashChainProofLog;
+pub use proof_loop::{run_proof_loop_stub, ProofLoopStop};
+pub use proof_store::ModuleProofStore;
 pub use safety::{
     AuditError, AuditPort, AuditRow, Decision, LoopDepthAudit, ModelRunNote, Outcome, PolicyPort,
     Rule, SafetyError, SafetyProfile, SecretName,

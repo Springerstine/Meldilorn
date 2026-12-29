@@ -6,7 +6,7 @@
 
 mod bundle;
 mod codec;
-mod sha384;
+pub(crate) mod sha384;
 mod store;
 mod templates;
 
