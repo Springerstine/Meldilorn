@@ -83,6 +83,8 @@ pub fn module_run_argv(
     } else {
         argv.push("--network=none".to_string());
     }
+    argv.push("-e".to_string());
+    argv.push(format!("MELDI_MATH_IMAGE_DIGEST={}", plan.image().digest()));
     argv.push("--".to_string());
     argv.push(image);
     Ok(argv)
@@ -134,6 +136,10 @@ mod tests {
         assert!(!argv.iter().any(|arg| arg == "/home" || arg == "/root"));
         assert!(!argv.iter().any(|arg| arg == "--privileged"));
         assert!(!argv.iter().any(|arg| arg.contains("seccomp=unconfined")));
+        let digest_env = format!("MELDI_MATH_IMAGE_DIGEST={}", start.image().digest());
+        assert!(argv.iter().any(|arg| arg == &digest_env));
+        let env_at = argv.iter().position(|arg| arg == &digest_env).expect("env");
+        assert!(env_at < dash);
     }
 
     #[test]

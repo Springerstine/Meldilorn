@@ -183,7 +183,7 @@ fn run_one_goal(
         log: &mut log,
         owner: &owner,
     }) {
-        Ok((ProofLoopStop::Proved, _)) => Ok("PROVED"),
+        Ok((ProofLoopStop::Proved, _)) => Ok("NOT PROVED"),
         Ok(_) => Ok("NOT PROVED"),
         Err(ProofError::Stub) => Ok("NOT PROVED"),
         Err(err) => Err(err),

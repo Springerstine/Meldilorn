@@ -488,15 +488,15 @@ fn frame_untrusted_prompt(prompt: &str) -> String {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProofHostVerdict {
+    #[allow(dead_code)]
     Proved,
     NotProved,
 }
 
 fn proof_result_verdict(reply: &str) -> ProofHostVerdict {
-    match crate::jsonrpc::response_result_text(reply) {
-        Ok(text) if text == "PROVED" => ProofHostVerdict::Proved,
-        _ => ProofHostVerdict::NotProved,
-    }
+    // Option C: this PR never records PROVED, even if the module text says so.
+    let _ = reply;
+    ProofHostVerdict::NotProved
 }
 
 fn verdict_outcome(verdict: ProofHostVerdict) -> Outcome {
@@ -524,7 +524,7 @@ fn write_memory_summary(
         ProofHostVerdict::Proved => "proved",
         ProofHostVerdict::NotProved => "not-proved",
     };
-    let summary = format!("math {verdict}");
+    let summary = format!("math {verdict}: {}", crate::proof::VERIFIER_DISABLED_REASON);
     let row = MemoryRow::from_stored(
         memory.profile_id.to_string(),
         memory.owner_id,
@@ -1311,5 +1311,95 @@ mod tests {
         )
         .expect("req");
         assert!(prompt_holds_key(params.params.as_ref()));
+    }
+
+    struct MemPort {
+        mode: Option<MemoryMode>,
+        rows: Vec<MemoryRow>,
+    }
+
+    impl MemoryPort for MemPort {
+        fn set_mode(
+            &mut self,
+            _profile_id: &str,
+            mode: MemoryMode,
+        ) -> Result<(), crate::memory::MemoryError> {
+            self.mode = Some(mode);
+            Ok(())
+        }
+
+        fn mode(
+            &self,
+            _profile_id: &str,
+        ) -> Result<Option<MemoryMode>, crate::memory::MemoryError> {
+            Ok(self.mode)
+        }
+
+        fn insert(&mut self, row: &MemoryRow) -> Result<(), crate::memory::MemoryError> {
+            self.rows.push(row.clone());
+            Ok(())
+        }
+
+        fn rows(&self, _profile_id: &str) -> Result<Vec<MemoryRow>, crate::memory::MemoryError> {
+            Ok(self.rows.clone())
+        }
+
+        fn delete_rows(&mut self, _profile_id: &str) -> Result<(), crate::memory::MemoryError> {
+            self.rows.clear();
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_proved_module_reply_still_records_not_proved() {
+        let mut port = RoutePort {
+            stop_calls: 0,
+            reply: b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"PROVED\"}\n".to_vec(),
+        };
+        let mut audit = MemoryAudit::new();
+        let held = math_manifest(false);
+        let start = plan();
+        let mut session = start_session(
+            &allow(&start, &held),
+            &held,
+            false,
+            &start,
+            &mut port,
+            &mut audit,
+            "owner",
+        )
+        .expect("session");
+        let mut memory = MemPort {
+            mode: Some(MemoryMode::LongTerm),
+            rows: Vec::new(),
+        };
+        let mut write = MemoryWrite {
+            port: &mut memory,
+            profile_id: "host",
+            owner_id: [1; 16],
+        };
+        let answer = session
+            .call_with_models_and_memory(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"math.start\"}\n",
+                None,
+                Some(&mut write),
+            )
+            .expect("call");
+        assert!(answer.contains("PROVED"));
+        session.close().expect("close");
+        drop(session);
+        let verdicts: Vec<_> = audit
+            .rows
+            .iter()
+            .filter(|row| row.action() == "proof-verdict")
+            .collect();
+        assert_eq!(verdicts.len(), 1);
+        assert_eq!(verdicts[0].outcome(), Outcome::Deny);
+        let summary = String::from_utf8(memory.rows[0].bytes().to_vec()).expect("utf8");
+        assert!(summary.contains("not-proved"), "{summary}");
+        assert!(
+            summary.contains(crate::proof::VERIFIER_DISABLED_REASON),
+            "{summary}"
+        );
     }
 }

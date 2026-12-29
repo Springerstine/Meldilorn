@@ -172,15 +172,20 @@ impl Drop for ReserveGuard {
 
 fn clear_reserved(name: &str, generation: u64) -> Result<(), String> {
     let mut guard = lock_state()?;
+    let newer_same_name = guard
+        .as_ref()
+        .is_some_and(|state| state.name == name && state.generation != generation);
     if guard
         .as_ref()
         .is_some_and(|state| state.generation == generation && state.name == name)
     {
         *guard = None;
-        drop(guard);
-        return kill_and_remove(name);
     }
-    Ok(())
+    drop(guard);
+    if newer_same_name {
+        return Ok(());
+    }
+    kill_and_remove(name)
 }
 
 fn attach_runtime() -> Result<ModuleStdioPipes, String> {
@@ -658,5 +663,47 @@ mod tests {
         assert_eq!(current_generation(), Some(9));
         stop_generation(9).expect("own generation");
         assert!(!has_running());
+    }
+
+    #[test]
+    fn failed_docker_start_removes_container_after_timer_cleared_slot() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        if !runtime_ready("docker") {
+            panic!("docker absent; cleanup test did not run and is not a pass");
+        }
+        clear_test_state();
+        let fixture = prepare_echo_fixture("docker");
+        let image = LocalImage::parse(&fixture.image_name, &fixture.digest).expect("image");
+        let plan = ModuleStartPlan::new(
+            ContainerRuntime::Docker,
+            image,
+            false,
+            &fixture.profile,
+            &fixture.module,
+        )
+        .expect("plan");
+        let generation = start_runtime(&plan).expect("start");
+        let name = STATE
+            .lock()
+            .expect("lock")
+            .as_ref()
+            .expect("state")
+            .name
+            .clone();
+        *STATE.lock().expect("lock") = None;
+        clear_reserved(&name, generation).expect("cleanup");
+        assert!(container_gone(&name).expect("inspect"));
+        *STATE.lock().expect("lock") = Some(RunState {
+            name: "meldi-d-newer".to_string(),
+            generation: generation.saturating_add(1),
+            attach: None,
+        });
+        clear_reserved(&name, generation).expect("stale cleanup");
+        assert_eq!(current_generation(), Some(generation.saturating_add(1)));
+        clear_test_state();
+        let _ = fs::remove_dir_all(&fixture.work);
+        let _ = Command::new("docker")
+            .args(["rmi", "-f", "--", &fixture.image_name])
+            .status();
     }
 }

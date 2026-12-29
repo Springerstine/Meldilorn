@@ -131,7 +131,7 @@ pub use proof::{
     accept_proved, proof_hash_hex, ready_math_hosted_call, refuse_check_network, CheckCandidate,
     CheckResult, ProofCheckerPort, ProofError, ProofLimits, ProofLogEntry, ProofLogPort,
     ProofStorePort, ProofVerdict, StubProofChecker, StubProofLog, StubProofStore, ALLOWED_AXIOMS,
-    MATH_MODEL_METHOD, MATH_START_METHOD, PROOF_HASH,
+    MATH_MODEL_METHOD, MATH_START_METHOD, PROOF_HASH, VERIFIER_DISABLED_REASON,
 };
 pub use proof_check::{
     checked_statement, comparator_paranoid_argv, fresh_batch_verdict, lean_batch_argv, BatchOutput,

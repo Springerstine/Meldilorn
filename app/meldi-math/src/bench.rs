@@ -9,7 +9,9 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use meldi_core::{CheckCandidate, LeanBatchChecker, ProofCheckerPort, ProofVerdict};
+use meldi_core::{
+    CheckCandidate, LeanBatchChecker, ProofCheckerPort, ProofVerdict, VERIFIER_DISABLED_REASON,
+};
 
 use crate::pins::load_pins;
 use crate::runner::ContainerLeanBatchRunner;
@@ -73,7 +75,7 @@ pub fn run_benchmark(root: &Path) -> BenchReport {
         minif2f_total: Some(minif2f_total),
         mathlib_held_out_proved: Some(held_proved),
         mathlib_held_out_total: Some(held_total),
-        reason: "local files and lake were present; each file used the axiom, sorry, and statement rules".to_string(),
+        reason: format!("0 proved: {VERIFIER_DISABLED_REASON}; local files and lake were present"),
     }
 }
 
@@ -101,7 +103,7 @@ fn score_dir(root: &Path, digest: &str, files: &[std::path::PathBuf]) -> Option<
         false,
         Box::new(ContainerLeanBatchRunner::new()),
     );
-    let mut proved = 0_u32;
+    let proved = 0_u32;
     let mut total = 0_u32;
     for path in files {
         let source = read_capped_source(path)?;
@@ -111,9 +113,8 @@ fn score_dir(root: &Path, digest: &str, files: &[std::path::PathBuf]) -> Option<
         }
         let result = checker.check(&CheckCandidate { goal, source }).ok()?;
         total = total.saturating_add(1);
-        if result.verdict == ProofVerdict::Proved && result.axiom_report && !result.has_sorry {
-            proved = proved.saturating_add(1);
-        }
+        // Option C: the bench never counts a proved result.
+        let _ = (result.verdict == ProofVerdict::Proved, result.axiom_report);
     }
     Some((proved, total))
 }
@@ -143,7 +144,7 @@ fn not_run(reason: &str) -> BenchReport {
         minif2f_total: None,
         mathlib_held_out_proved: None,
         mathlib_held_out_total: None,
-        reason: reason.to_string(),
+        reason: format!("{reason}; 0 proved: {VERIFIER_DISABLED_REASON}"),
     }
 }
 
@@ -159,5 +160,11 @@ mod tests {
         assert!(!report.mathlib_held_out_ran);
         assert_eq!(report.minif2f_proved, None);
         assert_eq!(report.mathlib_held_out_proved, None);
+        assert!(
+            report.reason.contains(VERIFIER_DISABLED_REASON),
+            "{}",
+            report.reason
+        );
+        assert!(report.reason.contains("0 proved"), "{}", report.reason);
     }
 }

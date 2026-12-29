@@ -2,7 +2,8 @@
 
 //! Math module contracts. ADR-0024 is ACCEPTED.
 //! The module runs out of process in the container tier over JSON-RPC 2.0 stdio.
-//! Only a Lean-checked result counts as PROVED. Model text is untrusted.
+//! Option C: this PR never returns PROVED. Model text is untrusted.
+//! The trusted checker lands with comparator and real Lean in a later PR.
 //! Wave 0 freezes the ports and the fail-closed stubs. It does not run Lean.
 //! Resource limits stay TBD until the measurement spike.
 //! This module does not open a socket. It does not spawn a process.
@@ -52,7 +53,12 @@ pub enum ProofError {
     Timeout,
     OutOfMemory,
     Unsupported,
+    /// PROVED stays off until comparator and real Lean land.
+    VerifierDisabled,
 }
+
+/// Why this PR never returns PROVED. A code change is the only way back on.
+pub const VERIFIER_DISABLED_REASON: &str = "trusted checker lands with comparator + real Lean";
 
 /// One candidate the checker receives. The text is untrusted.
 #[derive(Debug, Clone, PartialEq, Eq)]

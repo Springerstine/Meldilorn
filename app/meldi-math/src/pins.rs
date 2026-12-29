@@ -20,6 +20,7 @@ pub enum PinError {
     Missing,
     Blank,
     DigestMismatch,
+    Malformed,
 }
 
 /// One pin file may hold this many bytes.
@@ -33,11 +34,27 @@ pub fn load_pins(root: &Path, image_digest: &str) -> Result<CheckPins, PinError>
     if lean.trim().is_empty() || mathlib.trim().is_empty() || image_digest.trim().is_empty() {
         return Err(PinError::Blank);
     }
+    if pin_malformed(&lean) || pin_malformed(&mathlib) || !image_digest_ok(image_digest) {
+        return Err(PinError::Malformed);
+    }
     Ok(CheckPins {
         lean_toolchain: lean,
         mathlib_commit: mathlib,
         image_digest: image_digest.to_string(),
     })
+}
+
+fn pin_malformed(value: &str) -> bool {
+    value
+        .chars()
+        .any(|ch| ch.is_whitespace() || ch.is_control())
+}
+
+fn image_digest_ok(digest: &str) -> bool {
+    let Some(hex) = digest.strip_prefix("sha256:") else {
+        return false;
+    };
+    hex.len() == 64 && hex.chars().all(|ch| ch.is_ascii_hexdigit())
 }
 
 fn read_trim(path: &Path) -> Result<String, PinError> {
@@ -71,6 +88,9 @@ mod tests {
         fs::write(dir.join("lean-toolchain"), "\n").expect("lean");
         fs::write(dir.join("mathlib-commit"), "\n").expect("mathlib");
         assert_eq!(load_pins(&dir, "sha256:00"), Err(PinError::Blank));
+        fs::write(dir.join("lean-toolchain"), "leanprover/lean4:pinned\n").expect("lean");
+        fs::write(dir.join("mathlib-commit"), "pinned\n").expect("mathlib");
+        assert_eq!(load_pins(&dir, "sha256:aa"), Err(PinError::Malformed));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -84,8 +104,9 @@ mod tests {
         fs::write(dir.join("mathlib-commit"), "pinned\n").expect("mathlib");
         fs::write(dir.join("image-digest"), "sha256:spoof\n").expect("digest");
         assert_eq!(load_pins(&dir, ""), Err(PinError::Blank));
-        let pins = load_pins(&dir, "sha256:aa").expect("pins");
-        assert_eq!(pins.image_digest, "sha256:aa");
+        let digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let pins = load_pins(&dir, digest).expect("pins");
+        assert_eq!(pins.image_digest, digest);
         let _ = fs::remove_dir_all(&dir);
     }
 }

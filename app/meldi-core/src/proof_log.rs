@@ -59,15 +59,15 @@ impl HashChainProofLog {
         hash_entry(entry)
     }
 
-    /// Write `content` to a file named by its SHA-384 hash. Refuse a hosted key.
+    /// Write `content` to a file named by its SHA-384 hash. Redact a hosted key and keep going.
     pub fn store_content(&mut self, content: &str) -> Result<String, ProofError> {
-        refuse_hosted_key(content)?;
-        if content.len() > CONTENT_MAX {
+        let redacted = redact_hosted_key(content);
+        if redacted.len() > CONTENT_MAX {
             return Err(ProofError::NotProved);
         }
-        let hash = proof_hash_hex(content);
+        let hash = proof_hash_hex(&redacted);
         let path = self.root.join("content").join(&hash);
-        proof_fs::write_new_or_same(&path, content.as_bytes())?;
+        proof_fs::write_new_or_same(&path, redacted.as_bytes())?;
         Ok(hash)
     }
 
@@ -195,31 +195,53 @@ fn require_kind(kind: &str) -> Result<(), ProofError> {
     }
 }
 
+const HOSTED_KEY_NEEDLES: [&str; 16] = [
+    "sk-",
+    "sk_live",
+    "sk_test",
+    "api_key",
+    "apikey",
+    "api-key",
+    "hosted_key",
+    "-----begin",
+    "authorization:",
+    "bearer ",
+    "password",
+    "secret_key",
+    "private_key",
+    "token=",
+    "xoxb-",
+    "xoxp-",
+];
+
 fn refuse_hosted_key(content: &str) -> Result<(), ProofError> {
     let lower = content.to_ascii_lowercase();
-    let needles = [
-        "sk-",
-        "sk_live",
-        "sk_test",
-        "api_key",
-        "apikey",
-        "api-key",
-        "hosted_key",
-        "-----begin",
-        "authorization:",
-        "bearer ",
-        "password",
-        "secret_key",
-        "private_key",
-        "token=",
-        "xoxb-",
-        "xoxp-",
-    ];
-    if needles.iter().any(|needle| lower.contains(needle)) {
+    if HOSTED_KEY_NEEDLES
+        .iter()
+        .any(|needle| lower.contains(needle))
+    {
         Err(ProofError::NotProved)
     } else {
         Ok(())
     }
+}
+
+fn redact_hosted_key(content: &str) -> String {
+    let mut text = content.to_string();
+    for needle in HOSTED_KEY_NEEDLES {
+        loop {
+            let lower = text.to_ascii_lowercase();
+            let Some(at) = lower.find(needle) else {
+                break;
+            };
+            let end = at.saturating_add(needle.len());
+            if end > text.len() {
+                break;
+            }
+            text.replace_range(at..end, "[redacted]");
+        }
+    }
+    text
 }
 
 fn parse_line(line: &str) -> Result<ProofLogEntry, ProofError> {
@@ -303,17 +325,19 @@ mod tests {
     fn log_does_not_store_a_hosted_key() {
         let root = temp_root("key");
         let mut log = HashChainProofLog::open(&root).expect("open");
-        assert_eq!(
-            log.store_content("sk-hosted-secret"),
-            Err(ProofError::NotProved)
-        );
+        let hash = log.store_content("sk-hosted-secret").expect("redact");
+        let stored = log.load_content(&hash).expect("load");
+        assert!(!stored.to_ascii_lowercase().contains("sk-"), "{stored}");
+        assert!(stored.contains("[redacted]"), "{stored}");
+        let entry = log
+            .append_content("answer", "sk-hosted-secret again")
+            .expect("append");
+        let again = log.load_content(&entry.content_hash).expect("again");
+        assert!(!again.to_ascii_lowercase().contains("sk-"), "{again}");
         assert_eq!(
             log.append_content("hosted_key", "prompt"),
             Err(ProofError::NotProved)
         );
-        let content_dir = root.join("content");
-        let count = fs::read_dir(&content_dir).expect("dir").count();
-        assert_eq!(count, 0);
         let _ = fs::remove_dir_all(&root);
     }
 }

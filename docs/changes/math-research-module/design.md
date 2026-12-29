@@ -14,4 +14,6 @@ The Wave 0 freeze held `lib.rs`, `demo.rs`, `Cargo.toml`, and `Cargo.lock`. The 
 
 PR 53 carryovers DA-P53-18, DA-P53-11, DA-P53-3, DA-P53-19, and DA-P53-20 went to later workers. DA-P53-17 writes a `module-cleanup` audit row with outcome `error`. The call still returns the cleanup error kind. The row is not a policy Deny.
 
-The checker compiles the candidate alone. A separate trusted harness imports that module, checks the constant type against the host goal, calls `Lean.collectAxioms`, and writes one JSON record with a per-run nonce. The host parses only that record. `comparator --paranoid` stays required for a published or relied-on result.
+The checker compiles the candidate alone. Option C is in force: every verdict is NOT PROVED until a later PR adds comparator kernel replay with real Lean. The custom harness is known unsound: initialize IO, name shadowing, and denylist gaps. It cannot reach the verdict. Comparator replaces it. The source denylist is a pre-filter only. The per-run nonce comes from the OS CSPRNG. The harness must exit 0 before its JSON is read. `comparator --paranoid` stays the later trusted path for a published or relied-on result.
+
+The host sets `MELDI_MATH_IMAGE_DIGEST` in the container argv from the digest it started. The loop pin check rejects a blank or malformed pin. A failed start removes its own container even if the kill timer already cleared the slot. The proof log redacts key-like text and keeps appending.

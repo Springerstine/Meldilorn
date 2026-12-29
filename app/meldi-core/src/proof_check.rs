@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Lean CLI batch checker. ADR-0024 accepts C1.
-//! A check compiles the candidate alone, then runs a separate trusted harness.
-//! The harness writes one JSON record with a per-run nonce. The host parses
-//! only that record. Stdout is not the verdict. Check time has no network.
-//! Resource limits stay TBD. This crate does not spawn a process.
+//! Option C: this checker never returns PROVED. The trusted checker lands
+//! with comparator and real Lean in a later PR.
+//! The custom harness is known unsound: it shares a process with untrusted
+//! code, can initialize IO, can lose to name shadowing, and the denylist has
+//! gaps. It cannot reach the verdict. Comparator replaces it.
+//! Check time has no network. Resource limits stay TBD.
+//! This crate does not spawn a process.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::proof::{
-    accept_proved, proof_hash_hex, refuse_check_network, truncate_utf8, CheckCandidate,
-    CheckResult, ProofCheckerPort, ProofError, ProofLimits, ProofVerdict,
+    proof_hash_hex, refuse_check_network, truncate_utf8, CheckCandidate, CheckResult,
+    ProofCheckerPort, ProofError, ProofLimits, ProofVerdict, VERIFIER_DISABLED_REASON,
 };
 use crate::proof_fs::{self, PROOF_FILE_MAX};
 
@@ -25,7 +26,7 @@ pub const CANDIDATE_FILE: &str = "Candidate.lean";
 /// Trusted challenge file for `comparator --paranoid`.
 pub const CHALLENGE_FILE: &str = "Challenge.lean";
 
-/// Trusted harness that imports the compiled candidate module.
+/// Unsound harness kept only as a diagnostic. It cannot set the verdict.
 pub const HARNESS_FILE: &str = "Harness.lean";
 
 /// Goal text may hold this many bytes. Matches the JSON-RPC line cap.
@@ -33,8 +34,6 @@ pub const GOAL_MAX: usize = 4096;
 
 /// Candidate source may hold this many bytes.
 pub const SOURCE_MAX: usize = 65536;
-
-static NONCE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// One finished batch command. The runner fills this. The checker does not spawn.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,7 +160,7 @@ impl ProofCheckerPort for LeanBatchChecker {
         if self.runner.is_none() || self.work_dir.as_os_str().is_empty() {
             return Err(ProofError::Stub);
         }
-        if pins_are_blank(&self.pins) || pins_are_blank(&self.expected_pins) {
+        if pins_are_bad(&self.pins) || pins_are_bad(&self.expected_pins) {
             return Err(ProofError::PinMismatch);
         }
         if candidate.goal.len() > GOAL_MAX || candidate.source.len() > SOURCE_MAX {
@@ -218,7 +217,7 @@ impl ProofCheckerPort for LeanBatchChecker {
 
         if lean_out.exit_status == 0 && !messages_have_error(&messages) {
             if let Some(name) = target.as_deref() {
-                let nonce = fresh_nonce();
+                let nonce = fresh_nonce()?;
                 let verdict_name = verdict_file_name(&nonce);
                 let verdict_path = self.work_dir.join(&verdict_name);
                 let _ = std::fs::remove_file(&verdict_path);
@@ -245,8 +244,8 @@ impl ProofCheckerPort for LeanBatchChecker {
                 messages = format!("{messages}\n{}", join_messages(&harness_out));
                 if harness_out.exit_status != 0 {
                     exit_status = harness_out.exit_status;
-                }
-                if let Some(record) = read_verdict_record(&verdict_path, &nonce, name) {
+                } else if let Some(record) = read_verdict_record(&verdict_path, &nonce, name) {
+                    // Harness output is diagnostic only. It cannot set PROVED.
                     axiom_report = true;
                     axioms = record.axioms;
                     statement_ok = record.type_ok && record.fq_name == name;
@@ -288,14 +287,15 @@ impl ProofCheckerPort for LeanBatchChecker {
             || messages_have_sorry(&messages)
             || harness_sorry
             || axioms.iter().any(|axiom| axiom == "sorryAx");
-        let checked_goal = checked_statement(&candidate.source);
-        let pins_match = self.pins == self.expected_pins;
-        let lean_ok = lean_out.exit_status == 0
-            && !messages_have_error(&join_messages(&lean_out))
-            && statement_ok
-            && axiom_report;
+        let _ = (statement_ok, axiom_report, comparator_paranoid);
+        if !messages.contains(VERIFIER_DISABLED_REASON) {
+            if !messages.is_empty() && !messages.ends_with('\n') {
+                messages.push('\n');
+            }
+            messages.push_str(VERIFIER_DISABLED_REASON);
+        }
 
-        let mut result = CheckResult {
+        Ok(CheckResult {
             verdict: ProofVerdict::NotProved,
             goal_hash: proof_hash_hex(&candidate.goal),
             candidate_hash: proof_hash_hex(&candidate.source),
@@ -308,28 +308,7 @@ impl ProofCheckerPort for LeanBatchChecker {
             image_digest: self.pins.image_digest.clone(),
             comparator_paranoid,
             axiom_report,
-        };
-
-        if lean_ok {
-            result.verdict = ProofVerdict::Proved;
-            match accept_proved(
-                &candidate.goal,
-                &checked_goal,
-                &result,
-                pins_match,
-                self.published_or_relied_on,
-            ) {
-                Ok(()) => {}
-                Err(ProofError::Timeout) => {
-                    result.verdict = ProofVerdict::Timeout;
-                }
-                Err(_) => {
-                    result.verdict = ProofVerdict::NotProved;
-                }
-            }
-        }
-
-        Ok(result)
+        })
     }
 }
 
@@ -341,10 +320,25 @@ pub fn fresh_batch_verdict(
     checker.check(candidate)
 }
 
-fn pins_are_blank(pins: &CheckPins) -> bool {
-    pins.lean_toolchain.trim().is_empty()
-        || pins.mathlib_commit.trim().is_empty()
-        || pins.image_digest.trim().is_empty()
+fn pins_are_bad(pins: &CheckPins) -> bool {
+    pin_token_bad(&pins.lean_toolchain)
+        || pin_token_bad(&pins.mathlib_commit)
+        || !image_digest_ok(&pins.image_digest)
+}
+
+fn pin_token_bad(value: &str) -> bool {
+    let trimmed = value.trim();
+    trimmed.is_empty()
+        || trimmed
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+}
+
+fn image_digest_ok(digest: &str) -> bool {
+    let Some(hex) = digest.strip_prefix("sha256:") else {
+        return false;
+    };
+    hex.len() == 64 && hex.chars().all(|ch| ch.is_ascii_hexdigit())
 }
 
 fn file_for_batch(source: &str) -> String {
@@ -363,13 +357,17 @@ fn verdict_file_name(nonce: &str) -> String {
     format!("verdict-{nonce}.json")
 }
 
-fn fresh_nonce() -> String {
-    let n = NONCE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    proof_hash_hex(&format!("meldi-nonce-{}-{n}-{nanos}", std::process::id()))
+fn fresh_nonce() -> Result<String, ProofError> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        Err(ProofError::Unsupported)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut bytes = [0_u8; 32];
+        getrandom::fill(&mut bytes).map_err(|_| ProofError::NotProved)?;
+        Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    }
 }
 
 fn harness_source(goal: &str, name: &str, nonce: &str, verdict_name: &str) -> String {
@@ -522,7 +520,7 @@ fn not_proved_early(candidate: &CheckCandidate, pins: &CheckPins, messages: &str
         goal_hash: proof_hash_hex(&candidate.goal),
         candidate_hash: proof_hash_hex(&candidate.source),
         exit_status: 1,
-        messages: messages.to_string(),
+        messages: format!("{messages}\n{VERIFIER_DISABLED_REASON}"),
         axioms: Vec::new(),
         has_sorry: source_has_sorry(&candidate.source),
         lean_toolchain: pins.lean_toolchain.clone(),
@@ -573,28 +571,29 @@ fn source_tokens(source: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Strip Lean comments and strings. Forbidden-token checks use this text.
+/// Walks `chars()`, so a multi-byte scalar is never split.
 pub fn strip_comments_and_strings(source: &str) -> String {
-    let bytes = source.as_bytes();
+    let chars: Vec<char> = source.chars().collect();
     let mut out = String::new();
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'-' && i + 1 < bytes.len() && bytes[i + 1] == b'-' {
+    while i < chars.len() {
+        if chars[i] == '-' && i + 1 < chars.len() && chars[i + 1] == '-' {
             i += 2;
-            while i < bytes.len() && bytes[i] != b'\n' {
+            while i < chars.len() && chars[i] != '\n' {
                 i += 1;
             }
             continue;
         }
-        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'-' {
+        if chars[i] == '/' && i + 1 < chars.len() && chars[i + 1] == '-' {
             i += 2;
             let mut depth = 1;
-            while i + 1 < bytes.len() && depth > 0 {
-                if bytes[i] == b'/' && bytes[i + 1] == b'-' {
+            while i + 1 < chars.len() && depth > 0 {
+                if chars[i] == '/' && chars[i + 1] == '-' {
                     depth += 1;
                     i += 2;
                     continue;
                 }
-                if bytes[i] == b'-' && bytes[i + 1] == b'/' {
+                if chars[i] == '-' && chars[i + 1] == '/' {
                     depth -= 1;
                     i += 2;
                     continue;
@@ -604,14 +603,14 @@ pub fn strip_comments_and_strings(source: &str) -> String {
             out.push(' ');
             continue;
         }
-        if bytes[i] == b'"' {
+        if chars[i] == '"' {
             i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            while i < chars.len() {
+                if chars[i] == '\\' && i + 1 < chars.len() {
                     i += 2;
                     continue;
                 }
-                if bytes[i] == b'"' {
+                if chars[i] == '"' {
                     i += 1;
                     break;
                 }
@@ -620,7 +619,7 @@ pub fn strip_comments_and_strings(source: &str) -> String {
             out.push(' ');
             continue;
         }
-        out.push(bytes[i] as char);
+        out.push(chars[i]);
         i += 1;
     }
     out
@@ -835,7 +834,8 @@ mod tests {
         CheckPins {
             lean_toolchain: "leanprover/lean4:pinned".to_string(),
             mathlib_commit: "pinned".to_string(),
-            image_digest: "sha256:00".to_string(),
+            image_digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                .to_string(),
         }
     }
 
@@ -1021,7 +1021,8 @@ mod tests {
             ]
         );
         assert_eq!(result.exit_status, 0);
-        assert_eq!(result.verdict, ProofVerdict::Proved);
+        assert_eq!(result.verdict, ProofVerdict::NotProved);
+        assert!(result.messages.contains(VERIFIER_DISABLED_REASON));
         assert!(dir.join(CANDIDATE_FILE).is_file());
         let written = fs::read_to_string(dir.join(CANDIDATE_FILE)).expect("read");
         assert!(written.contains("theorem t : True := trivial"));
@@ -1092,7 +1093,8 @@ mod tests {
             comparator_paranoid_argv(CHALLENGE_FILE, CANDIDATE_FILE)
         );
         assert!(result.comparator_paranoid);
-        assert_eq!(result.verdict, ProofVerdict::Proved);
+        assert_eq!(result.verdict, ProofVerdict::NotProved);
+        assert!(result.messages.contains(VERIFIER_DISABLED_REASON));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1349,7 +1351,8 @@ mod tests {
             source: source.to_string(),
         };
         let result = checker.check(&cand).expect("check");
-        assert_eq!(result.verdict, ProofVerdict::Proved);
+        assert_eq!(result.verdict, ProofVerdict::NotProved);
+        assert!(result.messages.contains(VERIFIER_DISABLED_REASON));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1381,7 +1384,8 @@ mod tests {
             source: source.to_string(),
         };
         let result = checker.check(&cand).expect("check");
-        assert_eq!(result.verdict, ProofVerdict::Proved);
+        assert_eq!(result.verdict, ProofVerdict::NotProved);
+        assert!(result.messages.contains(VERIFIER_DISABLED_REASON));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1397,8 +1401,123 @@ mod tests {
         let dir = work_dir("fresh");
         let (mut checker, calls, _) = checker_with(dir.clone(), false, proved_outputs());
         let result = fresh_batch_verdict(&mut checker, &candidate()).expect("check");
-        assert_eq!(result.verdict, ProofVerdict::Proved);
+        assert_eq!(result.verdict, ProofVerdict::NotProved);
+        assert!(result.messages.contains(VERIFIER_DISABLED_REASON));
         assert_eq!(calls.lock().expect("lock").len(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn passing_candidate_stays_not_proved_with_verifier_disabled() {
+        let dir = work_dir("disabled");
+        let (mut checker, _, _) = checker_with(dir.clone(), false, proved_outputs());
+        let result = checker.check(&candidate()).expect("check");
+        assert_eq!(result.verdict, ProofVerdict::NotProved);
+        assert!(result.axiom_report);
+        assert!(!result.has_sorry);
+        assert!(result.messages.contains(VERIFIER_DISABLED_REASON));
+        assert_eq!(
+            crate::proof::accept_proved("True", "True", &result, true, false),
+            Err(ProofError::NotProved)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_setting_turns_proved_on() {
+        let dir = work_dir("noset");
+        let (mut checker, _, _) = checker_with(dir.clone(), true, {
+            let mut outputs = proved_outputs();
+            outputs.push(ok_output("comparator ok"));
+            outputs
+        });
+        checker.set_network_enabled(false);
+        std::env::set_var("MELDI_MATH_PROVED", "1");
+        std::env::set_var("MELDI_VERIFIER", "on");
+        let result = checker.check(&candidate()).expect("check");
+        std::env::remove_var("MELDI_MATH_PROVED");
+        std::env::remove_var("MELDI_VERIFIER");
+        assert_eq!(result.verdict, ProofVerdict::NotProved);
+        assert_ne!(result.verdict, ProofVerdict::Proved);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nonce_comes_from_the_os_csprng() {
+        let first = fresh_nonce().expect("nonce");
+        let second = fresh_nonce().expect("nonce");
+        assert_eq!(first.len(), 64);
+        assert_eq!(second.len(), 64);
+        assert!(first.chars().all(|ch| ch.is_ascii_hexdigit()));
+        assert_ne!(first, second);
+        let dir = work_dir("csprng");
+        let (mut checker, _, _) = checker_with(dir.clone(), false, proved_outputs());
+        let _ = checker.check(&candidate()).expect("check");
+        let harness = fs::read_to_string(dir.join(HARNESS_FILE)).expect("harness");
+        let nonce = harness
+            .lines()
+            .find_map(|line| line.strip_prefix("-- nonce: "))
+            .expect("nonce");
+        assert_eq!(nonce.len(), 64);
+        assert!(nonce.chars().all(|ch| ch.is_ascii_hexdigit()));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn harness_nonzero_exit_is_not_trusted() {
+        let dir = work_dir("hexit");
+        let fail = BatchOutput {
+            exit_status: 1,
+            stdout: String::new(),
+            stderr: "harness failed".to_string(),
+            timed_out: false,
+            out_of_memory: false,
+            truncated: false,
+        };
+        let (mut checker, _, _) =
+            checker_with(dir.clone(), false, vec![ok_output("compile ok"), fail]);
+        let result = checker.check(&candidate()).expect("check");
+        assert_eq!(result.verdict, ProofVerdict::NotProved);
+        assert_eq!(result.exit_status, 1);
+        assert!(!result.axiom_report);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn utf8_prefilter_keeps_multibyte_chars() {
+        let stripped = strip_comments_and_strings("theorem t : True := trivial -- café\nλ");
+        assert!(stripped.contains('λ'));
+        assert!(!stripped.contains("café"));
+        let dir = work_dir("utf8");
+        let (mut checker, calls, _) = checker_with(dir.clone(), false, proved_outputs());
+        let mut cand = candidate();
+        cand.source = "theorem t : True := trivial\n-- λ\n#eval IO.println \"x\"".to_string();
+        let result = checker.check(&cand).expect("check");
+        assert_eq!(result.verdict, ProofVerdict::NotProved);
+        assert!(calls.lock().expect("lock").is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn malformed_digest_fails_closed() {
+        let dir = work_dir("baddigest");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let runner = FakeRunner {
+            outputs: proved_outputs(),
+            calls,
+            saw_network: Arc::new(Mutex::new(true)),
+            wrote_file: Arc::new(Mutex::new(false)),
+            axioms: Vec::new(),
+            type_ok: true,
+            write_verdict: true,
+            wrong_nonce: false,
+            sorry: false,
+        };
+        let mut bad = pins();
+        bad.image_digest = "sha256:aa".to_string();
+        let mut checker =
+            LeanBatchChecker::with_runner(dir.clone(), bad.clone(), bad, false, Box::new(runner));
+        assert_eq!(checker.check(&candidate()), Err(ProofError::PinMismatch));
         let _ = fs::remove_dir_all(&dir);
     }
 }

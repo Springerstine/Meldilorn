@@ -302,3 +302,21 @@ Accepted by Zachary Springer, Dec 28, 2026 6:35 PM ET (Dev Tech Lead chat). All 
 - Ability of local models on proof tasks.
 - The container tier and JSON-RPC stdio host status in the Meldilorn Project. `main` shows no runtime spawn and no open pull requests.
 - `DecisionModelPort` and `ModelPort` as code traits. They are in docs only.
+
+## 14. Amendment: proof verdict stays off (2026-12-29)
+
+Zachary decided on Dec 29, 2026, 7:40 AM ET: option C now, option A in the next PR.
+
+The R3 gates failed on proof trust. A custom harness that shares a process with untrusted Lean code cannot be made safe by a denylist.
+
+| Option | Pros | Cons |
+|---|---|---|
+| A. Comparator kernel replay for every verdict. | Independent kernels check the proof. Matches the Lean manual advice for malicious proofs. | Needs a real Lean pin and `comparator` on the host. This wave has neither. |
+| B. Keep the custom harness and add more filters. | Small code change. | Untrusted code still shares the checker process. Initialize IO, name shadowing, and denylist gaps remain. Filtering does not make that safe. |
+| C. Every verdict is NOT PROVED until a later PR adds comparator with real Lean. | Fail closed. No runtime flag can turn PROVED on. | The module cannot mark a proof as proved in this PR. |
+
+**Pick: C now. A next.** A code change is the only way to return PROVED. There is no env var, config, or request field that turns PROVED back on.
+
+The custom harness may stay as a diagnostic. It is known unsound: initialize IO, name shadowing, and denylist gaps. It cannot reach the verdict. Comparator replaces it.
+
+Architecture lesson: untrusted code that shares a process with its checker cannot be made safe by filtering.

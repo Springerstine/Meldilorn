@@ -2,7 +2,7 @@
 
 //! Proof-loop controller. ADR-0024 keeps the loop in the math module.
 //! The host routes calls and checks grants. The model text is untrusted.
-//! Only a fresh Lean batch check can mark PROVED.
+//! Option C: this PR never marks PROVED. A later PR adds comparator kernel replay.
 //! Budgets stay TBD until the measurement spike. The caller supplies them.
 //! This crate does not spawn a process.
 
@@ -123,23 +123,22 @@ pub fn run_proof_loop(call: ProofLoopCall<'_>) -> ProofLoopResult {
             return Ok((ProofLoopStop::BudgetSpent, last_result));
         }
 
+        if loop_pins_bad(&result) {
+            return Err(ProofError::PinMismatch);
+        }
         let checked_goal = crate::proof_check::checked_statement(&candidate.source);
-        let pins_match = !result.lean_toolchain.trim().is_empty()
-            && !result.mathlib_commit.trim().is_empty()
-            && !result.image_digest.trim().is_empty();
-        if result.verdict == ProofVerdict::Proved
-            && accept_proved(
+        let pins_match = !loop_pins_bad(&result);
+        // Option C: never stop as PROVED. No flag, env, or request field turns it on.
+        let _ = (
+            accept_proved(
                 goal,
                 &checked_goal,
                 &result,
                 pins_match,
                 published_or_relied_on,
-            )
-            .is_ok()
-        {
-            append_log(log, "proved", "proved")?;
-            return Ok((ProofLoopStop::Proved, Some(result)));
-        }
+            ),
+            ProofLoopStop::Proved,
+        );
 
         if result.messages == last_error && !result.messages.is_empty() {
             repeat_count = repeat_count.saturating_add(1);
@@ -161,6 +160,19 @@ pub fn run_proof_loop(call: ProofLoopCall<'_>) -> ProofLoopResult {
 
     append_log(log, "budget", "budget")?;
     Ok((ProofLoopStop::BudgetSpent, last_result))
+}
+
+fn loop_pins_bad(result: &CheckResult) -> bool {
+    result.lean_toolchain.trim().is_empty()
+        || result.mathlib_commit.trim().is_empty()
+        || !loop_digest_ok(&result.image_digest)
+}
+
+fn loop_digest_ok(digest: &str) -> bool {
+    let Some(hex) = digest.strip_prefix("sha256:") else {
+        return false;
+    };
+    hex.len() == 64 && hex.chars().all(|ch| ch.is_ascii_hexdigit())
 }
 
 fn append_log(log: &mut dyn ProofLogPort, kind: &str, content: &str) -> Result<(), ProofError> {
@@ -277,7 +289,8 @@ mod tests {
             has_sorry: false,
             lean_toolchain: "leanprover/lean4:pinned".to_string(),
             mathlib_commit: "pinned".to_string(),
-            image_digest: "sha256:00".to_string(),
+            image_digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                .to_string(),
             comparator_paranoid: true,
             axiom_report: true,
         }
@@ -333,7 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn fresh_check_can_mark_proved() {
+    fn fresh_check_cannot_mark_proved() {
         let source = "theorem t : True := trivial";
         let mut checker = ScriptedChecker {
             results: vec![proved("True", source)],
@@ -349,7 +362,7 @@ mod tests {
         };
         let (stop, result) = run_proof_loop(ProofLoopCall {
             goal: "True",
-            budget: budget(3),
+            budget: budget(1),
             published_or_relied_on: false,
             checker: &mut checker,
             model: &mut model,
@@ -358,10 +371,44 @@ mod tests {
             owner: &owner,
         })
         .expect("loop");
-        assert_eq!(stop, ProofLoopStop::Proved);
+        assert_ne!(stop, ProofLoopStop::Proved);
+        assert_eq!(stop, ProofLoopStop::BudgetSpent);
         assert_eq!(checker.calls.get(), 1);
         assert_eq!(result.expect("record").verdict, ProofVerdict::Proved);
         assert!(log.kinds.iter().any(|kind| kind == "check"));
+        assert!(!log.kinds.iter().any(|kind| kind == "proved"));
+    }
+
+    #[test]
+    fn loop_rejects_a_malformed_pin() {
+        let source = "theorem t : True := trivial";
+        let mut bad = proved("True", source);
+        bad.image_digest = "sha256:aa".to_string();
+        let mut checker = ScriptedChecker {
+            results: vec![bad],
+            calls: Cell::new(0),
+        };
+        let mut model = ScriptedModel {
+            answers: vec![source.to_string()],
+        };
+        let mut store = MemoryStore { rows: Vec::new() };
+        let mut log = MemoryLog { kinds: Vec::new() };
+        let owner = StopFlag {
+            stop: Cell::new(false),
+        };
+        assert_eq!(
+            run_proof_loop(ProofLoopCall {
+                goal: "True",
+                budget: budget(1),
+                published_or_relied_on: false,
+                checker: &mut checker,
+                model: &mut model,
+                store: &mut store,
+                log: &mut log,
+                owner: &owner,
+            }),
+            Err(ProofError::PinMismatch)
+        );
     }
 
     #[test]

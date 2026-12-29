@@ -175,15 +175,20 @@ impl Drop for ReserveGuard {
 
 fn clear_reserved(runtime: &str, name: &str, generation: u64) -> Result<(), String> {
     let mut guard = lock_state()?;
+    let newer_same_name = guard
+        .as_ref()
+        .is_some_and(|state| state.name == name && state.generation != generation);
     if guard
         .as_ref()
         .is_some_and(|state| state.generation == generation && state.name == name)
     {
         *guard = None;
-        drop(guard);
-        return kill_and_remove(runtime, name);
     }
-    Ok(())
+    drop(guard);
+    if newer_same_name {
+        return Ok(());
+    }
+    kill_and_remove(runtime, name)
 }
 
 pub(crate) fn attach_runtime(runtime: &str) -> Result<ModuleStdioPipes, String> {
@@ -1078,5 +1083,47 @@ mod tests {
         assert_eq!(current_generation(), Some(9));
         stop_generation("podman", 9).expect("own generation");
         assert!(!has_running());
+    }
+
+    #[test]
+    fn failed_podman_start_removes_container_after_timer_cleared_slot() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        if !runtime_ready("podman") {
+            panic!("podman absent; cleanup test did not run and is not a pass");
+        }
+        clear_test_state();
+        let fixture = prepare_echo_fixture("podman");
+        let image = LocalImage::parse(&fixture.image_name, &fixture.digest).expect("image");
+        let plan = ModuleStartPlan::new(
+            ContainerRuntime::Podman,
+            image,
+            false,
+            &fixture.profile,
+            &fixture.module,
+        )
+        .expect("plan");
+        let generation = start_runtime("podman", ContainerRuntime::Podman, &plan).expect("start");
+        let name = STATE
+            .lock()
+            .expect("lock")
+            .as_ref()
+            .expect("state")
+            .name
+            .clone();
+        *STATE.lock().expect("lock") = None;
+        clear_reserved("podman", &name, generation).expect("cleanup");
+        assert!(container_gone("podman", &name).expect("inspect"));
+        *STATE.lock().expect("lock") = Some(RunState {
+            name: "meldi-p-newer".to_string(),
+            generation: generation.saturating_add(1),
+            attach: None,
+        });
+        clear_reserved("podman", &name, generation).expect("stale cleanup");
+        assert_eq!(current_generation(), Some(generation.saturating_add(1)));
+        clear_test_state();
+        let _ = fs::remove_dir_all(&fixture.work);
+        let _ = Command::new("podman")
+            .args(["rmi", "-f", "--", &fixture.image_name])
+            .status();
     }
 }
