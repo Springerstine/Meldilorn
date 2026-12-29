@@ -227,21 +227,11 @@ fn refuse_hosted_key(content: &str) -> Result<(), ProofError> {
 }
 
 fn redact_hosted_key(content: &str) -> String {
-    let mut text = content.to_string();
-    for needle in HOSTED_KEY_NEEDLES {
-        loop {
-            let lower = text.to_ascii_lowercase();
-            let Some(at) = lower.find(needle) else {
-                break;
-            };
-            let end = at.saturating_add(needle.len());
-            if end > text.len() {
-                break;
-            }
-            text.replace_range(at..end, "[redacted]");
-        }
+    if refuse_hosted_key(content).is_err() {
+        format!("[redacted: possible secret, {} bytes]", content.len())
+    } else {
+        content.to_string()
     }
-    text
 }
 
 fn parse_line(line: &str) -> Result<ProofLogEntry, ProofError> {
@@ -325,19 +315,59 @@ mod tests {
     fn log_does_not_store_a_hosted_key() {
         let root = temp_root("key");
         let mut log = HashChainProofLog::open(&root).expect("open");
-        let hash = log.store_content("sk-hosted-secret").expect("redact");
-        let stored = log.load_content(&hash).expect("load");
-        assert!(!stored.to_ascii_lowercase().contains("sk-"), "{stored}");
-        assert!(stored.contains("[redacted]"), "{stored}");
-        let entry = log
-            .append_content("answer", "sk-hosted-secret again")
-            .expect("append");
-        let again = log.load_content(&entry.content_hash).expect("again");
-        assert!(!again.to_ascii_lowercase().contains("sk-"), "{again}");
+        let samples = [
+            ("sk-", "sk-hosted-secret", "hosted-secret"),
+            (
+                "bearer",
+                "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig",
+                "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig",
+            ),
+            (
+                "pem",
+                "-----BEGIN PRIVATE KEY-----\nMIIBsecretbytes\n-----END PRIVATE KEY-----",
+                "MIIBsecretbytes",
+            ),
+            ("token", "token=supersecrettoken", "supersecrettoken"),
+            ("xoxb", "xoxb-123-secret", "123-secret"),
+        ];
+        for (label, content, secret) in samples {
+            let hash = log.store_content(content).expect(label);
+            let stored = log.load_content(&hash).expect("load");
+            assert!(
+                stored.starts_with("[redacted: possible secret,"),
+                "{stored}"
+            );
+            assert!(!stored.contains(secret), "{stored}");
+            assert_no_secret_on_disk(&root, secret);
+            let entry = log.append_content("answer", content).expect("append");
+            let again = log.load_content(&entry.content_hash).expect("again");
+            assert!(!again.contains(secret), "{again}");
+            assert_no_secret_on_disk(&root, secret);
+        }
         assert_eq!(
             log.append_content("hosted_key", "prompt"),
             Err(ProofError::NotProved)
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    fn assert_no_secret_on_disk(root: &Path, secret: &str) {
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).expect("dir") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                let bytes = fs::read(&path).expect("read");
+                let text = String::from_utf8_lossy(&bytes);
+                assert!(
+                    !text.contains(secret),
+                    "{} still holds secret bytes",
+                    path.display()
+                );
+            }
+        }
     }
 }

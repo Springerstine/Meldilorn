@@ -193,8 +193,8 @@ fn unescape(text: &str) -> Result<String, ProofError> {
 
 fn verdict_name(verdict: ProofVerdict) -> &'static str {
     match verdict {
-        ProofVerdict::Proved => "Proved",
-        ProofVerdict::NotProved => "NotProved",
+        // Option C: a Proved record is stored as NotProved.
+        ProofVerdict::Proved | ProofVerdict::NotProved => "NotProved",
         ProofVerdict::Timeout => "Timeout",
         ProofVerdict::Error => "Error",
     }
@@ -202,8 +202,8 @@ fn verdict_name(verdict: ProofVerdict) -> &'static str {
 
 fn parse_verdict(name: &str) -> Result<ProofVerdict, ProofError> {
     match name {
-        "Proved" => Ok(ProofVerdict::Proved),
-        "NotProved" => Ok(ProofVerdict::NotProved),
+        // Option C: a stored Proved is downgraded. It is not returned.
+        "Proved" | "NotProved" => Ok(ProofVerdict::NotProved),
         "Timeout" => Ok(ProofVerdict::Timeout),
         "Error" => Ok(ProofVerdict::Error),
         _ => Err(ProofError::NotProved),
@@ -337,6 +337,27 @@ mod tests {
             .expect("save");
         let loaded = store.load_attempts(&record.goal_hash).expect("load");
         assert_eq!(loaded, vec![record]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn store_downgrades_a_stored_proved_record() {
+        let root = temp_root("proved");
+        let mut store = ModuleProofStore::open(&root).expect("open");
+        let record = sample("True", ProofVerdict::Proved);
+        store
+            .save_attempt(&record.goal_hash, &record)
+            .expect("save");
+        let path = root.join("attempts").join(&record.goal_hash);
+        let text = fs::read_to_string(&path).expect("file");
+        assert!(!text.contains("verdict=Proved"), "{text}");
+        let loaded = store.load_attempts(&record.goal_hash).expect("load");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].verdict, ProofVerdict::NotProved);
+        let raw = text.replace("NotProved", "Proved");
+        fs::write(&path, raw).expect("rewrite");
+        let reloaded = store.load_attempts(&record.goal_hash).expect("reload");
+        assert_eq!(reloaded[0].verdict, ProofVerdict::NotProved);
         let _ = fs::remove_dir_all(&root);
     }
 

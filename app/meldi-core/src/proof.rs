@@ -242,6 +242,7 @@ impl ProofLogPort for StubProofLog {
 
 /// A result is PROVED only when every ADR-0024 section 6 check holds.
 /// `published_or_relied_on` requires `comparator --paranoid`.
+/// Option C: every Proved record is refused with `VerifierDisabled`.
 pub fn accept_proved(
     asked_goal: &str,
     checked_goal: &str,
@@ -255,36 +256,14 @@ pub fn accept_proved(
     if result.verdict != ProofVerdict::Proved {
         return Err(ProofError::NotProved);
     }
-    if result.has_sorry || result.axioms.iter().any(|axiom| axiom == "sorryAx") {
-        return Err(ProofError::Sorry);
-    }
-    if result
-        .axioms
-        .iter()
-        .any(|axiom| axiom == "Lean.trustCompiler")
-    {
-        return Err(ProofError::BadAxiom);
-    }
-    if result
-        .axioms
-        .iter()
-        .any(|axiom| !ALLOWED_AXIOMS.contains(&axiom.as_str()))
-    {
-        return Err(ProofError::BadAxiom);
-    }
-    if !result.axiom_report {
-        return Err(ProofError::NotProved);
-    }
-    if asked_goal != checked_goal || result.goal_hash != proof_hash_hex(asked_goal) {
-        return Err(ProofError::StatementMismatch);
-    }
-    if !pins_match {
-        return Err(ProofError::PinMismatch);
-    }
-    if published_or_relied_on && !result.comparator_paranoid {
-        return Err(ProofError::ComparatorRequired);
-    }
-    Ok(())
+    let _ = (
+        asked_goal,
+        checked_goal,
+        pins_match,
+        published_or_relied_on,
+        result,
+    );
+    Err(ProofError::VerifierDisabled)
 }
 
 /// A math-module hosted model call uses the existing offline gate, then the PQ gate.
@@ -354,13 +333,13 @@ mod tests {
         result.has_sorry = true;
         assert_eq!(
             accept_proved("True", "True", &result, true, false),
-            Err(ProofError::Sorry)
+            Err(ProofError::VerifierDisabled)
         );
         result.has_sorry = false;
         result.axioms.push("sorryAx".to_string());
         assert_eq!(
             accept_proved("True", "True", &result, true, false),
-            Err(ProofError::Sorry)
+            Err(ProofError::VerifierDisabled)
         );
     }
 
@@ -380,10 +359,26 @@ mod tests {
         result.comparator_paranoid = false;
         assert_eq!(
             accept_proved("True", "True", &result, true, true),
-            Err(ProofError::ComparatorRequired)
+            Err(ProofError::VerifierDisabled)
         );
         result.comparator_paranoid = true;
-        assert_eq!(accept_proved("True", "True", &result, true, true), Ok(()));
+        assert_eq!(
+            accept_proved("True", "True", &result, true, true),
+            Err(ProofError::VerifierDisabled)
+        );
+    }
+
+    #[test]
+    fn accept_proved_refuses_every_proved_record() {
+        let result = proved_result("True");
+        assert_eq!(
+            accept_proved("True", "True", &result, true, false),
+            Err(ProofError::VerifierDisabled)
+        );
+        assert_eq!(
+            accept_proved("True", "True", &result, true, true),
+            Err(ProofError::VerifierDisabled)
+        );
     }
 
     #[test]

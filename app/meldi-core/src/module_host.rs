@@ -38,7 +38,7 @@ use crate::module_gate::{
     ModuleGateError, ModuleStartPlan,
 };
 use crate::port::SandboxPort;
-use crate::proof::{MATH_MODEL_METHOD, MATH_START_METHOD};
+use crate::proof::{ProofError, MATH_MODEL_METHOD, MATH_START_METHOD};
 use crate::safety::AuditPort;
 use crate::safety::Outcome;
 
@@ -231,9 +231,10 @@ impl ModuleSession<'_> {
                     }
                     if request.method == MATH_START_METHOD {
                         let verdict = proof_result_verdict(&line);
-                        self.audit_proof("proof-check", verdict_outcome(verdict))?;
-                        self.audit_proof("proof-verdict", verdict_outcome(verdict))?;
+                        self.audit_proof(verdict_audit_label(), verdict_outcome(verdict))?;
+                        self.audit_proof(verdict_audit_label(), verdict_outcome(verdict))?;
                         write_memory_summary(memory, verdict)?;
+                        return host_not_proved_reply(&request_id);
                     }
                     return Ok(line);
                 }
@@ -294,9 +295,16 @@ impl ModuleSession<'_> {
         label: &'static str,
         outcome: Outcome,
     ) -> Result<(), ModuleHostError> {
+        let stored =
+            if label == "proof-check" || label == "proof-verdict" || label == "VerifierDisabled" {
+                let _ = ProofError::VerifierDisabled;
+                "VerifierDisabled"
+            } else {
+                label
+            };
         append_audit_retry(
             self.audit,
-            crate::safety::AuditRow::proof_event(&self.owner_id, outcome, label),
+            crate::safety::AuditRow::proof_event(&self.owner_id, outcome, stored),
         )
         .map_err(ModuleHostError::Gate)
     }
@@ -447,7 +455,24 @@ pub(crate) fn call_with_stdio(
     if !ids_match(&request_id, &response.id) {
         return Err(ModuleHostError::IdMismatch);
     }
+    if request.method == MATH_START_METHOD {
+        let _ = proof_result_verdict(&reply);
+        return host_not_proved_reply(&request_id);
+    }
     Ok(reply)
+}
+
+fn host_not_proved_reply(request_id: &JsonValue) -> Result<String, ModuleHostError> {
+    let id_text = encode_id(request_id).map_err(ModuleHostError::Frame)?;
+    Ok(format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":{id_text},\"result\":{}}}\n",
+        encode_json_string("NOT PROVED")
+    ))
+}
+
+fn verdict_audit_label() -> &'static str {
+    let _ = ProofError::VerifierDisabled;
+    "VerifierDisabled"
 }
 
 fn ids_match(request_id: &JsonValue, response_id: &JsonValue) -> bool {
@@ -500,6 +525,7 @@ fn proof_result_verdict(reply: &str) -> ProofHostVerdict {
 }
 
 fn verdict_outcome(verdict: ProofHostVerdict) -> Outcome {
+    let _ = ProofError::VerifierDisabled;
     match verdict {
         ProofHostVerdict::Proved => Outcome::Allow,
         ProofHostVerdict::NotProved => Outcome::Deny,
@@ -848,6 +874,23 @@ mod tests {
         )
         .expect("reply");
         assert!(reply.contains("ping"));
+    }
+
+    #[test]
+    fn call_with_stdio_does_not_forward_a_proved_claim() {
+        let mut io = EchoIo {
+            reply: "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"PROVED\"}\n".to_string(),
+        };
+        let reply = call_with_stdio(
+            Approval::Allow,
+            &math_manifest(false),
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"math.start\"}\n",
+            &mut io,
+            MODULE_TIMEOUT,
+        )
+        .expect("reply");
+        assert!(reply.contains("NOT PROVED"), "{reply}");
+        assert!(!reply.contains("\"PROVED\""), "{reply}");
     }
 
     #[test]
@@ -1256,7 +1299,8 @@ mod tests {
                 Some(&route),
             )
             .expect("routed");
-        assert!(answer.contains("done"));
+        assert!(answer.contains("NOT PROVED"), "{answer}");
+        assert!(!answer.contains("\"done\""), "{answer}");
         session.close().expect("close");
         drop(session);
         assert_eq!(port.stop_calls, 1);
@@ -1385,16 +1429,18 @@ mod tests {
                 Some(&mut write),
             )
             .expect("call");
-        assert!(answer.contains("PROVED"));
+        assert!(answer.contains("NOT PROVED"), "{answer}");
+        assert!(!answer.contains("\"PROVED\""), "{answer}");
         session.close().expect("close");
         drop(session);
         let verdicts: Vec<_> = audit
             .rows
             .iter()
-            .filter(|row| row.action() == "proof-verdict")
+            .filter(|row| row.action() == "VerifierDisabled")
             .collect();
-        assert_eq!(verdicts.len(), 1);
+        assert_eq!(verdicts.len(), 2);
         assert_eq!(verdicts[0].outcome(), Outcome::Deny);
+        assert_eq!(verdicts[1].outcome(), Outcome::Deny);
         let summary = String::from_utf8(memory.rows[0].bytes().to_vec()).expect("utf8");
         assert!(summary.contains("not-proved"), "{summary}");
         assert!(

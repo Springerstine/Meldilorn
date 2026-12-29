@@ -140,7 +140,7 @@ fn sqlite_len_ok(path: &Path) -> Result<(), ProofError> {
 
 fn verdict_name(verdict: ProofVerdict) -> &'static str {
     match verdict {
-        ProofVerdict::Proved => "proved",
+        ProofVerdict::Proved => "not-proved",
         ProofVerdict::NotProved => "not-proved",
         ProofVerdict::Timeout => "timeout",
         ProofVerdict::Error => "error",

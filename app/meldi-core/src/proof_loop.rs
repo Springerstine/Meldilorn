@@ -8,7 +8,7 @@
 
 use crate::proof::{
     accept_proved, proof_hash_hex, CheckCandidate, CheckResult, ProofCheckerPort, ProofError,
-    ProofLogEntry, ProofLogPort, ProofStorePort, ProofVerdict,
+    ProofLogEntry, ProofLogPort, ProofStorePort, ProofVerdict, VERIFIER_DISABLED_REASON,
 };
 use crate::proof_check::fresh_batch_verdict;
 
@@ -114,7 +114,8 @@ pub fn run_proof_loop(call: ProofLoopCall<'_>) -> ProofLoopResult {
             goal: goal.to_string(),
             source,
         };
-        let result = fresh_batch_verdict(checker, &candidate)?;
+        let mut result = fresh_batch_verdict(checker, &candidate)?;
+        downgrade_proved(&mut result);
         store.save_attempt(&goal_hash, &result)?;
         append_log(log, "check", &result.messages)?;
 
@@ -156,10 +157,26 @@ pub fn run_proof_loop(call: ProofLoopCall<'_>) -> ProofLoopResult {
 
         prior_errors = result.messages.clone();
         last_result = Some(result);
+        if let Some(stored) = last_result.as_mut() {
+            downgrade_proved(stored);
+        }
     }
 
     append_log(log, "budget", "budget")?;
     Ok((ProofLoopStop::BudgetSpent, last_result))
+}
+
+fn downgrade_proved(result: &mut CheckResult) {
+    if result.verdict != ProofVerdict::Proved {
+        return;
+    }
+    result.verdict = ProofVerdict::NotProved;
+    if !result.messages.contains(VERIFIER_DISABLED_REASON) {
+        if !result.messages.is_empty() && !result.messages.ends_with('\n') {
+            result.messages.push('\n');
+        }
+        result.messages.push_str(VERIFIER_DISABLED_REASON);
+    }
 }
 
 fn loop_pins_bad(result: &CheckResult) -> bool {
@@ -374,9 +391,46 @@ mod tests {
         assert_ne!(stop, ProofLoopStop::Proved);
         assert_eq!(stop, ProofLoopStop::BudgetSpent);
         assert_eq!(checker.calls.get(), 1);
-        assert_eq!(result.expect("record").verdict, ProofVerdict::Proved);
+        let record = result.expect("record");
+        assert_eq!(record.verdict, ProofVerdict::NotProved);
+        assert!(record
+            .messages
+            .contains(crate::proof::VERIFIER_DISABLED_REASON));
+        assert_eq!(store.rows[0].1.verdict, ProofVerdict::NotProved);
         assert!(log.kinds.iter().any(|kind| kind == "check"));
         assert!(!log.kinds.iter().any(|kind| kind == "proved"));
+    }
+
+    #[test]
+    fn loop_downgrades_a_custom_checker_proved_before_store() {
+        let source = "theorem t : True := trivial";
+        let mut checker = ScriptedChecker {
+            results: vec![proved("True", source)],
+            calls: Cell::new(0),
+        };
+        let mut model = ScriptedModel {
+            answers: vec![source.to_string()],
+        };
+        let mut store = MemoryStore { rows: Vec::new() };
+        let mut log = MemoryLog { kinds: Vec::new() };
+        let owner = StopFlag {
+            stop: Cell::new(false),
+        };
+        let (stop, result) = run_proof_loop(ProofLoopCall {
+            goal: "True",
+            budget: budget(1),
+            published_or_relied_on: false,
+            checker: &mut checker,
+            model: &mut model,
+            store: &mut store,
+            log: &mut log,
+            owner: &owner,
+        })
+        .expect("loop");
+        assert_ne!(stop, ProofLoopStop::Proved);
+        assert_eq!(result.expect("record").verdict, ProofVerdict::NotProved);
+        assert_eq!(store.rows.len(), 1);
+        assert_eq!(store.rows[0].1.verdict, ProofVerdict::NotProved);
     }
 
     #[test]

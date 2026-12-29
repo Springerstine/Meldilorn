@@ -359,7 +359,8 @@ impl AuditRow {
     /// One short proof-step row. ADR-0024 section 7.2. The row holds no content.
     pub fn proof_event(owner_id: &str, outcome: Outcome, label: &'static str) -> Self {
         let stored = match label {
-            "proof-start" | "proof-model" | "proof-check" | "proof-verdict" => label,
+            "proof-start" | "proof-model" | "proof-check" | "proof-verdict"
+            | "VerifierDisabled" => label,
             _ => REJECTED_LABEL,
         };
         Self::from_profile(owner_id, outcome, stored)
