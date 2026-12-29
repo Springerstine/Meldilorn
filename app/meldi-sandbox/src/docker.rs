@@ -14,11 +14,11 @@ use std::thread;
 use std::time::Duration;
 
 use meldi_core::{
-    confirm_scratch_mount, ContainerRuntime, ModuleStartPlan, ModuleStdioPipes, PathHoldPlan,
-    SandboxPort,
+    confirm_scratch_mount, CheckedStart, ContainerRuntime, ModuleStartPlan, ModuleStdioPipes,
+    PathHoldPlan, SandboxPort,
 };
 
-use crate::argv::{digest_matches, module_run_argv, CONTAINER_TIME_SECS};
+use crate::argv::{digest_matches, module_run_argv};
 
 pub struct DockerAdapter;
 
@@ -44,16 +44,16 @@ impl SandboxPort for DockerAdapter {
         Err("no handoff".to_string())
     }
 
-    fn start_module(&mut self, plan: &ModuleStartPlan) -> Result<(), String> {
-        start_runtime(plan)
+    fn start_module(&mut self, start: &CheckedStart) -> Result<u64, String> {
+        start_runtime(start.plan())
     }
 
     fn attach_stdio(&mut self) -> Result<ModuleStdioPipes, String> {
         attach_runtime()
     }
 
-    fn stop_module(&mut self) -> Result<(), String> {
-        stop_runtime()
+    fn stop_module(&mut self, generation: u64) -> Result<(), String> {
+        stop_generation(generation)
     }
 }
 
@@ -72,7 +72,7 @@ pub(crate) fn docker_image_ref(name: &str, digest: &str) -> Result<String, Strin
     meldi_core::local_image_ref(name, digest)
 }
 
-fn start_runtime(plan: &ModuleStartPlan) -> Result<(), String> {
+fn start_runtime(plan: &ModuleStartPlan) -> Result<u64, String> {
     if plan.runtime() != ContainerRuntime::Docker {
         return Err("runtime mismatch".to_string());
     }
@@ -81,19 +81,14 @@ fn start_runtime(plan: &ModuleStartPlan) -> Result<(), String> {
     confirm_local_image(plan.image().name(), plan.image().digest())?;
     let seq = NAME_SEQ.fetch_add(1, Ordering::Relaxed);
     let name = format!("meldi-d-{}-{}", std::process::id(), seq);
-    let generation = GENERATION.fetch_add(1, Ordering::Relaxed);
-    {
-        let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
-        if guard.is_some() {
-            return Err("module already running".to_string());
+    let generation = reserve_state(&name)?;
+    let argv = match module_run_argv(plan, &name) {
+        Ok(argv) => argv,
+        Err(err) => {
+            clear_reserved(&name, generation);
+            return Err(err);
         }
-        *guard = Some(RunState {
-            name: name.clone(),
-            generation,
-            attach: None,
-        });
-    }
-    let argv = module_run_argv(plan, &name)?;
+    };
     let output = Command::new("docker")
         .args(&argv)
         .stdin(Stdio::null())
@@ -111,8 +106,22 @@ fn start_runtime(plan: &ModuleStartPlan) -> Result<(), String> {
             return Err("docker missing".to_string());
         }
     }
-    spawn_host_kill(name, generation);
-    Ok(())
+    spawn_host_kill(name, generation, plan.kill_secs());
+    Ok(generation)
+}
+
+fn reserve_state(name: &str) -> Result<u64, String> {
+    let generation = GENERATION.fetch_add(1, Ordering::Relaxed);
+    let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
+    if guard.is_some() {
+        return Err("module already running".to_string());
+    }
+    *guard = Some(RunState {
+        name: name.to_string(),
+        generation,
+        attach: None,
+    });
+    Ok(generation)
 }
 
 fn clear_reserved(name: &str, generation: u64) {
@@ -128,7 +137,7 @@ fn clear_reserved(name: &str, generation: u64) {
 }
 
 fn attach_runtime() -> Result<ModuleStdioPipes, String> {
-    let name = {
+    let (name, generation) = {
         let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
         let Some(state) = guard.as_mut() else {
             return Err("no stdio".to_string());
@@ -136,15 +145,15 @@ fn attach_runtime() -> Result<ModuleStdioPipes, String> {
         if state.attach.is_some() {
             return Err("missing pipe".to_string());
         }
-        state.name.clone()
+        (state.name.clone(), state.generation)
     };
-    let (child, pipes) = crate::podman::attach_container_stdio("docker", &name)?;
+    let (child, pipes) = crate::podman::attach_container_stdio("docker", &name, generation)?;
     let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
     let Some(state) = guard.as_mut() else {
         drop_attach(child);
         return Err("no stdio".to_string());
     };
-    if state.name != name {
+    if state.name != name || state.generation != generation {
         drop_attach(child);
         return Err("no stdio".to_string());
     }
@@ -152,10 +161,13 @@ fn attach_runtime() -> Result<ModuleStdioPipes, String> {
     Ok(pipes)
 }
 
-pub(crate) fn stop_runtime() -> Result<(), String> {
+pub(crate) fn stop_generation(generation: u64) -> Result<(), String> {
     let state = {
         let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
-        guard.take()
+        match guard.as_ref() {
+            Some(state) if state.generation == generation => guard.take(),
+            _ => None,
+        }
     };
     let Some(mut state) = state else {
         return Ok(());
@@ -167,14 +179,27 @@ pub(crate) fn stop_runtime() -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn stop_if_generation(generation: u64, name: &str) -> Result<(), String> {
+    let matches = STATE.lock().ok().is_some_and(|guard| {
+        guard
+            .as_ref()
+            .is_some_and(|state| state.generation == generation && state.name == name)
+    });
+    if matches {
+        stop_generation(generation)
+    } else {
+        Ok(())
+    }
+}
+
 fn drop_attach(mut child: Child) {
     let _ = child.kill();
     let _ = child.wait();
 }
 
-fn spawn_host_kill(name: String, generation: u64) {
+fn spawn_host_kill(name: String, generation: u64, kill_secs: u64) {
     thread::spawn(move || {
-        thread::sleep(Duration::from_secs(CONTAINER_TIME_SECS));
+        thread::sleep(Duration::from_secs(kill_secs));
         let still = STATE
             .lock()
             .ok()
@@ -328,9 +353,8 @@ mod tests {
         .expect("image");
         let plan = ModuleStartPlan::new(ContainerRuntime::Podman, image, false, "docker", "echo")
             .expect("plan");
-        let mut adapter = DockerAdapter;
         assert_eq!(
-            adapter.start_module(&plan).expect_err("mismatch"),
+            start_runtime(&plan).expect_err("mismatch"),
             "runtime mismatch"
         );
     }
@@ -342,7 +366,7 @@ mod tests {
             panic!("docker absent; missing-image test did not run and is not a pass");
         }
         let mut adapter = DockerAdapter;
-        let err = adapter.start_module(&dummy_plan()).expect_err("missing");
+        let err = start_runtime(&dummy_plan()).expect_err("missing");
         assert!(
             err == "local image missing"
                 || err == "docker start failed"
@@ -397,7 +421,7 @@ mod tests {
         let held = manifest();
         let bound = ModuleApproval::bind(Approval::Allow, &held, &plan);
         let mut audit = MemoryAudit::new();
-        start_checked(
+        let generation = start_checked(
             &bound,
             &held,
             false,
@@ -408,7 +432,7 @@ mod tests {
         )
         .expect("start");
         let report = wait_for_escape_out(&fixture.scratch);
-        let _ = adapter.stop_module();
+        let _ = adapter.stop_module(generation);
         assert!(report.contains("marker=denied"), "{report}");
         assert!(report.contains("write_root=denied"), "{report}");
         assert!(report.contains("write_scratch=open"), "{report}");
@@ -458,5 +482,52 @@ mod tests {
         let _ = Command::new("docker")
             .args(["rmi", "-f", "--", &fixture.image_name])
             .status();
+    }
+
+    fn clear_test_state() {
+        if let Ok(mut guard) = STATE.lock() {
+            *guard = None;
+        }
+    }
+
+    fn current_generation() -> Option<u64> {
+        STATE
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|state| state.generation))
+    }
+
+    #[test]
+    fn argv_fail_after_reserve_clears_docker_state() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        clear_test_state();
+        let plan = dummy_plan();
+        let generation = reserve_state("-bad").expect("reserve");
+        assert!(has_running());
+        let err = match module_run_argv(&plan, "-bad") {
+            Ok(_) => panic!("argv"),
+            Err(err) => {
+                clear_reserved("-bad", generation);
+                err
+            }
+        };
+        assert_eq!(err, "bad container name");
+        assert!(!has_running());
+    }
+
+    #[test]
+    fn stale_docker_cleanup_does_not_stop_the_current_container() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        clear_test_state();
+        *STATE.lock().unwrap_or_else(|err| err.into_inner()) = Some(RunState {
+            name: "meldi-d-current".to_string(),
+            generation: 9,
+            attach: None,
+        });
+        stop_if_generation(3, "meldi-d-old").expect("stale name");
+        stop_generation(3).expect("stale generation");
+        assert_eq!(current_generation(), Some(9));
+        stop_generation(9).expect("own generation");
+        assert!(!has_running());
     }
 }

@@ -773,10 +773,7 @@ fn adapter_error_follows_the_check() {
             Err("adapter refused".to_string())
         }
 
-        fn start_module(
-            &mut self,
-            _plan: &crate::module_gate::ModuleStartPlan,
-        ) -> Result<(), String> {
+        fn start_module(&mut self, _start: &crate::port::CheckedStart) -> Result<u64, String> {
             Err("adapter refused".to_string())
         }
 
@@ -784,7 +781,7 @@ fn adapter_error_follows_the_check() {
             Err("no stdio".to_string())
         }
 
-        fn stop_module(&mut self) -> Result<(), String> {
+        fn stop_module(&mut self, _generation: u64) -> Result<(), String> {
             Err("adapter refused".to_string())
         }
     }

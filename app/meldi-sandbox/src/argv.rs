@@ -9,7 +9,6 @@ use meldi_core::{confirm_scratch_mount, local_image_ref, ModuleStartPlan};
 pub(crate) const CONTAINER_CPUS: &str = "1";
 pub(crate) const CONTAINER_MEMORY: &str = "128m";
 pub(crate) const CONTAINER_PIDS: &str = "32";
-pub(crate) const CONTAINER_TIME_SECS: u64 = 30;
 pub(crate) const CONTAINER_USER: &str = "65534:65534";
 pub(crate) const CONTAINER_PULL: &str = "never";
 pub(crate) const CONTAINER_SCRATCH_GUEST: &str = "/scratch";

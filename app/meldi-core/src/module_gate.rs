@@ -7,7 +7,7 @@
 
 use crate::contract::PermissionManifest;
 use crate::grant::{check_network_grant, Approval, CoreDeny};
-use crate::port::SandboxPort;
+use crate::port::{CheckedStart, SandboxPort};
 use crate::safety::{AuditPort, AuditRow, Outcome};
 
 /// Shipped container runtimes. ADR-0008 keeps both.
@@ -69,6 +69,7 @@ pub struct ModuleStartPlan {
     profile_id: String,
     module_id: String,
     scratch_host: String,
+    kill_secs: u64,
 }
 
 impl ModuleStartPlan {
@@ -94,7 +95,14 @@ impl ModuleStartPlan {
             profile_id: profile_id.to_string(),
             module_id: module_id.to_string(),
             scratch_host,
+            kill_secs: default_kill_secs(),
         })
+    }
+
+    /// Set the host kill limit. A value of 0 or a value above the cap uses the cap.
+    pub fn with_kill_secs(mut self, secs: u64) -> Self {
+        self.kill_secs = cap_kill_secs(secs);
+        self
     }
 
     pub fn runtime(&self) -> ContainerRuntime {
@@ -120,6 +128,22 @@ impl ModuleStartPlan {
     pub fn scratch_host(&self) -> &str {
         &self.scratch_host
     }
+
+    pub fn kill_secs(&self) -> u64 {
+        self.kill_secs
+    }
+}
+
+fn default_kill_secs() -> u64 {
+    30
+}
+
+fn cap_kill_secs(secs: u64) -> u64 {
+    if secs == 0 || secs > default_kill_secs() {
+        default_kill_secs()
+    } else {
+        secs
+    }
 }
 
 /// Owner approval bound to one digest, one manifest, and one plan.
@@ -134,6 +158,7 @@ pub struct ModuleApproval {
     profile_id: String,
     module_id: String,
     scratch_host: String,
+    kill_secs: u64,
 }
 
 impl ModuleApproval {
@@ -148,6 +173,7 @@ impl ModuleApproval {
             profile_id: plan.profile_id().to_string(),
             module_id: plan.module_id().to_string(),
             scratch_host: plan.scratch_host().to_string(),
+            kill_secs: plan.kill_secs(),
         }
     }
 
@@ -164,6 +190,7 @@ impl ModuleApproval {
             && self.profile_id == plan.profile_id()
             && self.module_id == plan.module_id()
             && self.scratch_host == plan.scratch_host()
+            && self.kill_secs == plan.kill_secs()
     }
 }
 
@@ -199,7 +226,7 @@ pub fn start_checked(
     port: &mut dyn SandboxPort,
     audit: &mut dyn AuditPort,
     owner_id: &str,
-) -> Result<(), ModuleGateError> {
+) -> Result<u64, ModuleGateError> {
     if let Err(err) = check_bound_start(approval, manifest, offline_only, plan) {
         let _ = audit.append(AuditRow::module_event(
             owner_id,
@@ -208,16 +235,21 @@ pub fn start_checked(
         ));
         return Err(err);
     }
-    match port.start_module(plan) {
-        Ok(()) => {
-            audit
+    let token = CheckedStart::issue(plan);
+    match port.start_module(&token) {
+        Ok(generation) => {
+            if audit
                 .append(AuditRow::module_event(
                     owner_id,
                     Outcome::Allow,
                     "module-start",
                 ))
-                .map_err(|_| ModuleGateError::Audit)?;
-            Ok(())
+                .is_err()
+            {
+                let _ = port.stop_module(generation);
+                return Err(ModuleGateError::Audit);
+            }
+            Ok(generation)
         }
         Err(err) => {
             let _ = audit.append(AuditRow::module_event(
@@ -232,16 +264,20 @@ pub fn start_checked(
 
 pub fn stop_checked(
     port: &mut dyn SandboxPort,
+    generation: u64,
     audit: &mut dyn AuditPort,
     owner_id: &str,
 ) -> Result<(), ModuleGateError> {
-    let stop = port.stop_module().map_err(|err| map_adapter_error(&err));
+    let stop = port
+        .stop_module(generation)
+        .map_err(|err| map_adapter_error(&err));
+    let outcome = if stop.is_ok() {
+        Outcome::Allow
+    } else {
+        Outcome::Deny
+    };
     audit
-        .append(AuditRow::module_event(
-            owner_id,
-            Outcome::Allow,
-            "module-stop",
-        ))
+        .append(AuditRow::module_event(owner_id, outcome, "module-stop"))
         .map_err(|_| ModuleGateError::Audit)?;
     stop
 }
@@ -581,5 +617,128 @@ mod tests {
             check_bound_start(&bound, &held, false, &other).expect_err("mismatch"),
             ModuleGateError::OwnerDenied
         );
+    }
+
+    #[test]
+    fn start_issues_a_checked_token_only_after_allow() {
+        let mut spy = SpyPort::default();
+        let mut audit = MemoryAudit::new();
+        let held = manifest(false);
+        let start = plan(false);
+        let bound = ModuleApproval::bind(Approval::Deny, &held, &start);
+        let err = start_checked(&bound, &held, false, &start, &mut spy, &mut audit, "owner")
+            .expect_err("deny");
+        assert_eq!(err, ModuleGateError::OwnerDenied);
+        assert_eq!(spy.start_calls, 0);
+        assert!(spy.last_token_module.is_none());
+        let err = start_checked(
+            &allow(&start, &held),
+            &held,
+            false,
+            &start,
+            &mut spy,
+            &mut audit,
+            "owner",
+        )
+        .expect_err("stub");
+        assert_eq!(err, ModuleGateError::Adapter);
+        assert_eq!(spy.start_calls, 1);
+        assert_eq!(spy.last_token_module.as_deref(), Some("echo"));
+    }
+
+    struct OkStart {
+        stop_calls: u32,
+        last_generation: Option<u64>,
+    }
+
+    impl SandboxPort for OkStart {
+        fn apply_granted_path(&mut self, _plan: &crate::hold::PathHoldPlan) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn start_module(&mut self, _start: &crate::port::CheckedStart) -> Result<u64, String> {
+            Ok(7)
+        }
+
+        fn attach_stdio(&mut self) -> Result<crate::port::ModuleStdioPipes, String> {
+            Err("no stdio".to_string())
+        }
+
+        fn stop_module(&mut self, generation: u64) -> Result<(), String> {
+            self.stop_calls += 1;
+            self.last_generation = Some(generation);
+            Ok(())
+        }
+    }
+
+    struct FailAudit;
+
+    impl AuditPort for FailAudit {
+        fn append(&mut self, _row: AuditRow) -> Result<(), crate::safety::AuditError> {
+            Err(crate::safety::AuditError)
+        }
+    }
+
+    #[test]
+    fn a_failed_start_audit_stops_the_module() {
+        let mut port = OkStart {
+            stop_calls: 0,
+            last_generation: None,
+        };
+        let mut audit = FailAudit;
+        let held = manifest(false);
+        let start = plan(false);
+        let err = start_checked(
+            &allow(&start, &held),
+            &held,
+            false,
+            &start,
+            &mut port,
+            &mut audit,
+            "owner",
+        )
+        .expect_err("audit");
+        assert_eq!(err, ModuleGateError::Audit);
+        assert_eq!(port.stop_calls, 1);
+        assert_eq!(port.last_generation, Some(7));
+    }
+
+    struct FailStop;
+
+    impl SandboxPort for FailStop {
+        fn apply_granted_path(&mut self, _plan: &crate::hold::PathHoldPlan) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn start_module(&mut self, _start: &crate::port::CheckedStart) -> Result<u64, String> {
+            Err("stub".to_string())
+        }
+
+        fn attach_stdio(&mut self) -> Result<crate::port::ModuleStdioPipes, String> {
+            Err("no stdio".to_string())
+        }
+
+        fn stop_module(&mut self, _generation: u64) -> Result<(), String> {
+            Err("stop failed".to_string())
+        }
+    }
+
+    #[test]
+    fn a_failed_stop_is_audited_as_deny() {
+        let mut port = FailStop;
+        let mut audit = MemoryAudit::new();
+        let err = stop_checked(&mut port, 3, &mut audit, "owner").expect_err("stop");
+        assert_eq!(err, ModuleGateError::Adapter);
+        assert_eq!(audit.rows[0].action(), "module-stop");
+        assert_eq!(audit.rows[0].outcome(), Outcome::Deny);
+    }
+
+    #[test]
+    fn kill_secs_uses_a_capped_default() {
+        let start = plan(false);
+        assert_eq!(start.kill_secs(), 30);
+        assert_eq!(start.clone().with_kill_secs(0).kill_secs(), 30);
+        assert_eq!(start.clone().with_kill_secs(90).kill_secs(), 30);
+        assert_eq!(start.with_kill_secs(5).kill_secs(), 5);
     }
 }

@@ -29,6 +29,7 @@ use crate::module_gate::{
 };
 use crate::port::SandboxPort;
 use crate::safety::AuditPort;
+use crate::safety::Outcome;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModuleHostError {
@@ -102,22 +103,28 @@ pub struct ModuleSession<'a> {
     manifest: PermissionManifest,
     audit: &'a mut dyn AuditPort,
     owner_id: String,
+    generation: u64,
     closed: bool,
 }
 
 impl ModuleSession<'_> {
     /// Exchange one request. The start check already ran.
+    /// Any error closes the session.
     pub fn call(&mut self, request_line: &str) -> Result<String, ModuleHostError> {
         if self.closed {
             return Err(ModuleHostError::Closed);
         }
-        call_with_stdio(
+        let result = call_with_stdio(
             Approval::Allow,
             &self.manifest,
             request_line,
             self.io.as_mut(),
             MODULE_TIMEOUT,
-        )
+        );
+        if result.is_err() {
+            let _ = self.close();
+        }
+        result
     }
 
     /// Stop the module. A second close is a no-op.
@@ -126,13 +133,23 @@ impl ModuleSession<'_> {
             return Ok(());
         }
         self.closed = true;
-        stop_checked(self.port, self.audit, &self.owner_id).map_err(ModuleHostError::Gate)
+        stop_checked(self.port, self.generation, self.audit, &self.owner_id)
+            .map_err(ModuleHostError::Gate)
     }
 }
 
 impl Drop for ModuleSession<'_> {
     fn drop(&mut self) {
-        let _ = self.close();
+        if self.closed {
+            return;
+        }
+        if self.close().is_err() {
+            let _ = self.audit.append(crate::safety::AuditRow::module_event(
+                &self.owner_id,
+                Outcome::Deny,
+                "module-stop",
+            ));
+        }
     }
 }
 
@@ -147,7 +164,7 @@ pub fn start_session<'a>(
     audit: &'a mut dyn AuditPort,
     owner_id: &str,
 ) -> Result<ModuleSession<'a>, ModuleHostError> {
-    start_checked(
+    let generation = start_checked(
         approval,
         manifest,
         offline_only,
@@ -160,7 +177,7 @@ pub fn start_session<'a>(
     let (stdout, stdin) = match port.attach_stdio() {
         Ok(pipes) => pipes,
         Err(_) => {
-            let _ = stop_checked(port, audit, owner_id);
+            let _ = stop_checked(port, generation, audit, owner_id);
             return Err(ModuleHostError::NoStdio);
         }
     };
@@ -170,6 +187,7 @@ pub fn start_session<'a>(
         manifest: manifest.clone(),
         audit,
         owner_id: owner_id.to_string(),
+        generation,
         closed: false,
     })
 }
@@ -431,16 +449,16 @@ mod tests {
             Ok(())
         }
 
-        fn start_module(&mut self, _plan: &ModuleStartPlan) -> Result<(), String> {
+        fn start_module(&mut self, _start: &crate::port::CheckedStart) -> Result<u64, String> {
             self.start_calls += 1;
-            Ok(())
+            Ok(1)
         }
 
         fn attach_stdio(&mut self) -> Result<crate::port::ModuleStdioPipes, String> {
             Err("no stdio".to_string())
         }
 
-        fn stop_module(&mut self) -> Result<(), String> {
+        fn stop_module(&mut self, _generation: u64) -> Result<(), String> {
             self.stop_calls += 1;
             Ok(())
         }
@@ -599,5 +617,64 @@ mod tests {
         )
         .expect_err("eof");
         assert_eq!(err, ModuleHostError::Frame(JsonRpcError::NotObject));
+    }
+
+    struct PipePort {
+        stop_calls: u32,
+        reply: Vec<u8>,
+    }
+
+    impl SandboxPort for PipePort {
+        fn apply_granted_path(&mut self, _plan: &crate::hold::PathHoldPlan) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn start_module(&mut self, _start: &crate::port::CheckedStart) -> Result<u64, String> {
+            Ok(4)
+        }
+
+        fn attach_stdio(&mut self) -> Result<crate::port::ModuleStdioPipes, String> {
+            Ok((
+                Box::new(Cursor::new(self.reply.clone())),
+                Box::new(Vec::<u8>::new()),
+            ))
+        }
+
+        fn stop_module(&mut self, generation: u64) -> Result<(), String> {
+            assert_eq!(generation, 4);
+            self.stop_calls += 1;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_call_error_closes_the_session() {
+        let mut port = PipePort {
+            stop_calls: 0,
+            reply: b"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":\"ping\"}\n".to_vec(),
+        };
+        let mut audit = MemoryAudit::new();
+        let held = manifest();
+        let start = plan();
+        let mut session = start_session(
+            &allow(&start, &held),
+            &held,
+            false,
+            &start,
+            &mut port,
+            &mut audit,
+            "owner",
+        )
+        .expect("session");
+        let err = session
+            .call("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}\n")
+            .expect_err("id");
+        assert_eq!(err, ModuleHostError::IdMismatch);
+        let err = session
+            .call("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}\n")
+            .expect_err("closed");
+        assert_eq!(err, ModuleHostError::Closed);
+        drop(session);
+        assert_eq!(port.stop_calls, 1);
     }
 }

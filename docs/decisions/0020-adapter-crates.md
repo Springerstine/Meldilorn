@@ -62,3 +62,7 @@ Zachary approved Option B on 2026-12-11 at 08:53 CT. The approval is an owner ch
 ## Architecture lesson
 
 Put the HTTP client and the database behind ports. Let the shell build them. Do not export host file helpers to the page.
+
+## Amendment
+
+2026-12-29. Approval source: Zachary, Dec 29, 2026 5:45 AM ET, in Dev Tech Lead chat. This note records the owner approval for the DA-P53-1 adapter move. The accepted text above stays.

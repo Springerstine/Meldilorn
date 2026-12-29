@@ -11,8 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::hold::{HoldError, PathHoldPlan};
-use crate::module_gate::ModuleStartPlan;
-use crate::port::{ModuleStdioPipes, SandboxPort};
+use crate::port::{CheckedStart, ModuleStdioPipes, SandboxPort};
 
 pub(crate) struct ContainerAdapter;
 
@@ -22,7 +21,7 @@ impl SandboxPort for ContainerAdapter {
         Err("no handoff".to_string())
     }
 
-    fn start_module(&mut self, _plan: &ModuleStartPlan) -> Result<(), String> {
+    fn start_module(&mut self, _start: &CheckedStart) -> Result<u64, String> {
         Err("adapter missing".to_string())
     }
 
@@ -30,7 +29,7 @@ impl SandboxPort for ContainerAdapter {
         Err("no stdio".to_string())
     }
 
-    fn stop_module(&mut self) -> Result<(), String> {
+    fn stop_module(&mut self, _generation: u64) -> Result<(), String> {
         Ok(())
     }
 }

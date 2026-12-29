@@ -15,17 +15,35 @@ use crate::module_gate::ModuleStartPlan;
 /// Stdin and stdout of one started module. A missing pipe fails closed.
 pub type ModuleStdioPipes = (Box<dyn Read + Send>, Box<dyn Write + Send>);
 
+/// Proof that the core permission check passed.
+/// Only this crate can create the token. An adapter cannot start without it.
+pub struct CheckedStart {
+    plan: ModuleStartPlan,
+}
+
+impl CheckedStart {
+    pub(crate) fn issue(plan: &ModuleStartPlan) -> Self {
+        Self { plan: plan.clone() }
+    }
+
+    pub fn plan(&self) -> &ModuleStartPlan {
+        &self.plan
+    }
+}
+
 pub trait SandboxPort {
     fn apply_granted_path(&mut self, plan: &PathHoldPlan) -> Result<(), String>;
 
-    /// Start one module after the core check. A stub fails closed.
-    fn start_module(&mut self, plan: &ModuleStartPlan) -> Result<(), String>;
+    /// Start one module after the core check. The token is required.
+    /// A stub fails closed. The return value is the session generation.
+    fn start_module(&mut self, start: &CheckedStart) -> Result<u64, String>;
 
     /// Attach stdin and stdout of the started module. A missing pipe fails closed.
     fn attach_stdio(&mut self) -> Result<ModuleStdioPipes, String>;
 
-    /// Stop one module that this adapter started. A stub fails closed.
-    fn stop_module(&mut self) -> Result<(), String>;
+    /// Stop the module that matches this generation. A stub fails closed.
+    /// A stale generation must not stop the current module.
+    fn stop_module(&mut self, generation: u64) -> Result<(), String>;
 }
 
 pub(crate) struct NopPort;
@@ -35,7 +53,7 @@ impl SandboxPort for NopPort {
         Ok(())
     }
 
-    fn start_module(&mut self, _plan: &ModuleStartPlan) -> Result<(), String> {
+    fn start_module(&mut self, _start: &CheckedStart) -> Result<u64, String> {
         Err("stub".to_string())
     }
 
@@ -43,7 +61,7 @@ impl SandboxPort for NopPort {
         Err("no stdio".to_string())
     }
 
-    fn stop_module(&mut self) -> Result<(), String> {
+    fn stop_module(&mut self, _generation: u64) -> Result<(), String> {
         Err("stub".to_string())
     }
 }
@@ -56,6 +74,7 @@ pub(crate) struct SpyPort {
     pub stop_calls: u32,
     pub last_hold: Option<PathHold>,
     pub last_args: Vec<String>,
+    pub last_token_module: Option<String>,
 }
 
 #[cfg(test)]
@@ -67,8 +86,9 @@ impl SandboxPort for SpyPort {
         Ok(())
     }
 
-    fn start_module(&mut self, _plan: &ModuleStartPlan) -> Result<(), String> {
+    fn start_module(&mut self, start: &CheckedStart) -> Result<u64, String> {
         self.start_calls += 1;
+        self.last_token_module = Some(start.plan().module_id().to_string());
         Err("stub".to_string())
     }
 
@@ -76,7 +96,7 @@ impl SandboxPort for SpyPort {
         Err("no stdio".to_string())
     }
 
-    fn stop_module(&mut self) -> Result<(), String> {
+    fn stop_module(&mut self, _generation: u64) -> Result<(), String> {
         self.stop_calls += 1;
         Err("stub".to_string())
     }
