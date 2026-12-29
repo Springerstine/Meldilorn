@@ -12,6 +12,10 @@ description = "Meldilorn local model client and trust verifier. Loopback only. T
 aws-lc-rs = { version = "=1.19.0", default-features = false, features = ["aws-lc-sys", "alloc"] }
 meldi-core = { path = "../meldi-core" }
 rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
+# Native Windows and macOS roots. Project crates keep forbid(unsafe_code).
+# The crate loads the OS store. Linux keeps the three PEM paths.
+# https://docs.rs/rustls-native-certs/latest/rustls_native_certs/
+rustls-native-certs = { version = "=0.8.5", default-features = false }
 ureq = { version = ">=3.6.0, <4", default-features = false, features = ["rustls-no-provider"] }
 
 [dev-dependencies]

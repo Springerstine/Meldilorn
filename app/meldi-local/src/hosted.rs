@@ -43,8 +43,8 @@ const ANTHROPIC_VERSION: &str = "2026-10-21";
 const ANTHROPIC_MAX_TOKENS: u32 = 1024;
 
 /// Linux PEM roots. This client reads only these three files.
-/// It does not load the native OS trust store.
-/// If none of these files exists, TLS fails closed.
+/// Windows and macOS load the OS trust store through `native_roots`.
+/// If the store is missing, TLS fails closed.
 const CA_BUNDLES: &[&str] = &[
     "/etc/ssl/certs/ca-certificates.crt",
     "/etc/pki/tls/certs/ca-bundle.crt",
@@ -384,9 +384,16 @@ fn json_string(text: &str) -> String {
     out
 }
 
-/// Load PEM roots from the three Linux bundle paths only.
-/// A host with no file at those paths cannot open a hosted TLS session.
+/// Load hosted TLS roots.
+/// Linux reads the three PEM bundle paths only.
+/// Windows and macOS call the native-root stub. Wave 0 fails closed there.
+/// A host with no roots cannot open a hosted TLS session.
 fn load_system_roots() -> Result<RootCertStore, HostedClientError> {
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        return crate::native_roots::load_native_roots();
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     for path in CA_BUNDLES {
         let Ok(bytes) = std::fs::read(path) else {
             continue;

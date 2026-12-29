@@ -1,15 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `SandboxPort` for one granted-path plan.
+//! `SandboxPort` for one granted-path plan and one module start.
 //! The core calls this trait only after the grant check passes.
 //! The trait is crate-private so a caller cannot apply a plan on its own.
+//! The adapter must not replace the core permission check.
 
 #[cfg(test)]
 use crate::hold::PathHold;
 use crate::hold::PathHoldPlan;
+use crate::module_gate::ModuleStartPlan;
 
 pub(crate) trait SandboxPort {
     fn apply_granted_path(&mut self, plan: &PathHoldPlan) -> Result<(), String>;
+
+    /// Start one module after the core check. Wave 0 stubs fail closed.
+    fn start_module(&mut self, plan: &ModuleStartPlan) -> Result<(), String>;
+
+    /// Stop one module that this adapter started. Wave 0 stubs fail closed.
+    fn stop_module(&mut self) -> Result<(), String>;
 }
 
 pub(crate) struct NopPort;
@@ -18,12 +26,22 @@ impl SandboxPort for NopPort {
     fn apply_granted_path(&mut self, _plan: &PathHoldPlan) -> Result<(), String> {
         Ok(())
     }
+
+    fn start_module(&mut self, _plan: &ModuleStartPlan) -> Result<(), String> {
+        Err("stub".to_string())
+    }
+
+    fn stop_module(&mut self) -> Result<(), String> {
+        Err("stub".to_string())
+    }
 }
 
 #[cfg(test)]
 #[derive(Debug, Default)]
 pub(crate) struct SpyPort {
     pub apply_calls: u32,
+    pub start_calls: u32,
+    pub stop_calls: u32,
     pub last_hold: Option<PathHold>,
     pub last_args: Vec<String>,
 }
@@ -35,5 +53,15 @@ impl SandboxPort for SpyPort {
         self.last_hold = Some(plan.hold());
         self.last_args = plan.args().to_vec();
         Ok(())
+    }
+
+    fn start_module(&mut self, _plan: &ModuleStartPlan) -> Result<(), String> {
+        self.start_calls += 1;
+        Err("stub".to_string())
+    }
+
+    fn stop_module(&mut self) -> Result<(), String> {
+        self.stop_calls += 1;
+        Err("stub".to_string())
     }
 }

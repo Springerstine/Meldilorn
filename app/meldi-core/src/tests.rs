@@ -772,6 +772,17 @@ fn adapter_error_follows_the_check() {
             assert!(plan.holds_granted_path_read_only());
             Err("adapter refused".to_string())
         }
+
+        fn start_module(
+            &mut self,
+            _plan: &crate::module_gate::ModuleStartPlan,
+        ) -> Result<(), String> {
+            Err("adapter refused".to_string())
+        }
+
+        fn stop_module(&mut self) -> Result<(), String> {
+            Err("adapter refused".to_string())
+        }
     }
     let err = core
         .apply_read_to(id, &host, SandboxTier::Container, &mut FailPort)

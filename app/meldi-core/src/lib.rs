@@ -22,18 +22,25 @@ mod agent_loop;
 mod bench;
 mod container;
 mod contract;
+mod docker;
+#[cfg(feature = "testkit")]
+pub mod echo_module;
 mod grant;
 mod hold;
 mod host_file;
 pub mod hosted;
 pub mod hosted_profile;
+mod jsonrpc;
 pub mod keystore;
 mod memory;
 mod model;
 mod model_picker;
+mod module_gate;
+mod module_host;
 mod offline;
 mod owner_fs;
 mod persona;
+mod podman;
 mod port;
 mod profile;
 mod safety;
@@ -74,6 +81,9 @@ pub use hosted_profile::{
     hosted_model_value, hosted_ready, parse_hosted_model, HostedKind, HostedModelRef,
     HOSTED_MODEL_KEYS,
 };
+pub use jsonrpc::{
+    parse_line, parse_untrusted_output, JsonRpcError, JSONRPC_LINE_MAX, MODULE_TIMEOUT,
+};
 pub use keystore::{KeyName, KeystoreError, KeystorePort, SecretBytes, HOSTED_PROVIDERS};
 pub use memory::{MemoryError, MemoryMode, MemoryPort, MemoryRow, MemoryStore};
 pub use model::{
@@ -84,6 +94,11 @@ pub use model_picker::{
     endpoint_allowed, parse_local_model, profile_with_model, view_for as model_picker_view,
     DEFAULT_LLAMA_URL, DEFAULT_OLLAMA_URL, LOCAL_KINDS,
 };
+pub use module_gate::{
+    check_module_start, local_image_ref, ContainerRuntime, LocalImage, ModuleGateError,
+    ModuleStartPlan,
+};
+pub use module_host::{check_request_frame, ModuleHostError};
 pub use offline::{
     allow_model_call, allow_profile_run, modules_that_need_network, tool_is_local, url_is_loopback,
 };
