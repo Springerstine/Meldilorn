@@ -52,6 +52,7 @@ const LIST_MAX: usize = 64;
 ///                 network: false,
 ///                 shell: false,
 ///                 secrets: Vec::new(),
+///                 methods: Vec::new(),
 ///                 sandbox_backends: Vec::new(),
 ///             }),
 ///         }
@@ -122,6 +123,7 @@ pub fn run_contract_suite(subject: &dyn ContractSubject) -> Vec<ContractFailure>
 fn check_manifest_lists(manifest: &PermissionManifest, failures: &mut Vec<ContractFailure>) {
     check_list(&manifest.files, failures);
     check_list(&manifest.secrets, failures);
+    check_list(&manifest.methods, failures);
     check_list(&manifest.sandbox_backends, failures);
 }
 
@@ -157,7 +159,7 @@ impl ContractSubject for EchoSample {
     }
 
     fn call(&self) -> Result<String, String> {
-        run_echo_sample()
+        run_echo_sample().map(|text| text.trim_end_matches('\n').to_string())
     }
 }
 
@@ -202,6 +204,7 @@ fn empty_manifest() -> PermissionManifest {
         network: false,
         shell: false,
         secrets: Vec::new(),
+        methods: Vec::new(),
         sandbox_backends: Vec::new(),
     }
 }

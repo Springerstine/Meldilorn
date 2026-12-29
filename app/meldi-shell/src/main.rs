@@ -63,6 +63,8 @@ fn composition_root() {
         as fn(&std::path::Path, &str, &str, &str, &str) -> Result<(), String>;
     let _keystore = keystore as fn() -> meldi_keystore::OsKeystore;
     let _hosted = hosted_client as fn() -> meldi_local::HostedClient;
+    let _podman = podman_adapter as fn() -> meldi_sandbox::PodmanAdapter;
+    let _docker = docker_adapter as fn() -> meldi_sandbox::DockerAdapter;
     let _hosted_ready = hosted_cmd::hosted_commands_ready as fn() -> bool;
     let _hosted_json = hosted_cmd::hosted_view_json as fn(&hosted_cmd::HostedPickerView) -> String;
     let _save_command = persona_cmd::SAVE_COMMAND;
@@ -78,6 +80,14 @@ fn keystore() -> meldi_keystore::OsKeystore {
 
 fn hosted_client() -> meldi_local::HostedClient {
     meldi_local::HostedClient::new().with_store(Box::new(meldi_keystore::OsKeystore))
+}
+
+fn podman_adapter() -> meldi_sandbox::PodmanAdapter {
+    meldi_sandbox::PodmanAdapter
+}
+
+fn docker_adapter() -> meldi_sandbox::DockerAdapter {
+    meldi_sandbox::DockerAdapter
 }
 
 fn memory_store(
@@ -564,17 +574,22 @@ mod tests {
         let _stage = meldi_store::init_staging;
         let _keystore = super::keystore();
         let _hosted = super::hosted_client();
+        let _podman = super::podman_adapter();
+        let _docker = super::docker_adapter();
         super::composition_root();
         let cargo = include_str!("../Cargo.toml");
         assert!(cargo.contains("meldi-local"));
         assert!(cargo.contains("meldi-store"));
         assert!(cargo.contains("meldi-keystore"));
+        assert!(cargo.contains("meldi-sandbox"));
         let ui = include_str!("../../meldi-ui/Cargo.toml");
         assert!(!ui.contains("meldi-local"));
         assert!(!ui.contains("meldi-store"));
         assert!(!ui.contains("meldi-keystore"));
+        assert!(!ui.contains("meldi-sandbox"));
         let core = include_str!("../../meldi-core/Cargo.toml");
         assert!(!core.contains("meldi-keystore"));
+        assert!(!core.contains("meldi-sandbox"));
     }
 
     #[test]

@@ -25,6 +25,7 @@ impl ContractSubject for OwnTool {
                 network: false,
                 shell: false,
                 secrets: Vec::new(),
+                methods: Vec::new(),
                 sandbox_backends: Vec::new(),
             }),
         }
@@ -41,6 +42,7 @@ fn echo_manifest() -> PermissionManifest {
         network: false,
         shell: false,
         secrets: Vec::new(),
+        methods: vec!["echo".to_string()],
         sandbox_backends: vec!["podman".to_string()],
     }
 }
@@ -51,7 +53,7 @@ fn echo_plan() -> ModuleStartPlan {
         "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     )
     .expect("image");
-    ModuleStartPlan::new(ContainerRuntime::Podman, image, false, "/tmp/scratch").expect("plan")
+    ModuleStartPlan::new(ContainerRuntime::Podman, image, false, "suite", "echo").expect("plan")
 }
 
 #[test]
@@ -85,7 +87,7 @@ fn a_second_jsonrpc_line_fails_closed() {
 fn a_long_jsonrpc_line_fails_closed() {
     let mut line = String::from("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"");
     line.push_str(&"a".repeat(JSONRPC_LINE_MAX));
-    line.push_str("\"}");
+    line.push_str("\"}\n");
     assert_eq!(
         parse_untrusted_output(&line),
         Err(meldi_core::JsonRpcError::TooLong)
@@ -102,7 +104,7 @@ fn deny_leaves_the_module_start_closed() {
 #[test]
 fn the_echo_handler_refuses_an_unknown_method() {
     let reply =
-        handle_echo_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"other\"}").expect("reply");
+        handle_echo_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"other\"}\n").expect("reply");
     parse_untrusted_output(&reply).expect("output");
     assert!(reply.contains("Method not found"));
 }

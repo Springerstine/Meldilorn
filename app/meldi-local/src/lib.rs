@@ -13,6 +13,7 @@
 mod answer;
 mod hosted;
 mod listen;
+#[cfg(any(windows, target_os = "macos"))]
 mod native_roots;
 mod sse;
 mod tls;
@@ -20,6 +21,7 @@ mod trust;
 
 pub use answer::read_answer_text;
 pub use hosted::{HostedClient, HostedHttpReply, HostedTransport, LiveHostedTransport};
+#[cfg(any(windows, target_os = "macos"))]
 pub use native_roots::load_native_roots;
 
 pub use listen::{health_is_pq, request_health, ListenError, LoopbackListener};

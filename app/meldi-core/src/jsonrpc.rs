@@ -65,7 +65,7 @@ pub fn parse_line(line: &str) -> Result<&str, JsonRpcError> {
 /// Parse untrusted module output. The object must be a JSON-RPC response.
 pub fn parse_untrusted_output(line: &str) -> Result<&str, JsonRpcError> {
     let trimmed = parse_line(line)?;
-    parse_response(trimmed)?;
+    parse_response(line)?;
     Ok(trimmed)
 }
 
@@ -118,7 +118,9 @@ pub(crate) fn encode_id(id: &JsonValue) -> Result<String, JsonRpcError> {
 }
 
 fn frame_body(line: &str) -> Result<&str, JsonRpcError> {
-    let trimmed = line.strip_suffix('\n').unwrap_or(line);
+    let Some(trimmed) = line.strip_suffix('\n') else {
+        return Err(JsonRpcError::NotObject);
+    };
     if trimmed.is_empty() {
         return Err(JsonRpcError::Empty);
     }
@@ -531,32 +533,39 @@ mod tests {
     fn a_long_line_fails_closed() {
         let mut line = String::from("{\"jsonrpc\":\"2.0\",\"pad\":\"");
         line.push_str(&"a".repeat(JSONRPC_LINE_MAX));
-        line.push_str("\"}");
+        line.push_str("\"}\n");
         assert_eq!(parse_untrusted_output(&line), Err(JsonRpcError::TooLong));
     }
 
     #[test]
     fn a_request_is_not_untrusted_output() {
-        let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}";
+        let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}\n";
         assert_eq!(parse_untrusted_output(line), Err(JsonRpcError::NotResponse));
         parse_request(line).expect("request");
     }
 
     #[test]
     fn duplicate_keys_fail_closed() {
-        let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"id\":2,\"result\":\"ok\"}";
+        let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"id\":2,\"result\":\"ok\"}\n";
         assert_eq!(parse_line(line), Err(JsonRpcError::DuplicateKey));
     }
 
     #[test]
     fn a_control_character_in_output_fails_closed() {
-        let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"ok\\u0001\"}";
+        let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"ok\\u0001\"}\n";
         assert_eq!(parse_untrusted_output(line), Err(JsonRpcError::ControlChar));
     }
 
     #[test]
     fn a_broken_object_fails_closed() {
-        let line = "{\"jsonrpc\":\"2.0\",\"id\":1,}";
+        let line = "{\"jsonrpc\":\"2.0\",\"id\":1,}\n";
         assert_eq!(parse_line(line), Err(JsonRpcError::BadJson));
+    }
+
+    #[test]
+    fn eof_without_newline_fails_closed() {
+        let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"ok\"}";
+        assert_eq!(parse_line(line), Err(JsonRpcError::NotObject));
+        assert_eq!(parse_untrusted_output(line), Err(JsonRpcError::NotObject));
     }
 }

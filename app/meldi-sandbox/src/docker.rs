@@ -13,11 +13,14 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
-use crate::hold::PathHoldPlan;
-use crate::module_gate::{ContainerRuntime, ModuleStartPlan};
-use crate::port::{ModuleStdioPipes, SandboxPort};
+use meldi_core::{
+    confirm_scratch_mount, ContainerRuntime, ModuleStartPlan, ModuleStdioPipes, PathHoldPlan,
+    SandboxPort,
+};
 
-pub(crate) struct DockerAdapter;
+use crate::argv::{digest_matches, module_run_argv, CONTAINER_TIME_SECS};
+
+pub struct DockerAdapter;
 
 struct RunState {
     name: String,
@@ -54,6 +57,7 @@ impl SandboxPort for DockerAdapter {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn has_running() -> bool {
     STATE
         .lock()
@@ -63,47 +67,64 @@ pub(crate) fn has_running() -> bool {
 }
 
 /// Local image reference. The digest pin is required.
+#[allow(dead_code)]
 pub(crate) fn docker_image_ref(name: &str, digest: &str) -> Result<String, String> {
-    crate::module_gate::local_image_ref(name, digest)
+    meldi_core::local_image_ref(name, digest)
 }
 
 fn start_runtime(plan: &ModuleStartPlan) -> Result<(), String> {
     if plan.runtime() != ContainerRuntime::Docker {
         return Err("runtime mismatch".to_string());
     }
-    crate::container::check_scratch_host(plan.scratch_host())?;
+    confirm_scratch_mount(plan.scratch_host())?;
     ensure_scratch(plan.scratch_host())?;
     confirm_local_image(plan.image().name(), plan.image().digest())?;
-    {
-        let guard = STATE.lock().map_err(|_| "lock".to_string())?;
-        if guard.is_some() {
-            return Err("module already running".to_string());
-        }
-    }
     let seq = NAME_SEQ.fetch_add(1, Ordering::Relaxed);
     let name = format!("meldi-d-{}-{}", std::process::id(), seq);
-    let argv = crate::container::module_run_argv(plan, &name)?;
-    let output = Command::new("docker")
-        .args(&argv)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|_| "docker missing".to_string())?;
-    if !output.status.success() {
-        return Err("docker start failed".to_string());
-    }
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed);
     {
         let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
+        if guard.is_some() {
+            return Err("module already running".to_string());
+        }
         *guard = Some(RunState {
             name: name.clone(),
             generation,
             attach: None,
         });
     }
+    let argv = module_run_argv(plan, &name)?;
+    let output = Command::new("docker")
+        .args(&argv)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output();
+    match output {
+        Ok(output) if output.status.success() => {}
+        Ok(_) => {
+            clear_reserved(&name, generation);
+            return Err("docker start failed".to_string());
+        }
+        Err(_) => {
+            clear_reserved(&name, generation);
+            return Err("docker missing".to_string());
+        }
+    }
     spawn_host_kill(name, generation);
     Ok(())
+}
+
+fn clear_reserved(name: &str, generation: u64) {
+    if let Ok(mut guard) = STATE.lock() {
+        if guard
+            .as_ref()
+            .is_some_and(|state| state.generation == generation && state.name == name)
+        {
+            *guard = None;
+        }
+    }
+    kill_and_remove(name);
 }
 
 fn attach_runtime() -> Result<ModuleStdioPipes, String> {
@@ -131,7 +152,7 @@ fn attach_runtime() -> Result<ModuleStdioPipes, String> {
     Ok(pipes)
 }
 
-fn stop_runtime() -> Result<(), String> {
+pub(crate) fn stop_runtime() -> Result<(), String> {
     let state = {
         let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
         guard.take()
@@ -153,7 +174,7 @@ fn drop_attach(mut child: Child) {
 
 fn spawn_host_kill(name: String, generation: u64) {
     thread::spawn(move || {
-        thread::sleep(Duration::from_secs(crate::container::CONTAINER_TIME_SECS));
+        thread::sleep(Duration::from_secs(CONTAINER_TIME_SECS));
         let still = STATE
             .lock()
             .ok()
@@ -195,13 +216,13 @@ fn spawn_host_kill(name: String, generation: u64) {
 
 fn kill_and_remove(name: &str) {
     let _ = Command::new("docker")
-        .args(["kill", name])
+        .args(["kill", "--", name])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
     let _ = Command::new("docker")
-        .args(["rm", "-f", name])
+        .args(["rm", "-f", "--", name])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -209,18 +230,12 @@ fn kill_and_remove(name: &str) {
 }
 
 fn ensure_scratch(path: &str) -> Result<(), String> {
+    confirm_scratch_mount(path)?;
     let dir = Path::new(path);
-    if dir.exists() {
-        let meta = fs::symlink_metadata(dir).map_err(|_| "bad scratch".to_string())?;
-        if meta.file_type().is_symlink() || !meta.is_dir() {
-            return Err("bad scratch".to_string());
-        }
-    } else {
-        fs::create_dir_all(dir).map_err(|_| "bad scratch".to_string())?;
+    let meta = fs::symlink_metadata(dir).map_err(|_| "bad scratch".to_string())?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err("bad scratch".to_string());
     }
-    let canon = fs::canonicalize(dir).map_err(|_| "bad scratch".to_string())?;
-    let text = canon.to_string_lossy();
-    crate::container::check_scratch_host(&text)?;
     Ok(())
 }
 
@@ -229,9 +244,10 @@ fn confirm_local_image(name: &str, digest: &str) -> Result<(), String> {
         .args([
             "image",
             "inspect",
-            name,
             "--format",
             "{{.Id}} {{range .RepoDigests}}{{.}} {{end}}",
+            "--",
+            name,
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -244,7 +260,7 @@ fn confirm_local_image(name: &str, digest: &str) -> Result<(), String> {
     let text = String::from_utf8_lossy(&output.stdout);
     if text
         .split_whitespace()
-        .any(|item| crate::container::digest_matches(item, digest))
+        .any(|item| digest_matches(item, digest))
     {
         Ok(())
     } else {
@@ -255,17 +271,32 @@ fn confirm_local_image(name: &str, digest: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contract::PermissionManifest;
-    use crate::grant::Approval;
-    use crate::hold::plan_granted_path;
-    use crate::hold::SandboxTier;
-    use crate::module_gate::{start_checked, LocalImage, ModuleStartPlan};
-    use crate::module_host::call_stdio;
     use crate::podman::{
         prepare_echo_fixture, prepare_escape_fixture, runtime_ready, wait_for_escape_out,
     };
+    use meldi_core::{
+        call_stdio, plan_granted_path, start_checked, Approval, AuditPort, AuditRow, LocalImage,
+        ModuleApproval, ModuleStartPlan, PermissionManifest, SandboxTier,
+    };
     use std::fs;
     use std::process::Command;
+
+    struct MemoryAudit {
+        rows: Vec<AuditRow>,
+    }
+
+    impl MemoryAudit {
+        fn new() -> Self {
+            Self { rows: Vec::new() }
+        }
+    }
+
+    impl AuditPort for MemoryAudit {
+        fn append(&mut self, row: AuditRow) -> Result<(), meldi_core::AuditError> {
+            self.rows.push(row);
+            Ok(())
+        }
+    }
 
     fn manifest() -> PermissionManifest {
         PermissionManifest {
@@ -273,6 +304,7 @@ mod tests {
             network: false,
             shell: false,
             secrets: Vec::new(),
+            methods: vec!["echo".to_string()],
             sandbox_backends: vec!["podman".to_string(), "docker".to_string()],
         }
     }
@@ -283,7 +315,8 @@ mod tests {
             "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         )
         .expect("image");
-        ModuleStartPlan::new(ContainerRuntime::Docker, image, false, "/tmp/scratch").expect("plan")
+        ModuleStartPlan::new(ContainerRuntime::Docker, image, false, "docker", "echo")
+            .expect("plan")
     }
 
     #[test]
@@ -293,7 +326,7 @@ mod tests {
             "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         )
         .expect("image");
-        let plan = ModuleStartPlan::new(ContainerRuntime::Podman, image, false, "/tmp/scratch")
+        let plan = ModuleStartPlan::new(ContainerRuntime::Podman, image, false, "docker", "echo")
             .expect("plan");
         let mut adapter = DockerAdapter;
         assert_eq!(
@@ -327,15 +360,21 @@ mod tests {
     #[test]
     fn deny_leaves_docker_uncalled() {
         let mut adapter = DockerAdapter;
+        let plan = dummy_plan();
+        let held = manifest();
+        let bound = ModuleApproval::bind(Approval::Deny, &held, &plan);
+        let mut audit = MemoryAudit::new();
         let err = start_checked(
-            Approval::Deny,
-            &manifest(),
+            &bound,
+            &held,
             false,
-            &dummy_plan(),
+            &plan,
             &mut adapter,
+            &mut audit,
+            "owner",
         )
         .expect_err("deny");
-        assert_eq!(err, crate::module_gate::ModuleGateError::OwnerDenied);
+        assert_eq!(err, meldi_core::ModuleGateError::OwnerDenied);
     }
 
     #[test]
@@ -350,11 +389,24 @@ mod tests {
             ContainerRuntime::Docker,
             image,
             false,
-            fixture.scratch.to_str().expect("scratch utf8"),
+            &fixture.profile,
+            &fixture.module,
         )
         .expect("plan");
         let mut adapter = DockerAdapter;
-        start_checked(Approval::Allow, &manifest(), false, &plan, &mut adapter).expect("start");
+        let held = manifest();
+        let bound = ModuleApproval::bind(Approval::Allow, &held, &plan);
+        let mut audit = MemoryAudit::new();
+        start_checked(
+            &bound,
+            &held,
+            false,
+            &plan,
+            &mut adapter,
+            &mut audit,
+            "owner",
+        )
+        .expect("start");
         let report = wait_for_escape_out(&fixture.scratch);
         let _ = adapter.stop_module();
         assert!(report.contains("marker=denied"), "{report}");
@@ -367,7 +419,7 @@ mod tests {
         assert!(!leaked.contains("meldi-escape-secret"), "{leaked}");
         let _ = fs::remove_dir_all(&fixture.work);
         let _ = Command::new("docker")
-            .args(["rmi", "-f", &fixture.image_name])
+            .args(["rmi", "-f", "--", &fixture.image_name])
             .status();
     }
 
@@ -383,24 +435,28 @@ mod tests {
             ContainerRuntime::Docker,
             image,
             false,
-            fixture.scratch.to_str().expect("scratch utf8"),
+            &fixture.profile,
+            &fixture.module,
         )
         .expect("plan");
         let mut adapter = DockerAdapter;
+        let held = manifest();
+        let bound = ModuleApproval::bind(Approval::Allow, &held, &plan);
+        let mut audit = MemoryAudit::new();
         let reply = call_stdio(
-            Approval::Allow,
-            &manifest(),
+            &bound,
+            &held,
             false,
             &plan,
             &mut adapter,
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\",\"params\":\"ping\"}\n",
+            (&mut audit, "owner"),
         )
         .expect("echo");
-        let _ = adapter.stop_module();
         assert!(reply.contains("ping"), "{reply}");
         let _ = fs::remove_dir_all(&fixture.work);
         let _ = Command::new("docker")
-            .args(["rmi", "-f", &fixture.image_name])
+            .args(["rmi", "-f", "--", &fixture.image_name])
             .status();
     }
 }

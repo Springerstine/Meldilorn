@@ -20,7 +20,7 @@ One contract-freeze wave. No live container spawn. No MCP client.
 
 - No math module.
 - No registry pull.
-- No new sandbox crate.
+- Wave 0 did not add a sandbox crate. DA-P53-1 later moved the adapters to `meldi-sandbox`.
 - No `secret-service` dedupe.
 - No PR 52 NIT work.
 - No GitHub Actions or CI change.
@@ -28,4 +28,4 @@ One contract-freeze wave. No live container spawn. No MCP client.
 
 ## Impact
 
-`meldi-core` and `meldi-local`. Dev Security reviews the sandbox adapters and the hosted TLS path.
+`meldi-core`, `meldi-sandbox`, and `meldi-local`. Dev Security reviews the sandbox adapters and the hosted TLS path.

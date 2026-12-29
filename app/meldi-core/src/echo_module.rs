@@ -16,12 +16,12 @@ pub const ECHO_MODULE_NAME: &str = "echo";
 
 /// Frozen sample request. One JSON-RPC 2.0 object. No trailing second line.
 pub const ECHO_REQUEST_LINE: &str =
-    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\",\"params\":\"ping\"}";
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\",\"params\":\"ping\"}\n";
 
 /// Return the sample reply line. The params text is JSON-escaped.
 pub fn echo_reply_line(params: &str) -> String {
     format!(
-        "{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}}",
+        "{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}}\n",
         encode_json_string(params)
     )
 }
@@ -42,7 +42,7 @@ pub fn handle_echo_line(request_line: &str) -> Result<String, JsonRpcError> {
         None => return Ok(String::new()),
     };
     Ok(format!(
-        "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{}}}",
+        "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{}}}\n",
         encode_json_string(&params)
     ))
 }
@@ -65,6 +65,7 @@ fn echo_manifest() -> PermissionManifest {
         network: false,
         shell: false,
         secrets: Vec::new(),
+        methods: vec!["echo".to_string()],
         sandbox_backends: vec!["podman".to_string()],
     }
 }
@@ -74,7 +75,7 @@ fn error_line(id: Option<&JsonValue>, code: i32, message: &str) -> String {
         .and_then(|value| encode_id(value).ok())
         .unwrap_or_else(|| "null".to_string());
     format!(
-        "{{\"jsonrpc\":\"2.0\",\"id\":{id_text},\"error\":{{\"code\":{code},\"message\":{}}}}}",
+        "{{\"jsonrpc\":\"2.0\",\"id\":{id_text},\"error\":{{\"code\":{code},\"message\":{}}}}}\n",
         encode_json_string(message)
     )
 }

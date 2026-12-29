@@ -2,7 +2,7 @@
 
 //! `SandboxPort` for one granted-path plan and one module start.
 //! The core calls this trait only after the grant check passes.
-//! The trait is crate-private so a caller cannot apply a plan on its own.
+//! The adapter crate implements this trait. The shell wires the adapter.
 //! The adapter must not replace the core permission check.
 
 use std::io::{Read, Write};
@@ -13,18 +13,18 @@ use crate::hold::PathHoldPlan;
 use crate::module_gate::ModuleStartPlan;
 
 /// Stdin and stdout of one started module. A missing pipe fails closed.
-pub(crate) type ModuleStdioPipes = (Box<dyn Read + Send>, Box<dyn Write + Send>);
+pub type ModuleStdioPipes = (Box<dyn Read + Send>, Box<dyn Write + Send>);
 
-pub(crate) trait SandboxPort {
+pub trait SandboxPort {
     fn apply_granted_path(&mut self, plan: &PathHoldPlan) -> Result<(), String>;
 
-    /// Start one module after the core check. Wave 0 stubs fail closed.
+    /// Start one module after the core check. A stub fails closed.
     fn start_module(&mut self, plan: &ModuleStartPlan) -> Result<(), String>;
 
     /// Attach stdin and stdout of the started module. A missing pipe fails closed.
     fn attach_stdio(&mut self) -> Result<ModuleStdioPipes, String>;
 
-    /// Stop one module that this adapter started. Wave 0 stubs fail closed.
+    /// Stop one module that this adapter started. A stub fails closed.
     fn stop_module(&mut self) -> Result<(), String>;
 }
 

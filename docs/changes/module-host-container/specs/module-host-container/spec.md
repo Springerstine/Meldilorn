@@ -37,10 +37,10 @@ WHEN a non-MCP module speaks on stdio THE SYSTEM SHALL use JSON-RPC 2.0 with one
 
 WHEN the hosted client runs on Windows or macOS THE SYSTEM SHALL load the OS trust store AND SHALL fail closed when that load fails.
 
-#### Scenario: Wave 0 stub
+#### Scenario: Native roots load or fail closed
 
-- WHEN the native-root stub runs
-- THEN the hosted client returns `TlsFailed`
+- WHEN the hosted client loads Windows or macOS roots
+- THEN a failed load returns `TlsFailed`
 
 ## MODIFIED Requirements
 

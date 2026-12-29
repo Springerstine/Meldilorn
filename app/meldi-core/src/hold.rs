@@ -106,7 +106,7 @@ impl fmt::Display for HoldError {
 
 /// Build the hold for one tier. The caller cannot choose the hold.
 /// `host_file` is the mount source. `guest_file` is the granted file.
-pub(crate) fn plan_granted_path(
+pub fn plan_granted_path(
     tier: SandboxTier,
     host_file: &str,
     guest_file: &str,

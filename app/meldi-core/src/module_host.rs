@@ -6,6 +6,11 @@
 //! After the core permission check and a successful adapter start, the host
 //! attaches to the container stdin and stdout. One JSON-RPC object occupies
 //! one line. A missing pipe, a timeout, or a bad frame fails closed.
+//!
+//! A session starts one module and can run more than one call.
+//! Drop or `close` stops the module. Module-to-host request routing is the
+//! math-module wave's next seam. This wave does not add that routing.
+//! The session keeps stdin and stdout so a later wave can add routing.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::mpsc;
@@ -15,57 +20,60 @@ use std::time::{Duration, Instant};
 use crate::contract::PermissionManifest;
 use crate::grant::Approval;
 use crate::jsonrpc::{
-    parse_request, parse_untrusted_output, JsonRpcError, JSONRPC_LINE_MAX, MODULE_TIMEOUT,
+    parse_request, parse_response, parse_untrusted_output, JsonRpcError, JsonValue,
+    JSONRPC_LINE_MAX, MODULE_TIMEOUT,
 };
 use crate::module_gate::{
-    check_method_permission, start_checked, ModuleGateError, ModuleStartPlan,
+    check_method_permission, start_checked, stop_checked, ModuleApproval, ModuleGateError,
+    ModuleStartPlan,
 };
 use crate::port::SandboxPort;
+use crate::safety::AuditPort;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModuleHostError {
     Gate(ModuleGateError),
     Frame(JsonRpcError),
     Timeout,
-    Stub,
     NoStdio,
     Io,
+    IdMismatch,
+    Closed,
 }
 
 /// One stdio pair for a non-MCP module. The host writes one request line
 /// and reads one response line.
-pub(crate) trait ModuleStdio {
+pub trait ModuleStdio {
     fn write_request(&mut self, line: &str) -> Result<(), ModuleHostError>;
     fn read_response(&mut self, timeout: Duration) -> Result<String, ModuleHostError>;
 }
 
 /// Stdio over a reader and a writer. A read waits up to the timeout.
 /// Container adapters hand this type the started module pipes.
-pub(crate) struct IoStdio<R, W> {
+pub struct IoStdio<R, W> {
     reader: Option<BufReader<R>>,
-    writer: W,
+    writer: Option<W>,
 }
 
 impl<R: Read, W: Write> IoStdio<R, W> {
-    pub(crate) fn new(reader: R, writer: W) -> Self {
+    pub fn new(reader: R, writer: W) -> Self {
         Self {
             reader: Some(BufReader::new(reader)),
-            writer,
+            writer: Some(writer),
         }
     }
 }
 
-impl<R: Read + Send + 'static, W: Write> ModuleStdio for IoStdio<R, W> {
+impl<R: Read + Send + 'static, W: Write + Send + 'static> ModuleStdio for IoStdio<R, W> {
     fn write_request(&mut self, line: &str) -> Result<(), ModuleHostError> {
-        self.writer
-            .write_all(line.as_bytes())
-            .map_err(|_| ModuleHostError::Io)?;
+        let writer = self.writer.take().ok_or(ModuleHostError::Io)?;
+        let mut payload = line.as_bytes().to_vec();
         if !line.ends_with('\n') {
-            self.writer
-                .write_all(b"\n")
-                .map_err(|_| ModuleHostError::Io)?;
+            payload.push(b'\n');
         }
-        self.writer.flush().map_err(|_| ModuleHostError::Io)
+        let (writer, result) = write_all_timeout(writer, payload, MODULE_TIMEOUT)?;
+        self.writer = Some(writer);
+        result
     }
 
     fn read_response(&mut self, timeout: Duration) -> Result<String, ModuleHostError> {
@@ -86,34 +94,111 @@ pub fn check_request_frame(request_line: &str) -> Result<(), ModuleHostError> {
         .map_err(ModuleHostError::Frame)
 }
 
-/// Host one non-MCP module. The core checks the frame and the permission
-/// list, then starts the adapter. After a successful start, the host attaches
-/// to the container stdin and stdout and exchanges one NDJSON line.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn call_stdio(
-    approval: Approval,
+/// One started module. More than one call can run. Drop stops the module.
+/// A later wave can add module-to-host routing on this handle.
+pub struct ModuleSession<'a> {
+    port: &'a mut dyn SandboxPort,
+    io: Box<dyn ModuleStdio>,
+    manifest: PermissionManifest,
+    audit: &'a mut dyn AuditPort,
+    owner_id: String,
+    closed: bool,
+}
+
+impl ModuleSession<'_> {
+    /// Exchange one request. The start check already ran.
+    pub fn call(&mut self, request_line: &str) -> Result<String, ModuleHostError> {
+        if self.closed {
+            return Err(ModuleHostError::Closed);
+        }
+        call_with_stdio(
+            Approval::Allow,
+            &self.manifest,
+            request_line,
+            self.io.as_mut(),
+            MODULE_TIMEOUT,
+        )
+    }
+
+    /// Stop the module. A second close is a no-op.
+    pub fn close(&mut self) -> Result<(), ModuleHostError> {
+        if self.closed {
+            return Ok(());
+        }
+        self.closed = true;
+        stop_checked(self.port, self.audit, &self.owner_id).map_err(ModuleHostError::Gate)
+    }
+}
+
+impl Drop for ModuleSession<'_> {
+    fn drop(&mut self) {
+        let _ = self.close();
+    }
+}
+
+/// Check the permission list and the owner approval, then start and attach.
+/// The returned session stops the module on drop or on `close`.
+pub fn start_session<'a>(
+    approval: &ModuleApproval,
+    manifest: &PermissionManifest,
+    offline_only: bool,
+    plan: &ModuleStartPlan,
+    port: &'a mut dyn SandboxPort,
+    audit: &'a mut dyn AuditPort,
+    owner_id: &str,
+) -> Result<ModuleSession<'a>, ModuleHostError> {
+    start_checked(
+        approval,
+        manifest,
+        offline_only,
+        plan,
+        port,
+        audit,
+        owner_id,
+    )
+    .map_err(ModuleHostError::Gate)?;
+    let (stdout, stdin) = match port.attach_stdio() {
+        Ok(pipes) => pipes,
+        Err(_) => {
+            let _ = stop_checked(port, audit, owner_id);
+            return Err(ModuleHostError::NoStdio);
+        }
+    };
+    Ok(ModuleSession {
+        port,
+        io: Box::new(IoStdio::new(stdout, stdin)),
+        manifest: manifest.clone(),
+        audit,
+        owner_id: owner_id.to_string(),
+        closed: false,
+    })
+}
+
+/// Host one non-MCP module call. The session stops the module when this returns.
+pub fn call_stdio(
+    approval: &ModuleApproval,
     manifest: &PermissionManifest,
     offline_only: bool,
     plan: &ModuleStartPlan,
     port: &mut dyn SandboxPort,
     request_line: &str,
+    audit: (&mut dyn AuditPort, &str),
 ) -> Result<String, ModuleHostError> {
     let request = parse_request(request_line).map_err(ModuleHostError::Frame)?;
-    check_method_permission(manifest, &request.method).map_err(ModuleHostError::Gate)?;
-    start_checked(approval, manifest, offline_only, plan, port).map_err(ModuleHostError::Gate)?;
-    let (stdout, stdin) = match port.attach_stdio() {
-        Ok(pipes) => pipes,
-        Err(_) => {
-            let _ = port.stop_module();
-            return Err(ModuleHostError::NoStdio);
-        }
-    };
-    let mut io = IoStdio::new(stdout, stdin);
-    let result = call_with_stdio(approval, manifest, request_line, &mut io, MODULE_TIMEOUT);
-    if result.is_err() {
-        let _ = port.stop_module();
+    if request.id.is_none() {
+        return Err(ModuleHostError::Frame(JsonRpcError::NotRequest));
     }
-    result
+    check_method_permission(manifest, &request.method).map_err(ModuleHostError::Gate)?;
+    let mut session = start_session(
+        approval,
+        manifest,
+        offline_only,
+        plan,
+        port,
+        audit.0,
+        audit.1,
+    )?;
+    session.call(request_line)
 }
 
 /// Host one request on a caller-supplied reader and writer.
@@ -127,7 +212,7 @@ pub(crate) fn call_stdio_pair<R, W>(
 ) -> Result<String, ModuleHostError>
 where
     R: Read + Send + 'static,
-    W: Write,
+    W: Write + Send + 'static,
 {
     let mut io = IoStdio::new(reader, writer);
     call_with_stdio(approval, manifest, request_line, &mut io, MODULE_TIMEOUT)
@@ -149,6 +234,9 @@ pub(crate) fn call_with_stdio(
         return Err(ModuleHostError::Gate(ModuleGateError::OwnerDenied));
     }
     let request = parse_request(request_line).map_err(ModuleHostError::Frame)?;
+    let Some(request_id) = request.id.clone() else {
+        return Err(ModuleHostError::Frame(JsonRpcError::NotRequest));
+    };
     check_method_permission(manifest, &request.method).map_err(ModuleHostError::Gate)?;
     io.write_request(request_line)?;
     let started = Instant::now();
@@ -157,7 +245,35 @@ pub(crate) fn call_with_stdio(
         return Err(ModuleHostError::Timeout);
     }
     parse_untrusted_output(&reply).map_err(ModuleHostError::Frame)?;
+    let response = parse_response(&reply).map_err(ModuleHostError::Frame)?;
+    if !ids_match(&request_id, &response.id) {
+        return Err(ModuleHostError::IdMismatch);
+    }
     Ok(reply)
+}
+
+fn ids_match(request_id: &JsonValue, response_id: &JsonValue) -> bool {
+    request_id == response_id
+}
+
+fn write_all_timeout<W: Write + Send + 'static>(
+    mut writer: W,
+    payload: Vec<u8>,
+    timeout: Duration,
+) -> Result<(W, Result<(), ModuleHostError>), ModuleHostError> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let result = writer
+            .write_all(&payload)
+            .and_then(|_| writer.flush())
+            .map_err(|_| ModuleHostError::Io);
+        let _ = tx.send((writer, result));
+    });
+    match rx.recv_timeout(timeout) {
+        Ok(pair) => Ok(pair),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(ModuleHostError::Timeout),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(ModuleHostError::Io),
+    }
 }
 
 fn read_line_timeout<R: BufRead + Send + 'static>(
@@ -184,10 +300,7 @@ fn read_capped_line<R: BufRead>(
     loop {
         let available = reader.fill_buf().map_err(|_| ModuleHostError::Io)?;
         if available.is_empty() {
-            if buf.is_empty() {
-                return Err(ModuleHostError::Io);
-            }
-            break;
+            return Err(ModuleHostError::Frame(JsonRpcError::NotObject));
         }
         if let Some(pos) = available.iter().position(|byte| *byte == b'\n') {
             if buf.len() + pos > JSONRPC_LINE_MAX {
@@ -211,7 +324,9 @@ fn read_capped_line<R: BufRead>(
 mod tests {
     use super::*;
     use crate::jsonrpc::JsonRpcError;
-    use crate::module_gate::{ContainerRuntime, LocalImage, ModuleStartPlan};
+    use crate::module_gate::{
+        ContainerRuntime, LocalImage, MemoryAudit, ModuleApproval, ModuleStartPlan,
+    };
     use crate::port::{SandboxPort, SpyPort};
     use std::io::Cursor;
 
@@ -221,6 +336,7 @@ mod tests {
             network: false,
             shell: false,
             secrets: Vec::new(),
+            methods: vec!["echo".to_string()],
             sandbox_backends: vec!["podman".to_string()],
         }
     }
@@ -231,7 +347,11 @@ mod tests {
             "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         )
         .expect("image");
-        ModuleStartPlan::new(ContainerRuntime::Podman, image, false, "/tmp/scratch").expect("plan")
+        ModuleStartPlan::new(ContainerRuntime::Podman, image, false, "host", "echo").expect("plan")
+    }
+
+    fn allow(plan: &ModuleStartPlan, manifest: &PermissionManifest) -> ModuleApproval {
+        ModuleApproval::bind(Approval::Allow, manifest, plan)
     }
 
     struct EchoIo {
@@ -264,13 +384,17 @@ mod tests {
     #[test]
     fn a_bad_frame_does_not_start_the_adapter() {
         let mut spy = SpyPort::default();
+        let mut audit = MemoryAudit::new();
+        let held = manifest();
+        let start = plan();
         let err = call_stdio(
-            Approval::Allow,
-            &manifest(),
+            &allow(&start, &held),
+            &held,
             false,
-            &plan(),
+            &start,
             &mut spy,
             "not-json",
+            (&mut audit, "owner"),
         )
         .expect_err("frame");
         assert_eq!(err, ModuleHostError::Frame(JsonRpcError::NotObject));
@@ -280,13 +404,17 @@ mod tests {
     #[test]
     fn a_good_frame_still_stops_at_the_stub() {
         let mut spy = SpyPort::default();
+        let mut audit = MemoryAudit::new();
+        let held = manifest();
+        let start = plan();
         let err = call_stdio(
-            Approval::Allow,
-            &manifest(),
+            &allow(&start, &held),
+            &held,
             false,
-            &plan(),
+            &start,
             &mut spy,
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}\n",
+            (&mut audit, "owner"),
         )
         .expect_err("stub");
         assert_eq!(err, ModuleHostError::Gate(ModuleGateError::Adapter));
@@ -324,13 +452,17 @@ mod tests {
             start_calls: 0,
             stop_calls: 0,
         };
+        let mut audit = MemoryAudit::new();
+        let held = manifest();
+        let start = plan();
         let err = call_stdio(
-            Approval::Allow,
-            &manifest(),
+            &allow(&start, &held),
+            &held,
             false,
-            &plan(),
+            &start,
             &mut port,
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}\n",
+            (&mut audit, "owner"),
         )
         .expect_err("pipe");
         assert_eq!(err, ModuleHostError::NoStdio);
@@ -351,7 +483,7 @@ mod tests {
         let err = call_with_stdio(
             Approval::Deny,
             &manifest(),
-            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}\n",
             &mut io,
             MODULE_TIMEOUT,
         )
@@ -367,7 +499,7 @@ mod tests {
         let reply = call_with_stdio(
             Approval::Allow,
             &manifest(),
-            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\",\"params\":\"ping\"}",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\",\"params\":\"ping\"}\n",
             &mut io,
             MODULE_TIMEOUT,
         )
@@ -381,7 +513,7 @@ mod tests {
         let err = call_with_stdio(
             Approval::Allow,
             &manifest(),
-            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}\n",
             &mut io,
             Duration::from_millis(30),
         )
@@ -395,7 +527,7 @@ mod tests {
         let reply = call_stdio_pair(
             Approval::Allow,
             &manifest(),
-            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}\n",
             input,
             Vec::new(),
         )
@@ -406,16 +538,66 @@ mod tests {
     #[test]
     fn a_shell_method_does_not_start_the_adapter() {
         let mut spy = SpyPort::default();
+        let mut audit = MemoryAudit::new();
+        let held = manifest();
+        let start = plan();
         let err = call_stdio(
-            Approval::Allow,
-            &manifest(),
+            &allow(&start, &held),
+            &held,
             false,
-            &plan(),
+            &start,
             &mut spy,
-            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"shell.run\"}",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"shell.run\"}\n",
+            (&mut audit, "owner"),
         )
         .expect_err("shell");
         assert_eq!(err, ModuleHostError::Gate(ModuleGateError::NotInManifest));
         assert_eq!(spy.start_calls, 0);
+    }
+
+    #[test]
+    fn a_mismatched_response_id_fails_closed() {
+        let mut io = EchoIo {
+            reply: "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":\"ping\"}\n".to_string(),
+        };
+        let err = call_with_stdio(
+            Approval::Allow,
+            &manifest(),
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}\n",
+            &mut io,
+            MODULE_TIMEOUT,
+        )
+        .expect_err("id");
+        assert_eq!(err, ModuleHostError::IdMismatch);
+    }
+
+    #[test]
+    fn a_notification_is_not_a_call() {
+        let mut io = EchoIo {
+            reply: "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"ping\"}\n".to_string(),
+        };
+        let err = call_with_stdio(
+            Approval::Allow,
+            &manifest(),
+            "{\"jsonrpc\":\"2.0\",\"method\":\"echo\"}\n",
+            &mut io,
+            MODULE_TIMEOUT,
+        )
+        .expect_err("notify");
+        assert_eq!(err, ModuleHostError::Frame(JsonRpcError::NotRequest));
+    }
+
+    #[test]
+    fn eof_without_newline_fails_closed() {
+        let input = Cursor::new(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"ok\"}".to_vec());
+        let err = call_stdio_pair(
+            Approval::Allow,
+            &manifest(),
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}\n",
+            input,
+            Vec::new(),
+        )
+        .expect_err("eof");
+        assert_eq!(err, ModuleHostError::Frame(JsonRpcError::NotObject));
     }
 }

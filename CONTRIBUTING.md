@@ -142,6 +142,7 @@ impl ContractSubject for OwnTool {
                 network: false,
                 shell: false,
                 secrets: Vec::new(),
+                methods: Vec::new(),
                 sandbox_backends: Vec::new(),
             }),
         }

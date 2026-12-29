@@ -343,6 +343,15 @@ impl AuditRow {
         Self::from_profile(owner_id, outcome, "profile-import")
     }
 
+    /// One module start, deny, or stop. The row holds no module output.
+    pub fn module_event(owner_id: &str, outcome: Outcome, label: &'static str) -> Self {
+        let stored = match label {
+            "module-start" | "module-deny" | "module-stop" => label,
+            _ => REJECTED_LABEL,
+        };
+        Self::from_profile(owner_id, outcome, stored)
+    }
+
     /// One loopback listener row. The label is one of six fixed names.
     /// A different label is stored as `rejected-label`. The row holds no request bytes.
     pub fn listen_event(owner_id: &str, outcome: Outcome, label: &'static str) -> Self {

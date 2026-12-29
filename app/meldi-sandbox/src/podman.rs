@@ -14,11 +14,14 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
-use crate::hold::PathHoldPlan;
-use crate::module_gate::{ContainerRuntime, ModuleStartPlan};
-use crate::port::{ModuleStdioPipes, SandboxPort};
+use meldi_core::{
+    confirm_scratch_mount, ContainerRuntime, ModuleStartPlan, ModuleStdioPipes, PathHoldPlan,
+    SandboxPort,
+};
 
-pub(crate) struct PodmanAdapter;
+use crate::argv::{container_name_ok, digest_matches, module_run_argv, CONTAINER_TIME_SECS};
+
+pub struct PodmanAdapter;
 
 struct RunState {
     name: String,
@@ -29,6 +32,7 @@ struct RunState {
 static STATE: Mutex<Option<RunState>> = Mutex::new(None);
 static GENERATION: AtomicU64 = AtomicU64::new(1);
 static NAME_SEQ: AtomicU64 = AtomicU64::new(1);
+const STDERR_DRAIN_MAX: usize = 4096;
 #[cfg(test)]
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -50,6 +54,7 @@ impl SandboxPort for PodmanAdapter {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn has_running() -> bool {
     STATE
         .lock()
@@ -59,8 +64,9 @@ pub(crate) fn has_running() -> bool {
 }
 
 /// Local image reference. The digest pin is required.
+#[allow(dead_code)]
 pub(crate) fn podman_image_ref(name: &str, digest: &str) -> Result<String, String> {
-    crate::module_gate::local_image_ref(name, digest)
+    meldi_core::local_image_ref(name, digest)
 }
 
 pub(crate) fn start_runtime(
@@ -71,39 +77,59 @@ pub(crate) fn start_runtime(
     if plan.runtime() != expect {
         return Err("runtime mismatch".to_string());
     }
-    crate::container::check_scratch_host(plan.scratch_host())?;
+    confirm_scratch_mount(plan.scratch_host())?;
     ensure_scratch(plan.scratch_host())?;
     confirm_local_image(runtime, plan.image().name(), plan.image().digest())?;
-    {
-        let guard = STATE.lock().map_err(|_| "lock".to_string())?;
-        if guard.is_some() {
-            return Err("module already running".to_string());
-        }
-    }
     let seq = NAME_SEQ.fetch_add(1, Ordering::Relaxed);
     let name = format!("meldi-p-{}-{}", std::process::id(), seq);
-    let argv = crate::container::module_run_argv(plan, &name)?;
-    let output = Command::new(runtime)
-        .args(&argv)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|_| format!("{runtime} missing"))?;
-    if !output.status.success() {
-        return Err(format!("{runtime} start failed"));
-    }
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed);
     {
         let mut guard = STATE.lock().map_err(|_| "lock".to_string())?;
+        if guard.is_some() {
+            return Err("module already running".to_string());
+        }
         *guard = Some(RunState {
             name: name.clone(),
             generation,
             attach: None,
         });
     }
+    let argv = module_run_argv(plan, &name)?;
+    let output = Command::new(runtime)
+        .args(&argv)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output();
+    let started = match output {
+        Ok(output) if output.status.success() => true,
+        Ok(_) => {
+            clear_reserved(runtime, &name, generation);
+            return Err(format!("{runtime} start failed"));
+        }
+        Err(_) => {
+            clear_reserved(runtime, &name, generation);
+            return Err(format!("{runtime} missing"));
+        }
+    };
+    if !started {
+        clear_reserved(runtime, &name, generation);
+        return Err(format!("{runtime} start failed"));
+    }
     spawn_host_kill(runtime.to_string(), name, generation);
     Ok(())
+}
+
+fn clear_reserved(runtime: &str, name: &str, generation: u64) {
+    if let Ok(mut guard) = STATE.lock() {
+        if guard
+            .as_ref()
+            .is_some_and(|state| state.generation == generation && state.name == name)
+        {
+            *guard = None;
+        }
+    }
+    kill_and_remove(runtime, name);
 }
 
 pub(crate) fn attach_runtime(runtime: &str) -> Result<ModuleStdioPipes, String> {
@@ -157,31 +183,49 @@ pub(crate) fn attach_container_stdio(
     runtime: &str,
     name: &str,
 ) -> Result<(Child, ModuleStdioPipes), String> {
-    if !crate::container::container_name_ok(name) {
+    if !container_name_ok(name) {
         return Err("bad container name".to_string());
     }
     let mut child = Command::new(runtime)
-        .args(["attach", "--sig-proxy=false", name])
+        .args(["attach", "--sig-proxy=false", "--", name])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| format!("{runtime} attach failed"))?;
-    let stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| "missing pipe".to_string())?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "missing pipe".to_string())?;
+    let stdin = match child.stdin.take() {
+        Some(stdin) => stdin,
+        None => {
+            drop_attach(child);
+            return Err("missing pipe".to_string());
+        }
+    };
+    let stdout = match child.stdout.take() {
+        Some(stdout) => stdout,
+        None => {
+            drop_attach(child);
+            return Err("missing pipe".to_string());
+        }
+    };
     if let Some(mut stderr) = child.stderr.take() {
+        let runtime = runtime.to_string();
         thread::spawn(move || {
             let mut buf = [0u8; 1024];
+            let mut total = 0usize;
             loop {
                 match stderr.read(&mut buf) {
                     Ok(0) | Err(_) => break,
-                    Ok(_) => {}
+                    Ok(n) => {
+                        total = total.saturating_add(n);
+                        if total > STDERR_DRAIN_MAX {
+                            if runtime == "docker" {
+                                let _ = crate::docker::stop_runtime();
+                            } else {
+                                let _ = stop_runtime(&runtime);
+                            }
+                            break;
+                        }
+                    }
                 }
             }
         });
@@ -191,7 +235,7 @@ pub(crate) fn attach_container_stdio(
 
 fn spawn_host_kill(runtime: String, name: String, generation: u64) {
     thread::spawn(move || {
-        thread::sleep(Duration::from_secs(crate::container::CONTAINER_TIME_SECS));
+        thread::sleep(Duration::from_secs(CONTAINER_TIME_SECS));
         let still = STATE
             .lock()
             .ok()
@@ -233,13 +277,13 @@ fn spawn_host_kill(runtime: String, name: String, generation: u64) {
 
 fn kill_and_remove(runtime: &str, name: &str) {
     let _ = Command::new(runtime)
-        .args(["kill", name])
+        .args(["kill", "--", name])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
     let _ = Command::new(runtime)
-        .args(["rm", "-f", name])
+        .args(["rm", "-f", "--", name])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -247,18 +291,12 @@ fn kill_and_remove(runtime: &str, name: &str) {
 }
 
 fn ensure_scratch(path: &str) -> Result<(), String> {
+    confirm_scratch_mount(path)?;
     let dir = Path::new(path);
-    if dir.exists() {
-        let meta = fs::symlink_metadata(dir).map_err(|_| "bad scratch".to_string())?;
-        if meta.file_type().is_symlink() || !meta.is_dir() {
-            return Err("bad scratch".to_string());
-        }
-    } else {
-        fs::create_dir_all(dir).map_err(|_| "bad scratch".to_string())?;
+    let meta = fs::symlink_metadata(dir).map_err(|_| "bad scratch".to_string())?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err("bad scratch".to_string());
     }
-    let canon = fs::canonicalize(dir).map_err(|_| "bad scratch".to_string())?;
-    let text = canon.to_string_lossy();
-    crate::container::check_scratch_host(&text)?;
     Ok(())
 }
 
@@ -267,9 +305,10 @@ fn confirm_local_image(runtime: &str, name: &str, digest: &str) -> Result<(), St
         .args([
             "image",
             "inspect",
-            name,
             "--format",
             "{{.Digest}} {{.Id}} {{range .RepoDigests}}{{.}} {{end}}",
+            "--",
+            name,
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -282,7 +321,7 @@ fn confirm_local_image(runtime: &str, name: &str, digest: &str) -> Result<(), St
     let text = String::from_utf8_lossy(&output.stdout);
     if text
         .split_whitespace()
-        .any(|item| crate::container::digest_matches(item, digest))
+        .any(|item| digest_matches(item, digest))
     {
         Ok(())
     } else {
@@ -307,6 +346,8 @@ pub(crate) struct EscapeFixture {
     pub runtime: String,
     pub image_name: String,
     pub digest: String,
+    pub profile: String,
+    pub module: String,
     pub scratch: std::path::PathBuf,
     pub marker: std::path::PathBuf,
     pub work: std::path::PathBuf,
@@ -323,8 +364,10 @@ pub(crate) fn prepare_escape_fixture(runtime: &str) -> EscapeFixture {
     ));
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(work.join("rootfs/bin")).expect("rootfs");
-    let scratch = work.join("scratch");
-    fs::create_dir_all(&scratch).expect("scratch");
+    let profile = format!("esc{}{}", std::process::id(), seq);
+    let scratch = std::path::PathBuf::from(
+        meldi_core::prepare_module_scratch(&profile, "probe").expect("owned scratch"),
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -385,6 +428,7 @@ pub(crate) fn prepare_escape_fixture(runtime: &str) -> EscapeFixture {
             "import",
             "--change",
             "CMD [\"/bin/sh\",\"/probe.sh\"]",
+            "--",
             tar_path.to_str().expect("tar utf8"),
             &image_name,
         ])
@@ -401,6 +445,8 @@ pub(crate) fn prepare_escape_fixture(runtime: &str) -> EscapeFixture {
         runtime: runtime.to_string(),
         image_name,
         digest,
+        profile,
+        module: "probe".to_string(),
         scratch,
         marker,
         work,
@@ -416,7 +462,7 @@ fn inspect_local_digest(runtime: &str, image_name: &str) -> String {
     ];
     for format in formats {
         let inspect = Command::new(runtime)
-            .args(["image", "inspect", image_name, "--format", format])
+            .args(["image", "inspect", "--format", format, "--", image_name])
             .output()
             .expect("inspect");
         if !inspect.status.success() {
@@ -424,10 +470,11 @@ fn inspect_local_digest(runtime: &str, image_name: &str) -> String {
         }
         let text = String::from_utf8_lossy(&inspect.stdout);
         if let Some(item) = text.split_whitespace().find(|item| {
-            crate::container::digest_hex(item).is_some()
-                || item.rsplit('@').next().is_some_and(|hex| {
-                    crate::container::digest_hex(hex).is_some() || hex.len() == 64
-                })
+            crate::argv::digest_hex(item).is_some()
+                || item
+                    .rsplit('@')
+                    .next()
+                    .is_some_and(|hex| crate::argv::digest_hex(hex).is_some() || hex.len() == 64)
         }) {
             let raw = item.rsplit('@').next().unwrap_or(item);
             return if raw.starts_with("sha256:") {
@@ -445,6 +492,8 @@ pub(crate) struct EchoFixture {
     pub runtime: String,
     pub image_name: String,
     pub digest: String,
+    pub profile: String,
+    pub module: String,
     pub scratch: std::path::PathBuf,
     pub work: std::path::PathBuf,
 }
@@ -468,8 +517,10 @@ pub(crate) fn prepare_echo_fixture_with_reply(runtime: &str, reply: &str) -> Ech
     ));
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(work.join("rootfs/bin")).expect("rootfs");
-    let scratch = work.join("scratch");
-    fs::create_dir_all(&scratch).expect("scratch");
+    let profile = format!("ech{}{}", std::process::id(), seq);
+    let scratch = std::path::PathBuf::from(
+        meldi_core::prepare_module_scratch(&profile, "echo").expect("owned scratch"),
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -522,6 +573,7 @@ pub(crate) fn prepare_echo_fixture_with_reply(runtime: &str, reply: &str) -> Ech
             "import",
             "--change",
             "CMD [\"/bin/sh\",\"/echo.sh\"]",
+            "--",
             tar_path.to_str().expect("tar utf8"),
             &image_name,
         ])
@@ -538,6 +590,8 @@ pub(crate) fn prepare_echo_fixture_with_reply(runtime: &str, reply: &str) -> Ech
         runtime: runtime.to_string(),
         image_name,
         digest,
+        profile,
+        module: "echo".to_string(),
         scratch,
         work,
     }
@@ -561,12 +615,27 @@ pub(crate) fn wait_for_escape_out(scratch: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contract::PermissionManifest;
-    use crate::grant::Approval;
-    use crate::hold::plan_granted_path;
-    use crate::hold::SandboxTier;
-    use crate::module_gate::{start_checked, LocalImage, ModuleStartPlan};
-    use crate::module_host::{call_stdio, ModuleHostError};
+    use meldi_core::{
+        call_stdio, plan_granted_path, start_checked, Approval, AuditPort, AuditRow, LocalImage,
+        ModuleApproval, ModuleHostError, ModuleStartPlan, PermissionManifest, SandboxTier,
+    };
+
+    struct MemoryAudit {
+        rows: Vec<AuditRow>,
+    }
+
+    impl MemoryAudit {
+        fn new() -> Self {
+            Self { rows: Vec::new() }
+        }
+    }
+
+    impl AuditPort for MemoryAudit {
+        fn append(&mut self, row: AuditRow) -> Result<(), meldi_core::AuditError> {
+            self.rows.push(row);
+            Ok(())
+        }
+    }
 
     fn manifest() -> PermissionManifest {
         PermissionManifest {
@@ -574,6 +643,7 @@ mod tests {
             network: false,
             shell: false,
             secrets: Vec::new(),
+            methods: vec!["echo".to_string()],
             sandbox_backends: vec!["podman".to_string(), "docker".to_string()],
         }
     }
@@ -584,7 +654,8 @@ mod tests {
             "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         )
         .expect("image");
-        ModuleStartPlan::new(ContainerRuntime::Podman, image, false, "/tmp/scratch").expect("plan")
+        ModuleStartPlan::new(ContainerRuntime::Podman, image, false, "podman", "echo")
+            .expect("plan")
     }
 
     #[test]
@@ -594,7 +665,7 @@ mod tests {
             "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         )
         .expect("image");
-        let plan = ModuleStartPlan::new(ContainerRuntime::Docker, image, false, "/tmp/scratch")
+        let plan = ModuleStartPlan::new(ContainerRuntime::Docker, image, false, "podman", "echo")
             .expect("plan");
         let mut adapter = PodmanAdapter;
         assert_eq!(
@@ -628,15 +699,21 @@ mod tests {
     #[test]
     fn deny_leaves_podman_uncalled() {
         let mut adapter = PodmanAdapter;
+        let plan = dummy_plan();
+        let held = manifest();
+        let bound = ModuleApproval::bind(Approval::Deny, &held, &plan);
+        let mut audit = MemoryAudit::new();
         let err = start_checked(
-            Approval::Deny,
-            &manifest(),
+            &bound,
+            &held,
             false,
-            &dummy_plan(),
+            &plan,
             &mut adapter,
+            &mut audit,
+            "owner",
         )
         .expect_err("deny");
-        assert_eq!(err, crate::module_gate::ModuleGateError::OwnerDenied);
+        assert_eq!(err, meldi_core::ModuleGateError::OwnerDenied);
     }
 
     #[test]
@@ -651,11 +728,24 @@ mod tests {
             ContainerRuntime::Podman,
             image,
             false,
-            fixture.scratch.to_str().expect("scratch utf8"),
+            &fixture.profile,
+            &fixture.module,
         )
         .expect("plan");
         let mut adapter = PodmanAdapter;
-        start_checked(Approval::Allow, &manifest(), false, &plan, &mut adapter).expect("start");
+        let held = manifest();
+        let bound = ModuleApproval::bind(Approval::Allow, &held, &plan);
+        let mut audit = MemoryAudit::new();
+        start_checked(
+            &bound,
+            &held,
+            false,
+            &plan,
+            &mut adapter,
+            &mut audit,
+            "owner",
+        )
+        .expect("start");
         let report = wait_for_escape_out(&fixture.scratch);
         let _ = adapter.stop_module();
         assert!(report.contains("marker=denied"), "{report}");
@@ -668,10 +758,11 @@ mod tests {
         assert!(!leaked.contains("meldi-escape-secret"), "{leaked}");
         let _ = fs::remove_dir_all(&fixture.work);
         let _ = Command::new("podman")
-            .args(["rmi", "-f", &fixture.image_name])
+            .args(["rmi", "-f", "--", &fixture.image_name])
             .status();
         let _ = fixture.marker;
         let _ = fixture.runtime;
+        let _ = fixture.scratch;
     }
 
     fn echo_manifest() -> PermissionManifest {
@@ -680,11 +771,12 @@ mod tests {
             network: false,
             shell: false,
             secrets: Vec::new(),
+            methods: vec!["echo".to_string()],
             sandbox_backends: vec!["podman".to_string(), "docker".to_string()],
         }
     }
 
-    fn run_echo_through_runtime(runtime: &str, adapter: &mut dyn crate::port::SandboxPort) {
+    fn run_echo_through_runtime(runtime: &str, adapter: &mut dyn SandboxPort) {
         let fixture = prepare_echo_fixture(runtime);
         let image = LocalImage::parse(&fixture.image_name, &fixture.digest).expect("image");
         let plan_runtime = if runtime == "docker" {
@@ -696,25 +788,30 @@ mod tests {
             plan_runtime,
             image,
             false,
-            fixture.scratch.to_str().expect("scratch utf8"),
+            &fixture.profile,
+            &fixture.module,
         )
         .expect("plan");
+        let held = echo_manifest();
+        let bound = ModuleApproval::bind(Approval::Allow, &held, &plan);
+        let mut audit = MemoryAudit::new();
         let reply = call_stdio(
-            Approval::Allow,
-            &echo_manifest(),
+            &bound,
+            &held,
             false,
             &plan,
             adapter,
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\",\"params\":\"ping\"}\n",
+            (&mut audit, "owner"),
         )
         .expect("echo");
-        let _ = adapter.stop_module();
         assert!(reply.contains("ping"), "{reply}");
         let _ = fs::remove_dir_all(&fixture.work);
         let _ = Command::new(runtime)
-            .args(["rmi", "-f", &fixture.image_name])
+            .args(["rmi", "-f", "--", &fixture.image_name])
             .status();
         let _ = fixture.runtime;
+        let _ = fixture.scratch;
     }
 
     #[test]
@@ -758,27 +855,32 @@ mod tests {
             ContainerRuntime::Podman,
             image,
             false,
-            fixture.scratch.to_str().expect("scratch utf8"),
+            &fixture.profile,
+            &fixture.module,
         )
         .expect("plan");
         let mut adapter = PodmanAdapter;
+        let held = echo_manifest();
+        let bound = ModuleApproval::bind(Approval::Allow, &held, &plan);
+        let mut audit = MemoryAudit::new();
         let err = call_stdio(
-            Approval::Allow,
-            &echo_manifest(),
+            &bound,
+            &held,
             false,
             &plan,
             &mut adapter,
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\",\"params\":\"ping\"}\n",
+            (&mut audit, "owner"),
         )
         .expect_err("frame");
         assert_eq!(
             err,
-            ModuleHostError::Frame(crate::jsonrpc::JsonRpcError::NotObject)
+            ModuleHostError::Frame(meldi_core::JsonRpcError::NotObject)
         );
-        let _ = adapter.stop_module();
         let _ = fs::remove_dir_all(&fixture.work);
         let _ = Command::new("podman")
-            .args(["rmi", "-f", &fixture.image_name])
+            .args(["rmi", "-f", "--", &fixture.image_name])
             .status();
+        let _ = fixture.scratch;
     }
 }

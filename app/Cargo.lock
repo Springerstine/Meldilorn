@@ -2776,12 +2776,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "meldi-sandbox"
+version = "0.0.0"
+dependencies = [
+ "meldi-core",
+]
+
+[[package]]
 name = "meldi-shell"
 version = "0.0.0"
 dependencies = [
  "meldi-core",
  "meldi-keystore",
  "meldi-local",
+ "meldi-sandbox",
  "meldi-store",
  "serde_json",
  "tauri",

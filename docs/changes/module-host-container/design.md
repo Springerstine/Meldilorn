@@ -1,6 +1,10 @@
 # Design: Module host and container sandbox
 
-The container adapters stay in `meldi-core` behind `SandboxPort`. ADR-0020 names model and store adapter crates only.
+The container adapters live in `meldi-sandbox` behind `SandboxPort`. ADR-0020 names this crate. `meldi-core` keeps the port, the domain types, the permission and approval gate, and the module host. The shell wires the adapters. The page does not.
+
+Scratch lives under one Meldilorn-owned root, per profile and module. The core canonicalizes that path once. The adapter mounts only that canonical path.
+
+A session handle starts one module, runs more than one call, and stops the module on drop or on close. Module-to-host request routing is the math-module wave's next seam. This wave does not add that routing.
 
 Both Podman and Docker ship, as ADR-0008 writes. The image is local and pinned by digest. Argv uses `--pull=never`. Isolation flags reuse the S3 record: `--read-only`, `--cap-drop=ALL`, `--network=none` unless the profile grants network and offline-only is off, one writable `/scratch` volume, `--memory=128m`, `--pids-limit=32`, `--cpus=1`, and a 30 second host kill. The adapter uses the runtime default seccomp profile. The adapter does not mount the host home.
 

@@ -20,6 +20,7 @@ shell-test = ["shell", "tauri/test", "dep:serde_json"]
 meldi-core = { path = "../meldi-core" }
 meldi-keystore = { path = "../meldi-keystore" }
 meldi-local = { path = "../meldi-local" }
+meldi-sandbox = { path = "../meldi-sandbox" }
 meldi-store = { path = "../meldi-store" }
 tauri = { version = "=2.13.0", optional = true }
 serde_json = { version = "=1.0.157", optional = true }
