@@ -145,6 +145,10 @@ pub fn check_module_start(
     if approval != Approval::Allow {
         return Err(ModuleGateError::OwnerDenied);
     }
+    check_manifest_lists(manifest)?;
+    if !backend_allowed(manifest, plan.runtime()) {
+        return Err(ModuleGateError::NotInManifest);
+    }
     if plan.network() {
         if !manifest.network {
             return Err(ModuleGateError::NotInManifest);
@@ -155,6 +159,77 @@ pub fn check_module_start(
         })?;
     }
     Ok(())
+}
+
+/// A method that needs a permission fails when the manifest omits it.
+pub(crate) fn check_method_permission(
+    manifest: &PermissionManifest,
+    method: &str,
+) -> Result<(), ModuleGateError> {
+    if method.is_empty() || method.contains("..") {
+        return Err(ModuleGateError::NotInManifest);
+    }
+    if method_needs_network(method) && !manifest.network {
+        return Err(ModuleGateError::NotInManifest);
+    }
+    if method_needs_shell(method) && !manifest.shell {
+        return Err(ModuleGateError::NotInManifest);
+    }
+    if let Some(path) = method_file_path(method) {
+        if !manifest.files.iter().any(|granted| granted == path) {
+            return Err(ModuleGateError::NotInManifest);
+        }
+    }
+    if let Some(secret) = method_secret_name(method) {
+        if !manifest.secrets.iter().any(|granted| granted == secret) {
+            return Err(ModuleGateError::NotInManifest);
+        }
+    }
+    Ok(())
+}
+
+fn check_manifest_lists(manifest: &PermissionManifest) -> Result<(), ModuleGateError> {
+    const LIST_MAX: usize = 64;
+    const NAME_MAX: usize = 256;
+    if manifest.files.len() > LIST_MAX
+        || manifest.secrets.len() > LIST_MAX
+        || manifest.sandbox_backends.len() > LIST_MAX
+    {
+        return Err(ModuleGateError::NotInManifest);
+    }
+    if manifest
+        .files
+        .iter()
+        .chain(manifest.secrets.iter())
+        .chain(manifest.sandbox_backends.iter())
+        .any(|item| item.is_empty() || item.len() > NAME_MAX)
+    {
+        return Err(ModuleGateError::NotInManifest);
+    }
+    Ok(())
+}
+
+fn backend_allowed(manifest: &PermissionManifest, runtime: ContainerRuntime) -> bool {
+    manifest
+        .sandbox_backends
+        .iter()
+        .any(|backend| backend == runtime.as_str())
+}
+
+fn method_needs_network(method: &str) -> bool {
+    method == "network" || method.starts_with("network.")
+}
+
+fn method_needs_shell(method: &str) -> bool {
+    method == "shell" || method.starts_with("shell.")
+}
+
+fn method_file_path(method: &str) -> Option<&str> {
+    method.strip_prefix("file:")
+}
+
+fn method_secret_name(method: &str) -> Option<&str> {
+    method.strip_prefix("secret:")
 }
 
 fn digest_ok(digest: &str) -> bool {
@@ -265,5 +340,23 @@ mod tests {
                 .expect_err("home"),
             ModuleGateError::HostHome
         );
+    }
+
+    #[test]
+    fn a_runtime_missing_from_the_manifest_is_refused() {
+        let mut held = manifest(false);
+        held.sandbox_backends = vec!["docker".to_string()];
+        let mut spy = SpyPort::default();
+        let err = start_checked(Approval::Allow, &held, false, &plan(false), &mut spy)
+            .expect_err("backend");
+        assert_eq!(err, ModuleGateError::NotInManifest);
+        assert_eq!(spy.start_calls, 0);
+    }
+
+    #[test]
+    fn a_shell_method_needs_the_shell_grant() {
+        let err = check_method_permission(&manifest(false), "shell.run").expect_err("shell");
+        assert_eq!(err, ModuleGateError::NotInManifest);
+        check_method_permission(&manifest(false), "echo").expect("echo");
     }
 }
