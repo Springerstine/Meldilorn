@@ -343,10 +343,12 @@ impl AuditRow {
         Self::from_profile(owner_id, outcome, "profile-import")
     }
 
-    /// One module start, deny, or stop. The row holds no module output.
+    /// One module start, deny, stop, or cleanup failure. The row holds no module output.
+    /// `module-cleanup` is the cleanup-failure kind. It is not a stop row.
+    /// Callers append through a retry. A failed append is not dropped.
     pub fn module_event(owner_id: &str, outcome: Outcome, label: &'static str) -> Self {
         let stored = match label {
-            "module-start" | "module-deny" | "module-stop" => label,
+            "module-start" | "module-deny" | "module-stop" | "module-cleanup" => label,
             _ => REJECTED_LABEL,
         };
         Self::from_profile(owner_id, outcome, stored)

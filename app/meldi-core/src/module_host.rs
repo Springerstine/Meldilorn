@@ -8,9 +8,15 @@
 //! one line. A missing pipe, a timeout, or a bad frame fails closed.
 //!
 //! A session starts one module and can run more than one call.
-//! Drop or `close` stops the module. Module-to-host request routing is the
-//! math-module wave's next seam. This wave does not add that routing.
-//! The session keeps stdin and stdout so a later wave can add routing.
+//! Drop or `close` stops the module. The module can send a host request,
+//! including `math.model`, on the same stdio pair (ADR-0024 section 3.3).
+//! The core gates that request with the permission list, the owner approval,
+//! the offline gate, and the PQ gate. The module never holds a hosted key.
+//!
+//! WHEN the host rejects a call before it writes a line, THE SESSION SHALL
+//! close and SHALL NOT write to the module. That close happens for a closed
+//! session, a bad frame, a missing id, a method that is not on the manifest,
+//! and a denied approval.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::mpsc;
@@ -18,16 +24,20 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::contract::PermissionManifest;
-use crate::grant::Approval;
+use crate::grant::{check_network_grant, Approval};
+use crate::hosted::{ready_hosted_call, HostedClientError, HostedModelPort, HostedTarget};
+use crate::hosted_profile::HostedKind;
 use crate::jsonrpc::{
-    parse_request, parse_response, parse_untrusted_output, JsonRpcError, JsonValue,
-    JSONRPC_LINE_MAX, MODULE_TIMEOUT,
+    encode_id, encode_json_string, object_field, parse_module_line, parse_request, parse_response,
+    parse_untrusted_output, JsonRpcError, JsonValue, ModuleLine, JSONRPC_LINE_MAX, MODULE_TIMEOUT,
 };
+use crate::model::{LocalKind, LocalModelPort, LocalTarget};
 use crate::module_gate::{
-    check_method_permission, start_checked, stop_checked, ModuleApproval, ModuleGateError,
-    ModuleStartPlan,
+    append_audit_retry, check_method_permission, start_checked, stop_checked, ModuleApproval,
+    ModuleGateError, ModuleStartPlan,
 };
 use crate::port::SandboxPort;
+use crate::proof::MATH_MODEL_METHOD;
 use crate::safety::AuditPort;
 use crate::safety::Outcome;
 
@@ -40,6 +50,7 @@ pub enum ModuleHostError {
     Io,
     IdMismatch,
     Closed,
+    Model,
 }
 
 /// One stdio pair for a non-MCP module. The host writes one request line
@@ -95,8 +106,34 @@ pub fn check_request_frame(request_line: &str) -> Result<(), ModuleHostError> {
         .map_err(ModuleHostError::Frame)
 }
 
+/// One local model bind. The host holds the endpoint. The module does not.
+pub struct LocalModelBind<'a> {
+    pub port: &'a dyn LocalModelPort,
+    pub base: &'a str,
+    pub kind: LocalKind,
+    pub model: &'a str,
+}
+
+/// One hosted model bind. The host holds the key name. The module never holds the key.
+pub struct HostedModelBind<'a> {
+    pub port: &'a dyn HostedModelPort,
+    pub kind: HostedKind,
+    pub model: &'a str,
+    pub key_name: &'a str,
+    pub tls13: bool,
+    pub group: Option<&'a str>,
+}
+
+/// Model ports for one module-to-host `math.model` request.
+pub struct HostModelRoute<'a> {
+    pub approval: Approval,
+    pub offline_only: bool,
+    pub local: Option<LocalModelBind<'a>>,
+    pub hosted: Option<HostedModelBind<'a>>,
+}
+
 /// One started module. More than one call can run. Drop stops the module.
-/// A later wave can add module-to-host routing on this handle.
+/// The module can send `math.model` back to the host on this handle.
 pub struct ModuleSession<'a> {
     port: &'a mut dyn SandboxPort,
     io: Box<dyn ModuleStdio>,
@@ -105,29 +142,117 @@ pub struct ModuleSession<'a> {
     owner_id: String,
     generation: u64,
     closed: bool,
+    offline_only: bool,
 }
 
 impl ModuleSession<'_> {
     /// Exchange one request. The start check already ran.
     /// Any error closes the session.
+    /// A reject before the write closes the session and writes nothing.
     pub fn call(&mut self, request_line: &str) -> Result<String, ModuleHostError> {
+        self.call_with_models(request_line, None)
+    }
+
+    /// Exchange one request and serve module-to-host model requests.
+    pub fn call_with_models(
+        &mut self,
+        request_line: &str,
+        route: Option<&HostModelRoute<'_>>,
+    ) -> Result<String, ModuleHostError> {
         if self.closed {
             return Err(ModuleHostError::Closed);
         }
-        let result = call_with_stdio(
-            Approval::Allow,
-            &self.manifest,
-            request_line,
-            self.io.as_mut(),
-            MODULE_TIMEOUT,
-        );
+        let result = self.exchange(request_line, route);
         if result.is_err() {
             let _ = self.close();
         }
         result
     }
 
+    fn exchange(
+        &mut self,
+        request_line: &str,
+        route: Option<&HostModelRoute<'_>>,
+    ) -> Result<String, ModuleHostError> {
+        if MODULE_TIMEOUT.is_zero() {
+            return Err(ModuleHostError::Timeout);
+        }
+        let request = parse_request(request_line).map_err(ModuleHostError::Frame)?;
+        let Some(request_id) = request.id.clone() else {
+            return Err(ModuleHostError::Frame(JsonRpcError::NotRequest));
+        };
+        check_method_permission(&self.manifest, &request.method).map_err(ModuleHostError::Gate)?;
+        self.io.write_request(request_line)?;
+        let started = Instant::now();
+        loop {
+            if started.elapsed() > MODULE_TIMEOUT {
+                return Err(ModuleHostError::Timeout);
+            }
+            let left = MODULE_TIMEOUT.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                return Err(ModuleHostError::Timeout);
+            }
+            let line = self.io.read_response(left)?;
+            match parse_module_line(&line).map_err(ModuleHostError::Frame)? {
+                ModuleLine::Response(response) => {
+                    parse_untrusted_output(&line).map_err(ModuleHostError::Frame)?;
+                    if !ids_match(&request_id, &response.id) {
+                        return Err(ModuleHostError::IdMismatch);
+                    }
+                    return Ok(line);
+                }
+                ModuleLine::Request(inbound) => {
+                    let reply = self.serve_module_request(&inbound, route)?;
+                    self.io.write_request(&reply)?;
+                }
+            }
+        }
+    }
+
+    fn serve_module_request(
+        &mut self,
+        inbound: &crate::jsonrpc::JsonRpcRequest,
+        route: Option<&HostModelRoute<'_>>,
+    ) -> Result<String, ModuleHostError> {
+        let Some(id) = inbound.id.as_ref() else {
+            return Err(ModuleHostError::Frame(JsonRpcError::NotRequest));
+        };
+        let approval = route.map(|item| item.approval).unwrap_or(Approval::Allow);
+        if approval != Approval::Allow {
+            self.audit_deny()?;
+            return Err(ModuleHostError::Gate(ModuleGateError::OwnerDenied));
+        }
+        check_method_permission(&self.manifest, &inbound.method).map_err(|err| {
+            let _ = self.audit_deny();
+            ModuleHostError::Gate(err)
+        })?;
+        if inbound.method != MATH_MODEL_METHOD {
+            self.audit_deny()?;
+            return Err(ModuleHostError::Gate(ModuleGateError::NotInManifest));
+        }
+        let prompt = model_prompt(inbound.params.as_ref())?;
+        if prompt_holds_key(inbound.params.as_ref()) {
+            self.audit_deny()?;
+            return Err(ModuleHostError::Gate(ModuleGateError::NotInManifest));
+        }
+        let answer = complete_model(route, self.offline_only, &self.manifest, &prompt)?;
+        let id_text = encode_id(id).map_err(ModuleHostError::Frame)?;
+        Ok(format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":{id_text},\"result\":{}}}\n",
+            encode_json_string(&answer)
+        ))
+    }
+
+    fn audit_deny(&mut self) -> Result<(), ModuleHostError> {
+        append_audit_retry(
+            self.audit,
+            crate::safety::AuditRow::module_event(&self.owner_id, Outcome::Deny, "module-deny"),
+        )
+        .map_err(ModuleHostError::Gate)
+    }
+
     /// Stop the module. A second close is a no-op.
+    /// A failed stop writes one `module-cleanup` row. Drop does not write a second Deny.
     pub fn close(&mut self) -> Result<(), ModuleHostError> {
         if self.closed {
             return Ok(());
@@ -143,13 +268,8 @@ impl Drop for ModuleSession<'_> {
         if self.closed {
             return;
         }
-        if self.close().is_err() {
-            let _ = self.audit.append(crate::safety::AuditRow::module_event(
-                &self.owner_id,
-                Outcome::Deny,
-                "module-stop",
-            ));
-        }
+        // close audits the real stop or cleanup outcome once. Do not append again.
+        let _ = self.close();
     }
 }
 
@@ -189,6 +309,7 @@ pub fn start_session<'a>(
         owner_id: owner_id.to_string(),
         generation,
         closed: false,
+        offline_only,
     })
 }
 
@@ -274,6 +395,85 @@ fn ids_match(request_id: &JsonValue, response_id: &JsonValue) -> bool {
     request_id == response_id
 }
 
+fn model_prompt(params: Option<&JsonValue>) -> Result<String, ModuleHostError> {
+    let Some(params) = params else {
+        return Err(ModuleHostError::Frame(JsonRpcError::NotRequest));
+    };
+    match params {
+        JsonValue::String(text) if !text.is_empty() => Ok(text.clone()),
+        JsonValue::Object(_) => {
+            match object_field(params, "prompt").map_err(ModuleHostError::Frame)? {
+                Some(JsonValue::String(text)) if !text.is_empty() => Ok(text.clone()),
+                _ => Err(ModuleHostError::Frame(JsonRpcError::NotRequest)),
+            }
+        }
+        _ => Err(ModuleHostError::Frame(JsonRpcError::NotRequest)),
+    }
+}
+
+fn prompt_holds_key(params: Option<&JsonValue>) -> bool {
+    let Some(JsonValue::Object(_)) = params else {
+        return false;
+    };
+    ["key", "api_key", "secret", "token", "hosted_key"]
+        .iter()
+        .any(|name| matches!(object_field(params.unwrap(), name), Ok(Some(_))))
+}
+
+fn complete_model(
+    route: Option<&HostModelRoute<'_>>,
+    offline_only: bool,
+    manifest: &PermissionManifest,
+    prompt: &str,
+) -> Result<String, ModuleHostError> {
+    let Some(route) = route else {
+        return Err(ModuleHostError::Model);
+    };
+    let offline = offline_only || route.offline_only;
+    if let Some(hosted) = route.hosted.as_ref() {
+        if !manifest.network {
+            return Err(ModuleHostError::Gate(ModuleGateError::NotInManifest));
+        }
+        check_network_grant(offline)
+            .map_err(|_| ModuleHostError::Gate(ModuleGateError::OfflineOnly))?;
+        ready_hosted_call(offline, hosted.tls13, hosted.group).map_err(map_hosted)?;
+        let target = HostedTarget {
+            kind: hosted.kind,
+            model: hosted.model,
+            key_name: hosted.key_name,
+            prompt,
+        };
+        return hosted
+            .port
+            .complete(&target)
+            .map(|answer| answer.text)
+            .map_err(map_hosted);
+    }
+    let Some(local) = route.local.as_ref() else {
+        return Err(ModuleHostError::Model);
+    };
+    let target = LocalTarget {
+        base: local.base,
+        kind: local.kind,
+        model: local.model,
+        fallback_model: None,
+        loop_depth: None,
+        prompt,
+    };
+    local
+        .port
+        .complete(&target)
+        .map(|answer| answer.text)
+        .map_err(|_| ModuleHostError::Model)
+}
+
+fn map_hosted(err: HostedClientError) -> ModuleHostError {
+    match err {
+        HostedClientError::OfflineOnly => ModuleHostError::Gate(ModuleGateError::OfflineOnly),
+        _ => ModuleHostError::Model,
+    }
+}
+
 fn write_all_timeout<W: Write + Send + 'static>(
     mut writer: W,
     payload: Vec<u8>,
@@ -343,9 +543,11 @@ mod tests {
     use super::*;
     use crate::jsonrpc::JsonRpcError;
     use crate::module_gate::{
-        ContainerRuntime, LocalImage, MemoryAudit, ModuleApproval, ModuleStartPlan,
+        check_method_permission, ContainerRuntime, LocalImage, MemoryAudit, ModuleApproval,
+        ModuleStartPlan,
     };
     use crate::port::{SandboxPort, SpyPort};
+    use crate::safety::Outcome;
     use std::io::Cursor;
 
     fn manifest() -> PermissionManifest {
@@ -676,5 +878,315 @@ mod tests {
         assert_eq!(err, ModuleHostError::Closed);
         drop(session);
         assert_eq!(port.stop_calls, 1);
+    }
+
+    struct FailStopPipe {
+        stop_calls: u32,
+    }
+
+    impl SandboxPort for FailStopPipe {
+        fn apply_granted_path(&mut self, _plan: &crate::hold::PathHoldPlan) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn start_module(&mut self, _start: &crate::port::CheckedStart) -> Result<u64, String> {
+            Ok(5)
+        }
+
+        fn attach_stdio(&mut self) -> Result<crate::port::ModuleStdioPipes, String> {
+            Ok((
+                Box::new(Cursor::new(Vec::<u8>::new())),
+                Box::new(Vec::<u8>::new()),
+            ))
+        }
+
+        fn stop_module(&mut self, _generation: u64) -> Result<(), String> {
+            self.stop_calls += 1;
+            Err("stop failed".to_string())
+        }
+    }
+
+    #[test]
+    fn drop_after_close_does_not_write_a_second_deny() {
+        let mut port = FailStopPipe { stop_calls: 0 };
+        let mut audit = MemoryAudit::new();
+        let held = manifest();
+        let start = plan();
+        let mut session = start_session(
+            &allow(&start, &held),
+            &held,
+            false,
+            &start,
+            &mut port,
+            &mut audit,
+            "owner",
+        )
+        .expect("session");
+        let err = session.close().expect_err("cleanup");
+        assert_eq!(err, ModuleHostError::Gate(ModuleGateError::Adapter));
+        drop(session);
+        let cleanup: Vec<_> = audit
+            .rows
+            .iter()
+            .filter(|row| row.action() == "module-cleanup")
+            .collect();
+        assert_eq!(cleanup.len(), 1);
+        assert_eq!(cleanup[0].outcome(), Outcome::Deny);
+        assert_eq!(port.stop_calls, 1);
+    }
+
+    #[test]
+    fn a_reject_before_write_closes_the_session() {
+        let mut port = PipePort {
+            stop_calls: 0,
+            reply: b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"ping\"}\n".to_vec(),
+        };
+        let mut audit = MemoryAudit::new();
+        let held = manifest();
+        let start = plan();
+        let mut session = start_session(
+            &allow(&start, &held),
+            &held,
+            false,
+            &start,
+            &mut port,
+            &mut audit,
+            "owner",
+        )
+        .expect("session");
+        let err = session.call("not-json").expect_err("frame");
+        assert_eq!(err, ModuleHostError::Frame(JsonRpcError::NotObject));
+        let err = session
+            .call("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}\n")
+            .expect_err("closed");
+        assert_eq!(err, ModuleHostError::Closed);
+        drop(session);
+        assert_eq!(port.stop_calls, 1);
+    }
+
+    struct ScriptIo {
+        lines: Vec<String>,
+        writes: Vec<String>,
+    }
+
+    impl ModuleStdio for ScriptIo {
+        fn write_request(&mut self, line: &str) -> Result<(), ModuleHostError> {
+            self.writes.push(line.to_string());
+            Ok(())
+        }
+
+        fn read_response(&mut self, _timeout: Duration) -> Result<String, ModuleHostError> {
+            if self.lines.is_empty() {
+                return Err(ModuleHostError::Io);
+            }
+            Ok(self.lines.remove(0))
+        }
+    }
+
+    struct FixedLocal;
+
+    impl crate::model::LocalModelPort for FixedLocal {
+        fn complete(
+            &self,
+            _target: &crate::model::LocalTarget<'_>,
+        ) -> Result<crate::model::LocalAnswer, crate::model::ClientError> {
+            Ok(crate::model::LocalAnswer {
+                text: "lemma".to_string(),
+                used_fallback: false,
+                loop_depth_status: crate::model::LoopDepthStatus::RuntimeDefault,
+            })
+        }
+    }
+
+    struct FixedHosted;
+
+    impl crate::hosted::HostedModelPort for FixedHosted {
+        fn complete(
+            &self,
+            target: &crate::hosted::HostedTarget<'_>,
+        ) -> Result<crate::hosted::HostedAnswer, crate::hosted::HostedClientError> {
+            assert_eq!(target.key_name, "openai/home");
+            Ok(crate::hosted::HostedAnswer {
+                text: "hosted-lemma".to_string(),
+            })
+        }
+    }
+
+    fn math_manifest(network: bool) -> PermissionManifest {
+        PermissionManifest {
+            files: Vec::new(),
+            network,
+            shell: false,
+            secrets: Vec::new(),
+            methods: vec!["math.start".to_string(), "math.model".to_string()],
+            sandbox_backends: vec!["podman".to_string()],
+        }
+    }
+
+    #[test]
+    fn a_module_model_request_uses_the_local_port() {
+        let mut io = ScriptIo {
+            lines: vec![
+                "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"math.model\",\"params\":\"goal\"}\n"
+                    .to_string(),
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"done\"}\n".to_string(),
+            ],
+            writes: Vec::new(),
+        };
+        let local = FixedLocal;
+        let route = HostModelRoute {
+            approval: Approval::Allow,
+            offline_only: false,
+            local: Some(LocalModelBind {
+                port: &local,
+                base: "http://127.0.0.1:11434",
+                kind: crate::model::LocalKind::Ollama,
+                model: "local",
+            }),
+            hosted: None,
+        };
+        let request = parse_request("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"math.start\"}\n")
+            .expect("start");
+        assert_eq!(request.method, "math.start");
+        // Drive the same loop the session uses, without a live adapter.
+        io.write_request("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"math.start\"}\n")
+            .expect("write");
+        let inbound = io.read_response(MODULE_TIMEOUT).expect("model");
+        let parsed = parse_request(&inbound).expect("inbound");
+        assert_eq!(parsed.method, "math.model");
+        check_method_permission(&math_manifest(false), "math.model").expect("perm");
+        let prompt = model_prompt(parsed.params.as_ref()).expect("prompt");
+        let answer =
+            complete_model(Some(&route), false, &math_manifest(false), &prompt).expect("answer");
+        assert_eq!(answer, "lemma");
+        let reply = io.read_response(MODULE_TIMEOUT).expect("done");
+        crate::jsonrpc::parse_response(&reply).expect("response");
+    }
+
+    struct RoutePort {
+        stop_calls: u32,
+        reply: Vec<u8>,
+    }
+
+    impl SandboxPort for RoutePort {
+        fn apply_granted_path(&mut self, _plan: &crate::hold::PathHoldPlan) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn start_module(&mut self, _start: &crate::port::CheckedStart) -> Result<u64, String> {
+            Ok(6)
+        }
+
+        fn attach_stdio(&mut self) -> Result<crate::port::ModuleStdioPipes, String> {
+            Ok((
+                Box::new(Cursor::new(self.reply.clone())),
+                Box::new(Vec::<u8>::new()),
+            ))
+        }
+
+        fn stop_module(&mut self, generation: u64) -> Result<(), String> {
+            assert_eq!(generation, 6);
+            self.stop_calls += 1;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_session_routes_math_model_then_returns_the_start_reply() {
+        let mut reply = Vec::new();
+        reply.extend_from_slice(
+            b"{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"math.model\",\"params\":\"goal\"}\n",
+        );
+        reply.extend_from_slice(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"done\"}\n");
+        let mut port = RoutePort {
+            stop_calls: 0,
+            reply,
+        };
+        let mut audit = MemoryAudit::new();
+        let held = math_manifest(false);
+        let start = plan();
+        let mut session = start_session(
+            &allow(&start, &held),
+            &held,
+            false,
+            &start,
+            &mut port,
+            &mut audit,
+            "owner",
+        )
+        .expect("session");
+        let local = FixedLocal;
+        let route = HostModelRoute {
+            approval: Approval::Allow,
+            offline_only: false,
+            local: Some(LocalModelBind {
+                port: &local,
+                base: "http://127.0.0.1:11434",
+                kind: crate::model::LocalKind::Ollama,
+                model: "local",
+            }),
+            hosted: None,
+        };
+        let answer = session
+            .call_with_models(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"math.start\"}\n",
+                Some(&route),
+            )
+            .expect("routed");
+        assert!(answer.contains("done"));
+        session.close().expect("close");
+        drop(session);
+        assert_eq!(port.stop_calls, 1);
+    }
+
+    #[test]
+    fn a_hosted_model_request_fails_closed_without_the_pq_group() {
+        let hosted = FixedHosted;
+        let route = HostModelRoute {
+            approval: Approval::Allow,
+            offline_only: false,
+            local: None,
+            hosted: Some(HostedModelBind {
+                port: &hosted,
+                kind: crate::hosted_profile::HostedKind::OpenAi,
+                model: "hosted",
+                key_name: "openai/home",
+                tls13: true,
+                group: Some("X25519"),
+            }),
+        };
+        let err =
+            complete_model(Some(&route), false, &math_manifest(true), "goal").expect_err("pq");
+        assert_eq!(err, ModuleHostError::Model);
+    }
+
+    #[test]
+    fn an_offline_profile_makes_no_hosted_call() {
+        let hosted = FixedHosted;
+        let route = HostModelRoute {
+            approval: Approval::Allow,
+            offline_only: true,
+            local: None,
+            hosted: Some(HostedModelBind {
+                port: &hosted,
+                kind: crate::hosted_profile::HostedKind::OpenAi,
+                model: "hosted",
+                key_name: "openai/home",
+                tls13: true,
+                group: Some(crate::hosted::REQUIRED_KX_GROUP),
+            }),
+        };
+        let err =
+            complete_model(Some(&route), true, &math_manifest(true), "goal").expect_err("offline");
+        assert_eq!(err, ModuleHostError::Gate(ModuleGateError::OfflineOnly));
+    }
+
+    #[test]
+    fn a_module_request_that_carries_a_key_is_denied() {
+        let params = crate::jsonrpc::parse_request(
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"math.model\",\"params\":{\"prompt\":\"goal\",\"key\":\"no\"}}\n",
+        )
+        .expect("req");
+        assert!(prompt_holds_key(params.params.as_ref()));
     }
 }

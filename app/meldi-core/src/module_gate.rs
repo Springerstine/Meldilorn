@@ -99,10 +99,13 @@ impl ModuleStartPlan {
         })
     }
 
-    /// Set the host kill limit. A value of 0 or a value above the cap uses the cap.
-    pub fn with_kill_secs(mut self, secs: u64) -> Self {
-        self.kill_secs = cap_kill_secs(secs);
-        self
+    /// Set the host kill limit from this plan. The value is per module.
+    /// A value of 0 or a value above the current documented ceiling is refused.
+    /// This function does not clamp. The long-term cap stays TBD until the
+    /// measurement spike. The ceiling below is the value already in this code.
+    pub fn with_kill_secs(mut self, secs: u64) -> Result<Self, ModuleGateError> {
+        self.kill_secs = check_kill_secs(secs)?;
+        Ok(self)
     }
 
     pub fn runtime(&self) -> ContainerRuntime {
@@ -134,16 +137,32 @@ impl ModuleStartPlan {
     }
 }
 
+/// Current documented host-kill ceiling. This number is already in the code.
+/// The long-term cap stays TBD until the measurement spike. Do not invent a
+/// new cap from unmeasured Lean times.
+pub const KILL_SECS_CEILING: u64 = 30;
+
 fn default_kill_secs() -> u64 {
-    30
+    KILL_SECS_CEILING
 }
 
-fn cap_kill_secs(secs: u64) -> u64 {
-    if secs == 0 || secs > default_kill_secs() {
-        default_kill_secs()
+fn check_kill_secs(secs: u64) -> Result<u64, ModuleGateError> {
+    if secs == 0 || secs > KILL_SECS_CEILING {
+        Err(ModuleGateError::KillLimit)
     } else {
-        secs
+        Ok(secs)
     }
+}
+
+/// Append one audit row. A failed append retries once. A second failure surfaces.
+pub(crate) fn append_audit_retry(
+    audit: &mut dyn AuditPort,
+    row: AuditRow,
+) -> Result<(), ModuleGateError> {
+    if audit.append(row.clone()).is_ok() {
+        return Ok(());
+    }
+    audit.append(row).map_err(|_| ModuleGateError::Audit)
 }
 
 /// Owner approval bound to one digest, one manifest, and one plan.
@@ -208,6 +227,7 @@ pub enum ModuleGateError {
     AdapterBusy,
     AdapterStdio,
     Audit,
+    KillLimit,
 }
 
 /// Build `name@sha256:<64 hex>`. A tag alone is refused.
@@ -228,23 +248,20 @@ pub fn start_checked(
     owner_id: &str,
 ) -> Result<u64, ModuleGateError> {
     if let Err(err) = check_bound_start(approval, manifest, offline_only, plan) {
-        let _ = audit.append(AuditRow::module_event(
-            owner_id,
-            Outcome::Deny,
-            "module-deny",
-        ));
+        append_audit_retry(
+            audit,
+            AuditRow::module_event(owner_id, Outcome::Deny, "module-deny"),
+        )?;
         return Err(err);
     }
     let token = CheckedStart::issue(plan);
     match port.start_module(&token) {
         Ok(generation) => {
-            if audit
-                .append(AuditRow::module_event(
-                    owner_id,
-                    Outcome::Allow,
-                    "module-start",
-                ))
-                .is_err()
+            if append_audit_retry(
+                audit,
+                AuditRow::module_event(owner_id, Outcome::Allow, "module-start"),
+            )
+            .is_err()
             {
                 let _ = port.stop_module(generation);
                 return Err(ModuleGateError::Audit);
@@ -252,11 +269,10 @@ pub fn start_checked(
             Ok(generation)
         }
         Err(err) => {
-            let _ = audit.append(AuditRow::module_event(
-                owner_id,
-                Outcome::Deny,
-                "module-deny",
-            ));
+            append_audit_retry(
+                audit,
+                AuditRow::module_event(owner_id, Outcome::Deny, "module-deny"),
+            )?;
             Err(map_adapter_error(&err))
         }
     }
@@ -271,14 +287,12 @@ pub fn stop_checked(
     let stop = port
         .stop_module(generation)
         .map_err(|err| map_adapter_error(&err));
-    let outcome = if stop.is_ok() {
-        Outcome::Allow
+    let (outcome, label) = if stop.is_ok() {
+        (Outcome::Allow, "module-stop")
     } else {
-        Outcome::Deny
+        (Outcome::Deny, "module-cleanup")
     };
-    audit
-        .append(AuditRow::module_event(owner_id, outcome, "module-stop"))
-        .map_err(|_| ModuleGateError::Audit)?;
+    append_audit_retry(audit, AuditRow::module_event(owner_id, outcome, label))?;
     stop
 }
 
@@ -729,16 +743,61 @@ mod tests {
         let mut audit = MemoryAudit::new();
         let err = stop_checked(&mut port, 3, &mut audit, "owner").expect_err("stop");
         assert_eq!(err, ModuleGateError::Adapter);
-        assert_eq!(audit.rows[0].action(), "module-stop");
+        assert_eq!(audit.rows.len(), 1);
+        assert_eq!(audit.rows[0].action(), "module-cleanup");
         assert_eq!(audit.rows[0].outcome(), Outcome::Deny);
     }
 
+    struct FailAuditOnce {
+        fails_left: u32,
+        rows: Vec<AuditRow>,
+    }
+
+    impl AuditPort for FailAuditOnce {
+        fn append(&mut self, row: AuditRow) -> Result<(), crate::safety::AuditError> {
+            if self.fails_left > 0 {
+                self.fails_left -= 1;
+                return Err(crate::safety::AuditError);
+            }
+            self.rows.push(row);
+            Ok(())
+        }
+    }
+
     #[test]
-    fn kill_secs_uses_a_capped_default() {
+    fn a_failed_cleanup_audit_retries_once() {
+        let mut port = FailStop;
+        let mut audit = FailAuditOnce {
+            fails_left: 1,
+            rows: Vec::new(),
+        };
+        let err = stop_checked(&mut port, 3, &mut audit, "owner").expect_err("stop");
+        assert_eq!(err, ModuleGateError::Adapter);
+        assert_eq!(audit.rows.len(), 1);
+        assert_eq!(audit.rows[0].action(), "module-cleanup");
+    }
+
+    #[test]
+    fn a_cleanup_audit_that_still_fails_surfaces() {
+        let mut port = FailStop;
+        let mut audit = FailAudit;
+        let err = stop_checked(&mut port, 3, &mut audit, "owner").expect_err("audit");
+        assert_eq!(err, ModuleGateError::Audit);
+    }
+
+    #[test]
+    fn kill_secs_rejects_out_of_range_values() {
         let start = plan(false);
         assert_eq!(start.kill_secs(), 30);
-        assert_eq!(start.clone().with_kill_secs(0).kill_secs(), 30);
-        assert_eq!(start.clone().with_kill_secs(90).kill_secs(), 30);
-        assert_eq!(start.with_kill_secs(5).kill_secs(), 5);
+        assert_eq!(KILL_SECS_CEILING, 30);
+        assert_eq!(
+            start.clone().with_kill_secs(0).expect_err("zero"),
+            ModuleGateError::KillLimit
+        );
+        assert_eq!(
+            start.clone().with_kill_secs(90).expect_err("above"),
+            ModuleGateError::KillLimit
+        );
+        assert_eq!(start.with_kill_secs(5).expect("in range").kill_secs(), 5);
     }
 }

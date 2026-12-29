@@ -10,6 +10,8 @@ use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(test)]
+use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
@@ -35,6 +37,8 @@ static NAME_SEQ: AtomicU64 = AtomicU64::new(1);
 const STDERR_DRAIN_MAX: usize = 4096;
 #[cfg(test)]
 static TEST_LOCK: Mutex<()> = Mutex::new(());
+#[cfg(test)]
+static FORCE_BAD_ARGV: AtomicBool = AtomicBool::new(false);
 
 impl SandboxPort for PodmanAdapter {
     fn apply_granted_path(&mut self, _plan: &PathHoldPlan) -> Result<(), String> {
@@ -83,7 +87,8 @@ pub(crate) fn start_runtime(
     let seq = NAME_SEQ.fetch_add(1, Ordering::Relaxed);
     let name = format!("meldi-p-{}-{}", std::process::id(), seq);
     let generation = reserve_state(&name)?;
-    let argv = match module_run_argv(plan, &name) {
+    let argv_name = argv_name_for_start(&name);
+    let argv = match module_run_argv(plan, &argv_name) {
         Ok(argv) => argv,
         Err(err) => {
             clear_reserved(runtime, &name, generation);
@@ -125,6 +130,16 @@ fn reserve_state(name: &str) -> Result<u64, String> {
     Ok(generation)
 }
 
+fn argv_name_for_start(name: &str) -> String {
+    #[cfg(test)]
+    {
+        if FORCE_BAD_ARGV.load(Ordering::Relaxed) {
+            return "-bad".to_string();
+        }
+    }
+    name.to_string()
+}
+
 fn clear_reserved(runtime: &str, name: &str, generation: u64) {
     if let Ok(mut guard) = STATE.lock() {
         if guard
@@ -134,7 +149,7 @@ fn clear_reserved(runtime: &str, name: &str, generation: u64) {
             *guard = None;
         }
     }
-    kill_and_remove(runtime, name);
+    let _ = kill_and_remove(runtime, name);
 }
 
 pub(crate) fn attach_runtime(runtime: &str) -> Result<ModuleStdioPipes, String> {
@@ -176,8 +191,17 @@ pub(crate) fn stop_generation(runtime: &str, generation: u64) -> Result<(), Stri
     if let Some(child) = state.attach.take() {
         drop_attach(child);
     }
-    kill_and_remove(runtime, &state.name);
-    Ok(())
+    match kill_and_remove(runtime, &state.name) {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            if let Ok(mut guard) = STATE.lock() {
+                if guard.is_none() {
+                    *guard = Some(state);
+                }
+            }
+            Err(err)
+        }
+    }
 }
 
 pub(crate) fn stop_if_generation(runtime: &str, generation: u64, name: &str) -> Result<(), String> {
@@ -285,32 +309,67 @@ fn spawn_host_kill(runtime: String, name: String, generation: u64, kill_secs: u6
             if let Some(child) = attach {
                 drop_attach(child);
             }
-            kill_and_remove(&runtime, &name);
-            if let Ok(mut guard) = STATE.lock() {
-                if guard
-                    .as_ref()
-                    .is_some_and(|state| state.generation == generation)
-                {
-                    *guard = None;
+            if kill_and_remove(&runtime, &name).is_ok() {
+                if let Ok(mut guard) = STATE.lock() {
+                    if guard
+                        .as_ref()
+                        .is_some_and(|state| state.generation == generation)
+                    {
+                        *guard = None;
+                    }
                 }
             }
         }
     });
 }
 
-fn kill_and_remove(runtime: &str, name: &str) {
-    let _ = Command::new(runtime)
+fn kill_and_remove(runtime: &str, name: &str) -> Result<(), String> {
+    let kill = Command::new(runtime)
         .args(["kill", "--", name])
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    let _ = Command::new(runtime)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|_| format!("{runtime} missing"))?;
+    let rm = Command::new(runtime)
         .args(["rm", "-f", "--", name])
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|_| format!("{runtime} missing"))?;
+    if container_gone(runtime, name)? {
+        return Ok(());
+    }
+    if kill.status.success() && rm.status.success() {
+        return Ok(());
+    }
+    Err(format!("{runtime} stop failed"))
+}
+
+fn container_gone(runtime: &str, name: &str) -> Result<bool, String> {
+    let output = Command::new(runtime)
+        .args(["inspect", "--", name])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|_| format!("{runtime} missing"))?;
+    if output.status.success() {
+        return Ok(false);
+    }
+    if output_says_gone(&output.stdout) || output_says_gone(&output.stderr) {
+        return Ok(true);
+    }
+    Err(format!("{runtime} inspect failed"))
+}
+
+fn output_says_gone(bytes: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(bytes).to_ascii_lowercase();
+    text.contains("no such container")
+        || text.contains("no container with")
+        || text.contains("does not exist")
+        || text.contains("no such object")
 }
 
 fn ensure_scratch(path: &str) -> Result<(), String> {
@@ -639,8 +698,9 @@ pub(crate) fn wait_for_escape_out(scratch: &Path) -> String {
 mod tests {
     use super::*;
     use meldi_core::{
-        call_stdio, plan_granted_path, start_checked, Approval, AuditPort, AuditRow, LocalImage,
-        ModuleApproval, ModuleHostError, ModuleStartPlan, PermissionManifest, SandboxTier,
+        call_stdio, plan_granted_path, start_checked, Approval, AuditPort, AuditRow,
+        ContainerRuntime, LocalImage, ModuleApproval, ModuleHostError, ModuleStartPlan,
+        PermissionManifest, SandboxTier,
     };
 
     struct MemoryAudit {
@@ -923,19 +983,51 @@ mod tests {
     #[test]
     fn argv_fail_after_reserve_clears_podman_state() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        if !runtime_ready("podman") {
+            panic!("podman absent; argv-failure test did not run and is not a pass");
+        }
         clear_test_state();
-        let plan = dummy_plan();
-        let generation = reserve_state("-bad").expect("reserve");
-        assert!(has_running());
-        let err = match module_run_argv(&plan, "-bad") {
-            Ok(_) => panic!("argv"),
-            Err(err) => {
-                clear_reserved("podman", "-bad", generation);
-                err
-            }
-        };
+        let fixture = prepare_echo_fixture("podman");
+        let image = LocalImage::parse(&fixture.image_name, &fixture.digest).expect("image");
+        let plan = ModuleStartPlan::new(
+            ContainerRuntime::Podman,
+            image,
+            false,
+            &fixture.profile,
+            &fixture.module,
+        )
+        .expect("plan");
+        FORCE_BAD_ARGV.store(true, Ordering::Relaxed);
+        let err = start_runtime("podman", ContainerRuntime::Podman, &plan).expect_err("argv");
+        FORCE_BAD_ARGV.store(false, Ordering::Relaxed);
         assert_eq!(err, "bad container name");
         assert!(!has_running());
+        let _ = fs::remove_dir_all(&fixture.work);
+        let _ = Command::new("podman")
+            .args(["rmi", "-f", "--", &fixture.image_name])
+            .status();
+    }
+
+    #[test]
+    fn stop_of_a_gone_podman_container_is_ok() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        if !runtime_ready("podman") {
+            panic!("podman absent; gone-container test did not run and is not a pass");
+        }
+        clear_test_state();
+        *STATE.lock().unwrap_or_else(|err| err.into_inner()) = Some(RunState {
+            name: "meldi-p-already-gone".to_string(),
+            generation: 11,
+            attach: None,
+        });
+        stop_generation("podman", 11).expect("already gone");
+        assert!(!has_running());
+    }
+
+    #[test]
+    fn kill_and_remove_surfaces_a_missing_runtime() {
+        let err = kill_and_remove("meldi-no-such-runtime", "meldi-p-x").expect_err("missing");
+        assert_eq!(err, "meldi-no-such-runtime missing");
     }
 
     #[test]
