@@ -137,6 +137,30 @@ fn check_list(items: &[String], failures: &mut Vec<ContractFailure>) {
     }
 }
 
+/// Run the sample echo module through the JSON-RPC host.
+/// The sample is in-process. This path does not spawn a container.
+pub fn run_echo_sample() -> Result<String, String> {
+    crate::echo_module::run_echo_sample().map_err(|_| "the echo sample did not run".to_string())
+}
+
+/// The sample echo module as a contract subject.
+pub struct EchoSample;
+
+impl ContractSubject for EchoSample {
+    fn contract(&self) -> ModuleContract {
+        ModuleContract {
+            module_type: "memory-store".to_string(),
+            version: "1.0.0".to_string(),
+            config_schema: "echo.schema.json".to_string(),
+            manifest: Some(empty_manifest()),
+        }
+    }
+
+    fn call(&self) -> Result<String, String> {
+        run_echo_sample()
+    }
+}
+
 /// An example subject that passes the suite.
 pub struct PassingFake;
 
