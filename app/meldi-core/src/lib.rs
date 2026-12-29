@@ -13,7 +13,9 @@
 //! Memory is per profile. The file-store adapter owns the SQLite file.
 //! A private staging copy reads a checked fd. It emits no mount.
 //! The local model port does not open a socket. The model adapter does.
-//! This crate does not spawn a runtime. This crate does not sign.
+//! Podman and Docker adapters start a local digest-pinned image after the
+//! core permission check. JSON-RPC 2.0 uses one object per line.
+//! This crate does not sign.
 //! The contract suite is the `testkit` feature. It is off by default.
 
 #![forbid(unsafe_code)]
