@@ -2,6 +2,7 @@
 
 //! Argv for one local digest-pinned module start.
 //! `--` sits before the image. Scratch is the stored canonical path.
+//! Argv-failure tests go through `start_runtime` in the Podman and Docker adapters.
 
 use meldi_core::{confirm_scratch_mount, local_image_ref, ModuleStartPlan};
 

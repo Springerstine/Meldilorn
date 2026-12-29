@@ -83,8 +83,34 @@ pub(crate) fn parse_response(line: &str) -> Result<JsonRpcResponse, JsonRpcError
     response_from_value(&value)
 }
 
+/// One inbound module line. The module can send a response or a host request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ModuleLine {
+    Request(JsonRpcRequest),
+    Response(JsonRpcResponse),
+}
+
+/// Parse one module line as a request or a response. A mixed object fails closed.
+pub(crate) fn parse_module_line(line: &str) -> Result<ModuleLine, JsonRpcError> {
+    let trimmed = parse_line(line)?;
+    let value = parse_object(trimmed)?;
+    let fields = object_fields(&value)?;
+    if field(fields, "method").is_some() {
+        Ok(ModuleLine::Request(request_from_value(&value)?))
+    } else {
+        Ok(ModuleLine::Response(response_from_value(&value)?))
+    }
+}
+
+/// Read one object field. The parser already rejected duplicate keys.
+pub(crate) fn object_field<'a>(
+    value: &'a JsonValue,
+    key: &str,
+) -> Result<Option<&'a JsonValue>, JsonRpcError> {
+    Ok(field(object_fields(value)?, key))
+}
+
 /// Encode one JSON string, including the quotes.
-#[cfg(feature = "testkit")]
 pub(crate) fn encode_json_string(text: &str) -> String {
     let mut out = String::from("\"");
     for ch in text.chars() {
@@ -107,7 +133,6 @@ pub(crate) fn encode_json_string(text: &str) -> String {
 }
 
 /// Encode a request id for a reply line.
-#[cfg(feature = "testkit")]
 pub(crate) fn encode_id(id: &JsonValue) -> Result<String, JsonRpcError> {
     match id {
         JsonValue::Null => Ok("null".to_string()),
@@ -542,6 +567,10 @@ mod tests {
         let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}\n";
         assert_eq!(parse_untrusted_output(line), Err(JsonRpcError::NotResponse));
         parse_request(line).expect("request");
+        match parse_module_line(line).expect("module line") {
+            ModuleLine::Request(request) => assert_eq!(request.method, "echo"),
+            ModuleLine::Response(_) => panic!("response"),
+        }
     }
 
     #[test]
