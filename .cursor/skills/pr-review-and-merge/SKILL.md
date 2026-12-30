@@ -29,7 +29,7 @@ description: Use when you start, update, review, or merge a pull request. Covers
 
 - Do not merge until the required reviews pass on the exact head SHA.
 - BranchLore and woodbetween: merge only with Zachary Springer's explicit OK.
-- Meldilorn, Perelandra, and Hobbies: merge after the required reviews pass on the exact head SHA.
+- Meldilorn: coding agents in this repo NEVER merge pull requests. Leave every PR open for Dev Tech Lead / Zachary Springer after local verification.
 - Compass Meridian: CM CTO owns the merge. No merge without Zachary Springer's OK through CM CTO.
 - Any other repository: ask Dev Tech Lead for the merge rule before you merge.
 - Do not force-push. Do not rewrite pushed history. Do not delete a branch without the owner's OK.
