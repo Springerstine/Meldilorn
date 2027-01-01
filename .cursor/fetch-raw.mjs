@@ -8,6 +8,10 @@ import fs from "node:fs";
 import https from "node:https";
 import path from "node:path";
 
+const MAX_FILE_BYTES = 32 * 1024 * 1024;
+const REQUEST_TIMEOUT_MS = 60_000;
+const SAFE_PATH = /^[A-Za-z0-9._/-]+$/;
+
 function fail(message) {
   throw new Error(message);
 }
@@ -23,6 +27,17 @@ function parseArgs(argv) {
   return out;
 }
 
+function checkRelPath(value, label) {
+  if (!value) fail(`empty ${label}`);
+  if (value.includes("\\") || value.includes("\0")) fail(`unsafe ${label}`);
+  if (!SAFE_PATH.test(value)) fail(`unsafe ${label}`);
+  if (value.startsWith("/") || value.endsWith("/")) fail(`unsafe ${label}`);
+  const parts = value.split("/");
+  if (parts.some((part) => part === "" || part === "." || part === "..")) {
+    fail(`unsafe ${label}`);
+  }
+}
+
 function parseManifest(text) {
   const rows = [];
   for (const raw of text.split(/\n/)) {
@@ -33,17 +48,23 @@ function parseManifest(text) {
     const [sha512, repo, commit, filePath, dest] = parts;
     if (!/^[0-9a-f]{128}$/.test(sha512)) fail(`bad SHA-512 for ${dest}`);
     if (!/^[0-9a-f]{40}$/.test(commit)) fail(`bad commit for ${dest}`);
-    if (repo.includes("..") || filePath.includes("..") || dest.includes("..")) {
-      fail(`refusing path with .. in ${dest}`);
-    }
-    if (dest.startsWith("/") || filePath.startsWith("/")) fail(`absolute path ${dest}`);
+    if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo)) fail(`bad repo for ${dest}`);
+    checkRelPath(filePath, "filePath");
+    checkRelPath(dest, "dest");
     rows.push({ sha512, repo, commit, filePath, dest });
   }
   if (rows.length === 0) fail("manifest has no files");
   return rows;
 }
 
-function get(url) {
+function logNegotiatedGroup(socket, label) {
+  const info = socket.getEphemeralKeyInfo() || {};
+  if (info.name) {
+    console.error(`fetch-raw: negotiated group ${info.name} for ${label}`);
+  }
+}
+
+function get(url, label) {
   return new Promise((resolve, reject) => {
     const req = https.get(
       url,
@@ -54,16 +75,37 @@ function get(url) {
         headers: { "User-Agent": "meldilorn-fetch-raw", Accept: "*/*" },
       },
       (res) => {
+        logNegotiatedGroup(res.socket, label);
         if (res.statusCode !== 200) {
           res.resume();
           reject(new Error(`HTTP ${res.statusCode} for ${url}`));
           return;
         }
+        const declared = Number(res.headers["content-length"]);
+        if (Number.isFinite(declared) && declared > MAX_FILE_BYTES) {
+          res.resume();
+          reject(new Error(`response exceeds size cap for ${label}`));
+          return;
+        }
         const chunks = [];
-        res.on("data", (chunk) => chunks.push(chunk));
+        let size = 0;
+        res.on("data", (chunk) => {
+          size += chunk.length;
+          if (size > MAX_FILE_BYTES) {
+            req.destroy();
+            reject(new Error(`response exceeds size cap for ${label}`));
+            return;
+          }
+          chunks.push(chunk);
+        });
         res.on("end", () => resolve(Buffer.concat(chunks)));
+        res.on("error", reject);
       },
     );
+    req.setTimeout(REQUEST_TIMEOUT_MS, () => {
+      req.destroy();
+      reject(new Error(`request timed out for ${label}`));
+    });
     req.on("error", reject);
   });
 }
@@ -72,30 +114,39 @@ async function main() {
   const args = parseArgs(process.argv);
   const rows = parseManifest(fs.readFileSync(args.manifest, "utf8"));
   fs.mkdirSync(path.dirname(path.resolve(args.dest)), { recursive: true });
-  const staging = fs.mkdtempSync(path.join(path.dirname(path.resolve(args.dest)), "fetch-raw-"));
+  let staging = "";
   try {
+    staging = fs.mkdtempSync(path.join(path.dirname(path.resolve(args.dest)), "fetch-raw-"));
+    const stagingRoot = path.resolve(staging) + path.sep;
     for (const row of rows) {
       const url = `https://raw.githubusercontent.com/${row.repo}/${row.commit}/${row.filePath}`;
       let body;
       try {
-        body = await get(url);
+        body = await get(url, row.dest);
       } catch (err) {
         fail(`fetch failed for ${row.dest}: ${err.message}`);
       }
       const digest = crypto.createHash("sha512").update(body).digest("hex");
       if (digest !== row.sha512) fail(`SHA-512 mismatch for ${row.dest}`);
       const staged = path.join(staging, row.dest);
+      const resolved = path.resolve(staged);
+      if (!resolved.startsWith(stagingRoot)) fail(`staged path escapes staging for ${row.dest}`);
       fs.mkdirSync(path.dirname(staged), { recursive: true });
       fs.writeFileSync(staged, body);
     }
     fs.rmSync(args.dest, { recursive: true, force: true });
     fs.renameSync(staging, args.dest);
   } catch (err) {
-    fs.rmSync(staging, { recursive: true, force: true });
+    if (staging) fs.rmSync(staging, { recursive: true, force: true });
     fs.rmSync(args.dest, { recursive: true, force: true });
     console.error(`fetch-raw: ${err.message || String(err)}`);
     process.exit(1);
   }
 }
 
-await main();
+try {
+  await main();
+} catch (err) {
+  console.error(`fetch-raw: ${err.message || String(err)}`);
+  process.exit(1);
+}

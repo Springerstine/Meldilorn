@@ -45,6 +45,13 @@ chmod 0700 "$proj" 2>/dev/null
 
 logdir=$(mktemp -d "$state/boot.XXXXXX") || exit 0
 
+cleanup_boot_log() {
+  if [ -n "${logdir:-}" ] && [ -d "$logdir" ] && [ ! -L "$logdir" ]; then
+    rm -rf "$logdir"
+  fi
+}
+trap cleanup_boot_log EXIT
+
 write_atomic() {
   dest="$1"
   value="$2"
@@ -198,7 +205,9 @@ if [ "$background" -eq 1 ]; then
     exit 0
   fi
   write_status in_progress
-  ( run_locked ) >"$logdir/boot.log" 2>&1 &
+  # The parent exits at once. The child owns the boot log dir and removes it.
+  trap - EXIT
+  ( trap cleanup_boot_log EXIT; run_locked ) >"$logdir/boot.log" 2>&1 &
   exec 9>&-
   exit 0
 fi

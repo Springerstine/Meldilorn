@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# SHA-512 of pinned Rust 1.100.1 standalone archives from static.rust-lang.org.
+# Format: <sha512>  <url>  <filename>
+# Dist date: 2026-11-27
+baac669465d27c4295a8aefa561181d045c886163216ce277c8521310c083d66208e8272aa3eb2ca1254d289d84675b0967924e41446708e25d0ef590f0ee885  https://static.rust-lang.org/dist/2026-11-27/rust-1.100.1-x86_64-unknown-linux-gnu.tar.xz  rust-1.100.1-x86_64-unknown-linux-gnu.tar.xz
+65c29e16a88a90ce32044e4e115894ec62bdb830de7097480c2f7a3b367841ab0a8a3e8d8750b96de59c42e72a1223f46064af2fc916adfbc63de7c0ca9daf83  https://static.rust-lang.org/dist/2026-11-27/clippy-1.100.1-x86_64-unknown-linux-gnu.tar.xz  clippy-1.100.1-x86_64-unknown-linux-gnu.tar.xz
+1ec7c22eeed690e3e6e8d90551269ccd94a3909c90e8dbb97d1f309db3b967e9741346bd5ac36ff67982da4822fc3ac115c240be5240857ff4ff505af699178f  https://static.rust-lang.org/dist/2026-11-27/rustfmt-1.100.1-x86_64-unknown-linux-gnu.tar.xz  rustfmt-1.100.1-x86_64-unknown-linux-gnu.tar.xz
+555c5955c17352b5a7b24f2ec51b239a2e6057f1660bd05843a837332ab9551baafff80618315213d4d075496ee01b23629f7f973ed095b166291aceff972a44  https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-wasm32-unknown-unknown.tar.xz  rust-std-1.100.1-wasm32-unknown-unknown.tar.xz

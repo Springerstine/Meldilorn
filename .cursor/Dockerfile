@@ -10,20 +10,20 @@ FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e79042
 ARG BRANCHLORE_COMMIT=a7f7879df1873e78fbd46fa00b7ce67356ab429e
 ARG BRANCHLORE_WITH_LLAMA=0
 ARG RUST_TOOLCHAIN=1.100.1
-ARG RUSTUP_INIT_SHA512=8001042452984f280a5ecf7de5654980361c5cbdc003c20b3fcd98426317201d0e21dca40d5f1bbdb1e46c6945d10a05ce3cf6f3a730489b54d4ac19fd312478
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV CC=gcc
 ENV CXX=g++
 ENV BRANCHLORE_PREFIX=/opt/branchlore
 ENV BRANCHLORE_GRAMMARS=/opt/branchlore/build-deps/grammars
-ENV RUSTUP_HOME=/usr/local/rustup
 ENV CARGO_HOME=/usr/local/cargo
 ENV PATH="/opt/branchlore/bin:/usr/local/cargo/bin:/usr/local/bin:${PATH}"
 
 COPY --from=pqnode /usr/local/bin/node /usr/local/bin/node
 COPY fetch-raw.mjs /tmp/fetch-raw.mjs
+COPY fetch-rust.mjs /tmp/fetch-rust.mjs
 COPY branchlore-sources.sha512 /tmp/branchlore-sources.sha512
+COPY rust-toolchain.sha512 /tmp/rust-toolchain.sha512
 
 # apt verifies package signatures by default. Do not pass --allow-unauthenticated.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -90,35 +90,31 @@ RUN set -eu; \
     rm -rf "$src" "$deps" "$fetched" /tmp/fetch-raw.mjs /tmp/branchlore-sources.sha512; \
     ldconfig
 
-# Pinned Rust toolchain for this repository. Fetch rustup-init with the PQ Node client.
+# Pinned Rust 1.100.1 standalone archives. Do not use rustup's downloader.
+# fetch-rust.mjs uses TLS 1.3, X25519MLKEM768 only, a size cap, and a timeout.
 RUN set -eu; \
-    node --input-type=module -e ' \
-      import https from "node:https"; \
-      import fs from "node:fs"; \
-      import crypto from "node:crypto"; \
-      const url = "https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init"; \
-      const expect = process.argv[1]; \
-      const body = await new Promise((resolve, reject) => { \
-        https.get(url, { minVersion: "TLSv1.3", maxVersion: "TLSv1.3", ecdhCurve: "X25519MLKEM768" }, (res) => { \
-          if (res.statusCode !== 200) { reject(new Error("rustup-init HTTP " + res.statusCode)); return; } \
-          const chunks = []; \
-          res.on("data", (c) => chunks.push(c)); \
-          res.on("end", () => resolve(Buffer.concat(chunks))); \
-        }).on("error", reject); \
-      }); \
-      const digest = crypto.createHash("sha512").update(body).digest("hex"); \
-      if (digest !== expect) { \
-        console.error("rustup-init SHA-512 mismatch"); \
-        process.exit(1); \
-      } \
-      fs.writeFileSync("/tmp/rustup-init", body); \
-    ' "${RUSTUP_INIT_SHA512}"; \
-    chmod 0755 /tmp/rustup-init; \
-    /tmp/rustup-init -y --default-toolchain "${RUST_TOOLCHAIN}" --profile minimal \
-        --component clippy --component rustfmt --target wasm32-unknown-unknown; \
-    rm -f /tmp/rustup-init; \
+    node /tmp/fetch-rust.mjs --manifest /tmp/rust-toolchain.sha512 --dest /tmp/rust-archives; \
+    mkdir -p /tmp/rust-unpack; \
+    tar -xJf /tmp/rust-archives/rust-1.100.1-x86_64-unknown-linux-gnu.tar.xz -C /tmp/rust-unpack; \
+    tar -xJf /tmp/rust-archives/clippy-1.100.1-x86_64-unknown-linux-gnu.tar.xz -C /tmp/rust-unpack; \
+    tar -xJf /tmp/rust-archives/rustfmt-1.100.1-x86_64-unknown-linux-gnu.tar.xz -C /tmp/rust-unpack; \
+    tar -xJf /tmp/rust-archives/rust-std-1.100.1-wasm32-unknown-unknown.tar.xz -C /tmp/rust-unpack; \
+    /tmp/rust-unpack/rust-1.100.1-x86_64-unknown-linux-gnu/install.sh \
+        --prefix=/usr/local/cargo \
+        --components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu \
+        --disable-ldconfig; \
+    /tmp/rust-unpack/clippy-1.100.1-x86_64-unknown-linux-gnu/install.sh \
+        --prefix=/usr/local/cargo --disable-ldconfig; \
+    /tmp/rust-unpack/rustfmt-1.100.1-x86_64-unknown-linux-gnu/install.sh \
+        --prefix=/usr/local/cargo --disable-ldconfig; \
+    /tmp/rust-unpack/rust-std-1.100.1-wasm32-unknown-unknown/install.sh \
+        --prefix=/usr/local/cargo --disable-ldconfig; \
+    ldconfig; \
+    rm -rf /tmp/rust-archives /tmp/rust-unpack /tmp/fetch-rust.mjs /tmp/rust-toolchain.sha512; \
     rustc --version; \
-    cargo --version
+    cargo --version; \
+    rustc --version | grep -q " ${RUST_TOOLCHAIN} "; \
+    cargo --version | grep -q " ${RUST_TOOLCHAIN} "
 
 USER ubuntu
 WORKDIR /home/ubuntu
