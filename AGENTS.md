@@ -182,4 +182,4 @@ Read these skills when the task matches:
 - `.cursor/skills/meldilorn-workspace-check/SKILL.md`
 
 ## 10. UI/UX
-Before any UI, UX, visual, or user-facing text work (screens, CLI output, errors, logs, docs, MCP output), load ux-laws, ui-deslop, and meldilorn-ui-ux. ux-laws and ui-deslop are controlled copies of the Dev Team shared library; do not edit them here.
+Before any UI, UX, visual, or user-facing text work (screens, CLI output, errors, logs, docs, MCP output), load ux-laws, ui-deslop, unslop, and meldilorn-ui-ux. ux-laws, ui-deslop, and unslop are controlled copies of the Dev Team shared library; do not edit them here.
