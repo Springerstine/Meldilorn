@@ -46,6 +46,8 @@ These docs say what the harness must do and how we will build it. Humans and AI 
 | `decisions/0022-looped-transformer-runtime.md` | ADR: looped transformer runtime | Dev AI Harness | Dev Architect, Dev Security | ACCEPTED 2026-12-18 (Option A). Zachary Springer selected Option A on 2026-12-18 at 6:25 AM CT. |
 | `decisions/0023-hosted-model-key-store.md` | ADR: hosted model key store and client | Dev Security | Dev Architect, Dev Networking, Dev AI Harness | ACCEPTED 2026-12-28 (Option A). Zachary's pick: Option A. |
 | `decisions/0024-math-research-module.md` | ADR: math research module | Dev Architect | Dev AI Harness, Dev Security, Dev Data | ACCEPTED 2026-12-28. Accepted by Zachary Springer, Dec 28, 2026 6:35 PM ET (Dev Tech Lead chat). |
+| [`decisions/0025-meldilorn-backend.md`](decisions/0025-meldilorn-backend.md) | ADR: Meldilorn as the backend for AGInt | Dev Architect | Dev Security, Dev AI Harness | ACCEPTED 2027-01-01. Pointer to [`integration/ADR-0025-meldilorn-backend.md`](integration/ADR-0025-meldilorn-backend.md). |
+| [`integration/README.md`](integration/README.md) | AGInt frontend integration plan | Dev Architect | Dev Design, Dev Security | Future work. No build until the owner gives the command. |
 | `design/README.md` | Design doc index | Dev Architect | All | Draft |
 | `design/rfc-template.md` | RFC template for design docs | Dev Architect | All | Template |
 | `design/c4-context-and-containers.md` | C4 level 1 and 2 diagrams | Dev Architect | All | Draft |
